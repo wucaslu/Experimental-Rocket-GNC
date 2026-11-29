@@ -4,9 +4,10 @@ function options = rocketMonteCarloSettings()
 % scales. These illustrative values are not measured manufacturing/weather
 % distributions. Replace them with static-fire, survey, calibration and flight
 % evidence before interpreting probabilities as operational predictions.
-% Positive multipliers use lognormal draws bounded at +/-TruncationSigma in
-% their underlying normal variable. Additive errors use bounded zero-mean
-% Gaussian draws. Angles are radians, lengths metres, time seconds, SI otherwise.
+% UncertaintyDistribution='normal-lognormal' bounds underlying normal draws
+% at +/-TruncationSigma. 'uniform' uses additive +/-sqrt(3)*sigma and positive
+% multipliers 1 +/-sqrt(3)*relativeSigma, preserving the specified untruncated
+% standard deviation. Angles are radians, lengths metres, SI otherwise.
 options.Seed=20261014;
 options.Model='NavigationRocketPlant';
 options.ParameterSet='irec';
@@ -18,11 +19,14 @@ options.OutputDirectory=''; % unique folder below RocketPlant/validation/monte-c
 options.RunSimulations=true;
 options.SaveSimulations=false; % full SimulationOutput is large; manifest always saved
 options.MakePlots=true;
+options.FigureVisible='on'; % analysis wrapper: visible charts or 'off' for batch export
+options.SimulationMode='accelerator'; % use 'normal' to debug; fast restart stays off
 options.RandomizeNoiseSeeds=true; % existing noise levels/calibration stay fixed
 options.TargetToleranceM=10;
 options.ControlEnabled=[]; % [] retains nominal initialization setting
 options.TargetApogeeAGL=[];
 options.TruncationSigma=3;
+options.UncertaintyDistribution='normal-lognormal'; % alternative: 'uniform'
 options.NominalVariables=[]; % optional complete initialized variables snapshot
 options.MotorStaticFireData=[]; % optional measured file/table/time-thrust matrix
 options.MotorDataset='';       % optional guarded dataset, e.g. mandioca-2024

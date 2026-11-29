@@ -15,6 +15,7 @@ navigationDirectory = fileparts(fileparts(mfilename('fullpath')));
 previousPath = path;
 pathCleanup = onCleanup(@() path(previousPath)); %#ok<NASGU>
 addpath(fullfile(navigationDirectory,'functions','aux_Rocket'));
+addpath(fullfile(navigationDirectory,'functions','aux_Motor'));
 if nargin<2 || isempty(Rocket)
     Rocket = loadDemonstrationSettings(navigationDirectory);
 end
@@ -61,10 +62,35 @@ run(fullfile(navigationDirectory,'settings','rocketPlantSettings.m'));
 end
 
 function R = inertRocket(R)
+% Analytic fixtures test the physical momentum reduction without rotation
+% of the Earth; native RocketPy compatibility has separate oracle checks.
+R.MomentumModel=0;
+R.IncludeCoriolis=0;
 % Keep a valid positive-impulse motor, but place ignition beyond these tests.
 R.IgnitionTime = 1e6;
-R.PropellantMass = 0;
-R.PropellantInertia = zeros(3,1);
+% Consolidate the fixed motor hardware into the test airframe. This keeps
+% DryMass/DryInertia as independent constant-mass analytic references.
+R.DryMass = R.DryMass+R.Motor.Properties.DryMass;
+R.DryInertia = R.DryInertia+R.Motor.Properties.DryInertia;
+% These analytic fixtures deliberately put their single remaining mass at O.
+R.DryCenterOfMassZ = 0;
+R.Motor.Properties.DryMass = 0;
+R.Motor.Properties.DryInertia = zeros(3,1);
+R.Motor.Properties.FuelInitialMass = 0;
+% These constant-mass fixtures remove the grains entirely.
+R.Motor.Properties.GrainInertiaEnabled = 0;
+R.Motor.Properties.FuelResidualMass = 0;
+R.Motor.Properties.OxidizerInitialMass = 0;
+R.Motor.Properties.OxidizerResidualMass = 0;
+R.Motor.Properties.FuelInitialInertia = zeros(3,1);
+R.Motor.Properties.FuelResidualInertia = zeros(3,1);
+R.Motor.Properties.OxidizerInitialInertia = zeros(3,1);
+R.Motor.Properties.OxidizerResidualInertia = zeros(3,1);
+R.Motor.Properties.DryCenterOfMassZ = 0;
+R.Motor.Properties.FuelInitialCenterOfMassZ = 0;
+R.Motor.Properties.FuelResidualCenterOfMassZ = 0;
+R.Motor.Properties.OxidizerInitialCenterOfMassZ = 0;
+R.Motor.Properties.OxidizerResidualCenterOfMassZ = 0;
 R.AeroCdPowered = zeros(size(R.AeroCdPowered));
 R.AeroCdCoast = zeros(size(R.AeroCdCoast));
 R.AeroEnabled = 0;
@@ -117,11 +143,10 @@ end
 function metrics = checkConstantThrust(R)
 R = inertRocket(R);
 R.IgnitionTime = 0;
-R.ThrustTime = [0;0.1;5;5.1];
 force = 2.3*R.DryMass*9.80665;
-R.ThrustForce = [0;force;force;0];
-R.ThrustCumulativeImpulse = cumtrapz(R.ThrustTime,R.ThrustForce);
-R.ThrustCumulativeImpulse = R.ThrustCumulativeImpulse/R.ThrustCumulativeImpulse(end);
+[R.Motor.StaticFire,R.Motor.Type,R.Motor.Properties] = ...
+    rocketMotorPrepare([0 0;0.1 force;5 force;5.1 0], ...
+    R.Motor.Type,R.Motor.Properties);
 rocketPlantValidateConfig(R);
 g = 9.80665;
 initial = freeState(R);
@@ -146,9 +171,19 @@ metrics = struct('PositionErrorM',positionError,'VelocityErrorMps',velocityError
 end
 
 function metrics = checkPropellant(R)
-totalImpulse = trapz(R.ThrustTime,R.ThrustForce);
-sampleTimes = sort(unique([R.ThrustTime; ...
-    0.5*(R.ThrustTime(1:end-1)+R.ThrustTime(2:end))]));
+fire = R.Motor.StaticFire;
+motor = R.Motor.Properties;
+% This impulse oracle applies to the generic motor without supplied
+% propellant mass histories; those profiles have their own motor checks.
+assert(~fire.HasFuelMassProfile && ~fire.HasOxidizerMassProfile, ...
+    'RocketPlantCheck:MotorFixture','Impulse conservation fixture requires inferred mass histories.');
+consumableMass = motor.FuelInitialMass-motor.FuelResidualMass+ ...
+    motor.OxidizerInitialMass-motor.OxidizerResidualMass;
+expectedDryMass = R.DryMass+motor.DryMass+ ...
+    motor.FuelResidualMass+motor.OxidizerResidualMass;
+totalImpulse = trapz(fire.Time,fire.Thrust);
+sampleTimes = sort(unique([fire.Time; ...
+    0.5*(fire.Time(1:end-1)+fire.Time(2:end))]));
 actualMass = zeros(size(sampleTimes));
 maxMassError = 0;
 maxFlowError = 0;
@@ -156,41 +191,69 @@ for k=1:numel(sampleTimes)
     tau = sampleTimes(k);
     % Include every thrust knot before the query. Trapezoidal quadrature is
     % exact for this piecewise-linear input, including an interior query.
-    integrationTimes = [R.ThrustTime(R.ThrustTime<tau);tau];
+    integrationTimes = [fire.Time(fire.Time<tau);tau];
     usedImpulse = 0;
     if numel(integrationTimes)>1
         usedImpulse = trapz(integrationTimes, ...
-            interp1(R.ThrustTime,R.ThrustForce,integrationTimes,'linear'));
+            interp1(fire.Time,fire.Thrust,integrationTimes,'linear'));
     end
-    expectedMass = R.DryMass+R.PropellantMass*(1-usedImpulse/totalImpulse);
-    expectedFlow = -R.PropellantMass* ...
-        interp1(R.ThrustTime,R.ThrustForce,tau,'linear')/totalImpulse;
+    expectedMass = expectedDryMass+consumableMass*(1-usedImpulse/totalImpulse);
+    expectedFlow = -consumableMass* ...
+        interp1(fire.Time,fire.Thrust,tau,'linear')/totalImpulse;
     [~,actualMass(k),~,actualFlow] = ...
         rocketPlantProperties(R.IgnitionTime+tau,R);
     maxMassError = max(maxMassError,abs(actualMass(k)-expectedMass));
     maxFlowError = max(maxFlowError,abs(actualFlow-expectedFlow));
 end
-integrationTimes = linspace(0,R.ThrustTime(end),1001).';
-integrationTimes = sort(unique([integrationTimes;R.ThrustTime]));
+integrationTimes = linspace(0,fire.Time(end),1001).';
+integrationTimes = sort(unique([integrationTimes;fire.Time]));
 flow = zeros(size(integrationTimes));
 for k=1:numel(integrationTimes)
     [~,~,~,flow(k)] = rocketPlantProperties(R.IgnitionTime+integrationTimes(k),R);
 end
 consumedMass = -trapz(integrationTimes,flow);
-[thrustBefore,wetMass,wetInertia] = rocketPlantProperties(R.IgnitionTime-0.1,R);
-[thrustAfter,dryMass,dryInertia] = ...
-    rocketPlantProperties(R.IgnitionTime+R.ThrustTime(end)+0.1,R);
+[thrustBefore,wetMass,wetInertia,~,~,wetProperties] = ...
+    rocketPlantProperties(R.IgnitionTime-0.1,R);
+[thrustAfter,dryMass,dryInertia,~,~,dryProperties] = ...
+    rocketPlantProperties(R.IgnitionTime+fire.Time(end)+0.1,R);
 assert(maxMassError<1e-10 && maxFlowError<1e-10, ...
     'RocketPlantCheck:MotorMass','Motor mass or mass flow disagrees with integrated thrust.');
-assert(abs(consumedMass-R.PropellantMass)<1e-9 && all(diff(actualMass)<=1e-10), ...
+assert(abs(consumedMass-consumableMass)<1e-9 && all(diff(actualMass)<=1e-10), ...
     'RocketPlantCheck:PropellantConservation','Burn does not conserve propellant mass.');
-assert(abs(wetMass-R.DryMass-R.PropellantMass)<1e-12 && ...
-    abs(dryMass-R.DryMass)<1e-12 && thrustBefore==0 && thrustAfter==0 && ...
-    norm(wetInertia-R.DryInertia-R.PropellantInertia)<1e-12 && ...
-    norm(dryInertia-R.DryInertia)<1e-12, ...
+[expectedWetInertia,expectedWetCenter] = endpointMassProperties(R,true);
+[expectedDryInertia,expectedDryCenter] = endpointMassProperties(R,false);
+assert(abs(wetMass-expectedDryMass-consumableMass)<1e-12 && ...
+    abs(dryMass-expectedDryMass)<1e-12 && thrustBefore==0 && thrustAfter==0 && ...
+    norm(wetInertia-expectedWetInertia)<1e-12 && ...
+    norm(dryInertia-expectedDryInertia)<1e-12 && ...
+    norm(wetProperties.CenterOfMass-[0;0;expectedWetCenter])<1e-12 && ...
+    norm(dryProperties.CenterOfMass-[0;0;expectedDryCenter])<1e-12, ...
     'RocketPlantCheck:MotorEndpoints','Preburn or postburn motor properties are incorrect.');
 metrics = struct('TotalImpulseNs',totalImpulse,'ConsumedPropellantKg',consumedMass, ...
-    'MaximumMassErrorKg',maxMassError,'MaximumMassFlowErrorKgps',maxFlowError);
+    'MaximumMassErrorKg',maxMassError,'MaximumMassFlowErrorKgps',maxFlowError, ...
+    'WetCenterOfMassZ_M',expectedWetCenter,'DryCenterOfMassZ_M',expectedDryCenter, ...
+    'WetInertiaAtCM_Kgm2',expectedWetInertia,'DryInertiaAtCM_Kgm2',expectedDryInertia);
+end
+
+function [inertia,center] = endpointMassProperties(R,isWet)
+% Independent endpoint oracle: mass-weighted CM, then the parallel-axis law.
+P = R.Motor.Properties;
+if isWet
+    masses = [R.DryMass;P.DryMass;P.FuelInitialMass;P.OxidizerInitialMass];
+    centers = [R.DryCenterOfMassZ;P.DryCenterOfMassZ; ...
+        P.FuelInitialCenterOfMassZ;P.OxidizerInitialCenterOfMassZ];
+    intrinsic = [R.DryInertia,P.DryInertia, ...
+        P.FuelInitialInertia,P.OxidizerInitialInertia];
+else
+    masses = [R.DryMass;P.DryMass;P.FuelResidualMass;P.OxidizerResidualMass];
+    centers = [R.DryCenterOfMassZ;P.DryCenterOfMassZ; ...
+        P.FuelResidualCenterOfMassZ;P.OxidizerResidualCenterOfMassZ];
+    intrinsic = [R.DryInertia,P.DryInertia, ...
+        P.FuelResidualInertia,P.OxidizerResidualInertia];
+end
+center = sum(masses.*centers)/sum(masses);
+shift = sum(masses.*(centers-center).^2);
+inertia = sum(intrinsic,2)+[shift;shift;0];
 end
 
 function metrics = checkQuaternion(R)

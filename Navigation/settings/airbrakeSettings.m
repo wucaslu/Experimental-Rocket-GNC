@@ -23,8 +23,9 @@ if strcmp(RocketParameterSet,'irec')
     Airbrake.LaunchAltitudeMSL=1400;
     Airbrake.Enabled=0; % supplied IREC setup has nominal drag only
 end
-Airbrake.ControlLawMode = 0;     % 0: predictor; 1: RocketPy; 2: constrained; 3: LQR
+Airbrake.ControlLawMode = 0;     % 0 predictor; 1 RocketPy; 2 legacy; 3 LQR; 4 MPC
 Airbrake.LQR = airbrakeLQRSettings(); % independent onboard LQR configuration
+Airbrake.MPC = airbrakeMPCSettings(); % fixed-size float32 constrained guidance
 Airbrake.ControllerPeriod = 0.1; % 10 Hz example command updates [s]
 Airbrake.DeploymentAltitudeAGL = 1500;
 Airbrake.DeploymentRate = 0.2;   % example continuous-request limit [level/s]
@@ -51,17 +52,17 @@ end
 if strcmp(RocketParameterSet,'irec')
     Airbrake.NominalMach=IrecRocketParameters.AeroMach;
     Airbrake.NominalCdCoast=IrecRocketParameters.AeroCdCoast;
-    Airbrake.ControlLawMode=3;
-    Airbrake.ControllerPeriod=Airbrake.LQR.ControllerPeriod;
-    Airbrake.MaxLevelRate=Airbrake.LQR.MaxDeploymentRate;
+    Airbrake.ControlLawMode=4;
+    Airbrake.ControllerPeriod=Airbrake.MPC.ControllerPeriod;
+    Airbrake.MaxLevelRate=Airbrake.MPC.MaxDeploymentRate;
 end
 if strcmp(RocketParameterSet,'calisto') && exist('RocketScenario','var') && ...
         strcmp(RocketScenario,'rocketpy-airbrakes')
     Airbrake.Enabled=1;
-    Airbrake.ControlLawMode=3;
-    Airbrake.ControllerPeriod=Airbrake.LQR.ControllerPeriod;
+    Airbrake.ControlLawMode=4;
+    Airbrake.ControllerPeriod=Airbrake.MPC.ControllerPeriod;
     Airbrake.LaunchAltitudeMSL=1400;
-    Airbrake.MaxLevelRate=Airbrake.LQR.MaxDeploymentRate;
+    Airbrake.MaxLevelRate=Airbrake.MPC.MaxDeploymentRate;
 end
 % Reference memory: [level; ascentSeen; boostSeen; coastLatched; stopLatched;
 % counter; forecastAGL; quantizedTarget; continuousRequest; previousVUp].
@@ -75,6 +76,10 @@ end
 % memory (6:10) is [phase; held peak; held command; actuator proxy; status].
 % MaxUpVelocity and StopDownSpeed apply after inferred burnout. The
 % actuator remains separate; the own proxy is driven only by command.
+% Mode 4 replaces the active LQR with constrained, move-blocked MPC. The
+% same first five guidance states are followed by six explicit warm-start
+% rate states in the Simulink Guidance_state Unit Delay. Mode 3 remains a
+% selectable comparison. Runtime MPC uses float32 prediction/QP arithmetic.
 % There are no flight timers.
 AirbrakeInitialState = zeros(10,1);
 rocketPlantValidateCdLookup(CdLookup);

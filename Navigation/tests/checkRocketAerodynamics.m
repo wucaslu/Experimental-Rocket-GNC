@@ -14,15 +14,17 @@ navigationDirectory=fileparts(fileparts(mfilename('fullpath')));
 previousPath=path;
 pathCleanup=onCleanup(@() path(previousPath)); %#ok<NASGU>
 addpath(fullfile(navigationDirectory,'functions','aux_Rocket'));
+addpath(fullfile(navigationDirectory,'functions','aux_Motor'));
 Rocket=loadSettings(navigationDirectory);
 names={'geometryGolden','axialDragAndMotorMode','componentForceAndMomentSum', ...
     'restoringMomentAndPitchDamping','finCantAndRollDamping', ...
     'transonicFiniteAndLiftGolden','surfaceWindHeight', ...
-    'zeroAirspeedAndDisable','explicitStateSource'};
+    'zeroAirspeedAndDisable','configurableAirfoilLiftSlope','explicitStateSource'};
 checks={@() checkGeometry(Rocket),@() checkAxialDrag(Rocket), ...
     @() checkComponentSum(Rocket),@() checkPitchDamping(Rocket), ...
     @() checkRoll(Rocket),@() checkTransonic(Rocket), ...
     @() checkWindHeight(Rocket),@() checkZeroAndDisable(Rocket), ...
+    @() checkFinLiftSlope(Rocket), ...
     @() checkSource(navigationDirectory)};
 results=repmat(struct('Name','','Passed',false,'ElapsedSeconds',0, ...
     'Metrics',struct(),'Message',''),numel(checks),1);
@@ -75,6 +77,7 @@ R.FinSpan=0.1;
 R.FinSweepLength=0.04;
 R.FinLeadingEdgeZ=-0.6;
 R.FinCant=0.02;
+if ~isfield(R,'FinLiftSlope2D'), R.FinLiftSlope2D=2*pi; end
 R.TailLength=0.1;
 R.TailTopRadius=0.05;
 R.TailBottomRadius=0.03;
@@ -119,7 +122,7 @@ geometryError=norm(R.AeroFinGeometry-expectedGeometry);
 assert(cpError<1e-12 && geometryError<2e-12, ...
     'RocketAeroCheck:GeometryGolden','Component CP or trapezoidal fin geometry disagrees with primary-source golden values.');
 assert(norm(R.AeroSurfaceCNa-[2;0;-1.28])<1e-12 && ...
-    abs(R.AeroFinPlanform(2)-1.339983416149452)<1e-12 && ...
+    abs(R.AeroFinPlanform(2)-1.339983416149452*(2*pi/R.FinLiftSlope2D))<1e-12 && ...
     abs(R.AeroFinLiftNumerator(2)-16)<1e-12 && ...
     abs(R.AeroFinLiftMultiplier(2)-2.6666666666666665)<1e-12 && ...
     abs(R.AeroRollForceScale(2)-3.531918872312486)<2e-12 && ...
@@ -148,10 +151,15 @@ assert(pointTail.AeroSurfaceCNa(3)<0 && ...
     abs(pointTail.AeroSurfaceCP(3,3)-(R.TailTopZ-R.TailLength/3))<1e-12, ...
     'RocketAeroCheck:PointTail','Zero-radius boattail limit has wrong sign or CP.');
 [~,~,sound]=rocketPlantAtmosphere(R.AltitudeMSL+1000);
-slopes=[2;goldenSingleFin(100/sound)*8/3;-1.28];
+slopes=[2;goldenSingleFin(100/sound,R.FinLiftSlope2D)*8/3;-1.28];
 expectedWeightedCP=expectedCP.'*slopes/sum(slopes);
 [~,~,aero]=rocketPlantAerodynamics(freeState(R),0,R);
-expectedMargin=-expectedWeightedCP(3)/0.1;
+p=R.Motor.Properties;
+expectedWetCenter=(R.DryMass*R.DryCenterOfMassZ+p.DryMass*p.DryCenterOfMassZ+ ...
+    p.FuelInitialMass*p.FuelInitialCenterOfMassZ+ ...
+    p.OxidizerInitialMass*p.OxidizerInitialCenterOfMassZ)/ ...
+    (R.DryMass+p.DryMass+p.FuelInitialMass+p.OxidizerInitialMass);
+expectedMargin=(expectedWetCenter-expectedWeightedCP(3))/0.1;
 assert(norm(aero.cpWeighted-expectedWeightedCP)<1e-12 && ...
     abs(aero.staticMargin-expectedMargin)<1e-11 && aero.staticMargin>0, ...
     'RocketAeroCheck:StaticMargin','Weighted CP or signed static margin in diameters is incorrect.');
@@ -166,10 +174,9 @@ R.AeroRollForceScale(:)=0;
 R.AeroRollDampScale(:)=0;
 R.AeroCdPowered(:)=0.25;
 R.AeroCdCoast(:)=0.8;
-R.ThrustTime=[0;0.5;1;1.5;2];
-R.ThrustForce=[0;200;0;200;0];
-impulse=cumtrapz(R.ThrustTime,R.ThrustForce);
-R.ThrustCumulativeImpulse=impulse/impulse(end);
+[R.Motor.StaticFire,R.Motor.Type,R.Motor.Properties]= ...
+    rocketMotorPrepare([0 0;0.5 200;1 0;1.5 200;2 0], ...
+    R.Motor.Type,R.Motor.Properties);
 x=freeState(R);
 x(4:6)=[2;3;100];
 [rho,~,~]=rocketPlantAtmosphere(R.AltitudeMSL+1000);
@@ -272,7 +279,7 @@ R.AeroCdPowered(:)=0;
 R.AeroCdCoast(:)=0;
 x=freeState(R);
 [rho,~,sound]=rocketPlantAtmosphere(R.AltitudeMSL+1000);
-single=goldenSingleFin(100/sound);
+single=goldenSingleFin(100/sound,R.FinLiftSlope2D);
 expectedForcing=0.5*rho*100^2*(pi*0.05^2)*0.1* ...
     3.531918872312486*single*0.02;
 [~,moment]=rocketPlantAerodynamics(x,0,R);
@@ -324,7 +331,7 @@ for k=1:numel(machPoints)
     speed=machPoints(k)*sound;
     x(4:6)=speed*[sin(alpha);0;cos(alpha)];
     physicalMach=norm(x(4:6))/sound;
-    expectedCNa=goldenSingleFin(physicalMach)*8/3;
+    expectedCNa=goldenSingleFin(physicalMach,R.FinLiftSlope2D)*8/3;
     [force,moment,aero]=rocketPlantAerodynamics(x,0,R);
     expectedForce=[-0.5*rho*speed^2*(pi*0.05^2)*expectedCNa*alpha;0;0];
     maxForceError=max(maxForceError,norm(force-expectedForce));
@@ -341,8 +348,9 @@ assert(max(actualCNa(4:9))-min(actualCNa(4:9))<1e-10, ...
 metrics=struct('Mach',machPoints,'FinSetCNa',actualCNa,'MaximumForceErrorN',maxForceError);
 end
 
-function single=goldenSingleFin(mach)
+function single=goldenSingleFin(mach,liftSlope2D)
 % Independent fixed-geometry oracle: Diederich denominator and beta law.
+% The fixed AR/cos(gamma) golden value is scaled by the supplied 2-D slope.
 if mach<0.8
     beta=sqrt(1-mach^2);
 elseif mach<1.1
@@ -350,7 +358,66 @@ elseif mach<1.1
 else
     beta=sqrt(mach^2-1);
 end
-single=16/(2+sqrt((beta*1.339983416149452)^2+4));
+single=16/(2+sqrt((beta*1.339983416149452*(2*pi/liftSlope2D))^2+4));
+end
+
+function metrics=checkFinLiftSlope(R)
+R=fixedGeometry(R);
+defaultR=rmfield(R,'FinLiftSlope2D');
+defaultR=rocketPlantBuildAero(defaultR);
+flatR=R;
+flatR.FinLiftSlope2D=2*pi;
+flatR=rocketPlantBuildAero(flatR);
+assert(isequal(defaultR.AeroFinPlanform,flatR.AeroFinPlanform) && ...
+    isequal(defaultR.AeroFinLiftNumerator,flatR.AeroFinLiftNumerator) && ...
+    isequal(defaultR.AeroSurfaceCP,flatR.AeroSurfaceCP), ...
+    'RocketAeroCheck:DefaultLiftSlope', ...
+    'Omitting the 2-D lift slope must reproduce the explicit flat-plate configuration.');
+
+slopes=[2*pi;0.11/0.017453293;4.5;8.1];
+machPoints=[0.3;0.79;0.9;1.6];
+x=freeState(R);
+[rho,~,sound]=rocketPlantAtmosphere(R.AltitudeMSL+1000);
+alpha=0.02;
+maximumForceError=0;
+maximumSlopeError=0;
+for k=1:numel(slopes)
+    caseR=R;
+    caseR.FinLiftSlope2D=slopes(k);
+    caseR=maskDragAndRoll(rocketPlantBuildAero(caseR));
+    caseR.AeroSurfaceCP(:)=0;
+    caseR.AeroSurfaceCNa(:)=0;
+    for j=1:numel(machPoints)
+        speed=machPoints(j)*sound;
+        x(4:6)=speed*[sin(alpha);0;cos(alpha)];
+        expectedSlope=goldenSingleFin(norm(x(4:6))/sound,slopes(k))*8/3;
+        expectedForce=[-0.5*rho*speed^2*(pi*0.05^2)*expectedSlope*alpha;0;0];
+        [force,moment,aero]=rocketPlantAerodynamics(x,0,caseR);
+        maximumForceError=max(maximumForceError,norm(force-expectedForce));
+        maximumSlopeError=max(maximumSlopeError,abs(aero.cna(2)-expectedSlope));
+        assert(norm(force-expectedForce)<2e-8 && ...
+            abs(aero.cna(2)-expectedSlope)<2e-10 && norm(moment)<1e-12, ...
+            'RocketAeroCheck:ConfigurableLiftSlope', ...
+            'Airfoil lift slope did not propagate through the source Diederich/Mach law.');
+    end
+end
+
+invalid={0,-1,NaN,Inf,[2*pi;2*pi],2*pi+1i,'6.3',[]};
+for k=1:numel(invalid)
+    badR=R;
+    badR.FinLiftSlope2D=invalid{k};
+    rejected=false;
+    try
+        rocketPlantBuildAero(badR);
+    catch exception
+        rejected=strcmp(exception.identifier,'RocketPlant:InvalidFinLiftSlope');
+    end
+    assert(rejected,'RocketAeroCheck:InvalidLiftSlope', ...
+        'Invalid airfoil lift slope was accepted or failed for the wrong reason.');
+end
+metrics=struct('LiftSlopes2DPerRadian',slopes,'MachPoints',machPoints, ...
+    'DefaultMatchesFlatPlate',true,'InvalidCasesRejected',numel(invalid), ...
+    'MaximumForceErrorN',maximumForceError,'MaximumSlopeError',maximumSlopeError);
 end
 
 function metrics=checkWindHeight(R)

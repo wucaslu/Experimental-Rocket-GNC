@@ -9,3 +9,5 @@
 *.pdf
 *.json
 .rp-env/
+/Navigation/RocketPlant/validation
+/Navigation/tests

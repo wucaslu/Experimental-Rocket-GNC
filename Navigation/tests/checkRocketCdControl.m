@@ -9,6 +9,7 @@ navigationDirectory=fileparts(fileparts(mfilename('fullpath')));
 previousPath=path;
 pathCleanup=onCleanup(@() path(previousPath));
 addpath(fullfile(navigationDirectory,'functions','aux_Rocket'));
+addpath(fullfile(navigationDirectory,'functions','aux_Motor'));
 [Rocket,Weather]=loadSettings(navigationDirectory);
 names={'disabledOverrideCompatibility','absoluteCoefficientForceOracle', ...
     'normalForcesAndMomentsIndependent','frameAndConsumerForwarding', ...
@@ -51,6 +52,7 @@ function [Rocket,Weather]=loadSettings(navigationDirectory)
 Rocket=struct();
 Weather=struct();
 run(fullfile(navigationDirectory,'settings','rocketPlantSettings.m'));
+Rocket.UseCdLookup=1; % exercise the table/absolute-Cd API independently of analysis mode
 run(fullfile(navigationDirectory,'settings','weatherSettings.m'));
 end
 
@@ -107,7 +109,7 @@ x=freeState(R);
 x(7:10)=[0;0;0;1];
 x(11:13)=0;
 [rho,~,sound]=rocketPlantAtmosphere(R.AltitudeMSL+1000);
-times=[R.IgnitionTime+1;R.IgnitionTime+R.ThrustTime(end)+1];
+times=[R.IgnitionTime+1;R.IgnitionTime+R.Motor.StaticFire.Time(end)+1];
 machPoints=[0.3;0.8;1.2;3.5];
 commands=[0;0.2;0.8;2];
 maximumForceError=0;
@@ -117,7 +119,8 @@ for mode=1:numel(times)
         mach=machPoints(k);
         speed=mach*sound;
         x(4:6)=[0;0;speed];
-        nominal=interp1(R.AeroMach,nominalTable,mach,'linear');
+        usedMach=min(R.AeroMach(end),max(R.AeroMach(1),mach));
+        nominal=interp1(R.AeroMach,nominalTable,usedMach,'linear');
         q=0.5*rho*speed^2;
         for j=1:numel(commands)
             for enabled=[false true]
@@ -205,8 +208,21 @@ function R=oneDimensionalRocket(R)
 R.Ts=0.02;
 R.MaxStep=0.002;
 R.IgnitionTime=1e6;
-R.PropellantMass=0;
-R.PropellantInertia=zeros(3,1);
+% Consolidate inert motor hardware so analytic constant-mass formulas can
+% continue to use DryMass and DryInertia directly.
+R.DryMass=R.DryMass+R.Motor.Properties.DryMass;
+R.DryInertia=R.DryInertia+R.Motor.Properties.DryInertia;
+R.DryCenterOfMassZ=0; % ideal fixture tracks its constant center of mass
+R.Motor.Properties.DryMass=0;
+R.Motor.Properties.DryInertia=zeros(3,1);
+R.Motor.Properties.FuelInitialMass=0;
+R.Motor.Properties.FuelResidualMass=0;
+R.Motor.Properties.OxidizerInitialMass=0;
+R.Motor.Properties.OxidizerResidualMass=0;
+R.Motor.Properties.FuelInitialInertia=zeros(3,1);
+R.Motor.Properties.FuelResidualInertia=zeros(3,1);
+R.Motor.Properties.OxidizerInitialInertia=zeros(3,1);
+R.Motor.Properties.OxidizerResidualInertia=zeros(3,1);
 R.ThrustOffset=zeros(3,1);
 R.ThrustDirection=[0;0;1];
 R.WindNED(:)=0;
@@ -259,10 +275,9 @@ nominal=advance(x,0,duration,R,command,false);
 assert(actual(4)<nominal(4) && actual(1)<nominal(1), ...
     'RocketCdCheck:CoastResponse','Higher absolute Cd does not reduce forward coast speed/distance.');
 R.IgnitionTime=0;
-R.ThrustTime=[0;0.1;5;5.1];
-R.ThrustForce=[0;500;500;0];
-impulse=cumtrapz(R.ThrustTime,R.ThrustForce);
-R.ThrustCumulativeImpulse=impulse/impulse(end);
+[R.Motor.StaticFire,R.Motor.Type,R.Motor.Properties]= ...
+    rocketMotorPrepare([0 0;0.1 500;5 500;5.1 0], ...
+    R.Motor.Type,R.Motor.Properties);
 initialSpeed=30;
 command=0.9;
 x=horizontalState(R,initialSpeed);

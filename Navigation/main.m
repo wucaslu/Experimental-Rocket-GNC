@@ -1,6 +1,10 @@
 clc
 close all
 
+addpath("C:\Users\wujia\.matlab\agentic-toolkits\simulink")
+satk_initialize
+shareMATLABSession()
+
 addpath('functions/')
 addpath('functions/aux_math/')
 addpath('functions/aux_MEKF/')

@@ -14,6 +14,7 @@ navigationDirectory=fileparts(fileparts(mfilename('fullpath')));
 previousPath=path;
 pathCleanup=onCleanup(@() path(previousPath)); %#ok<NASGU>
 addpath(fullfile(navigationDirectory,'functions','aux_Rocket'));
+addpath(fullfile(navigationDirectory,'functions','aux_Motor'));
 [Rocket,Weather]=loadSettings(navigationDirectory);
 names={'neutralLegacyConditions','stationAnchorAndMoistAir', ...
     'dryIsothermalHydrostatics','profileHydrostaticGradient', ...
@@ -57,6 +58,9 @@ end
 
 function [Rocket,Weather]=loadSettings(navigationDirectory)
 run(fullfile(navigationDirectory,'settings','rocketPlantSettings.m'));
+% Isolate weather from the separately tested RocketPy compatibility mode.
+Rocket.MomentumModel=0;
+Rocket.IncludeCoriolis=0;
 run(fullfile(navigationDirectory,'settings','weatherSettings.m'));
 end
 
@@ -322,12 +326,18 @@ assert(norm(wind-[21;-0.5;0])<1e-12 && norm(force-expectedForce)<1e-8 && ...
     'RocketWeatherCheck:WeatherCP','Profile density, held gust or CP-local weather wind is inconsistent in aerodynamics.');
 [aN,~,debug]=rocketPlantLoads(x,60,9.80665,R,W,gust);
 [specificForce,bodyField,forceDebug]=rocketPlantForces(x,60,9.80665,[1;2;3],R,W,gust);
-[~,mass]=rocketPlantProperties(60,R);
+[~,mass,inertia,massRate,~,massProperties]=rocketPlantProperties(60,R);
+assert(massRate==0); % preburn constant-mass rigid-body reference
+% The velocity state/IMU track fixed O. For this zero-rate body, CM and
+% reference acceleration differ by alpha x center even without combustion.
+expectedAlpha=(expectedMoment-cross(massProperties.CenterOfMass,expectedForce))./inertia;
+expectedReferenceSpecificForce=expectedForce/mass- ...
+    cross(expectedAlpha,massProperties.CenterOfMass);
 [~,~,pNEU,~,pressure]=rocketPlantKinematics(x,R,W);
 assert(isequal(debug(7:8),[rho;p]) && isequal(forceDebug(7:8),[rho;p]) && ...
     abs(pressure-p)<1e-10 && pNEU(3)==h && ...
-    norm(aN-expectedForce/mass-[0;0;9.80665])<1e-10 && ...
-    norm(specificForce-expectedForce/mass)<1e-10 && norm(bodyField-[1;2;3])<1e-12, ...
+    norm(aN-expectedReferenceSpecificForce-[0;0;9.80665])<1e-10 && ...
+    norm(specificForce-expectedReferenceSpecificForce)<1e-10 && norm(bodyField-[1;2;3])<1e-12, ...
     'RocketWeatherCheck:PressureTruth','Thermodynamics, kinematic pressure or IMU truth differs between weather consumers.');
 metrics=struct('DensityKgpm3',rho,'PressurePa',pressure,'HeldGustNEDMps',gust, ...
     'CPAirVelocityBodyMps',surfaceVelocity,'ComponentForceBodyN',force);
@@ -404,12 +414,21 @@ end
 function metrics=checkSource(navigationDirectory)
 files=dir(fullfile(navigationDirectory,'functions','aux_Rocket','rocketWeather*.m'));
 assert(numel(files)>=5,'RocketWeatherCheck:MissingHelpers','Weather helper source files are missing.');
+% Loaders/callbacks deliberately read files, fetch data or initialize the
+% workspace before simulation. Runtime atmosphere/wind helpers may not.
+initializers={'rocketWeatherLoadForecast.m','rocketWeatherForecastInitialize.m', ...
+    'rocketWeatherLoadNotebook.m'};
 for k=1:numel(files)
     source=fileread(fullfile(files(k).folder,files(k).name));
     assert(isempty(regexp(source,'(?m)^\s*(persistent|global)\b','once')) && ...
-        isempty(regexp(source,'\b(rand|randn|rng|evalin|assignin|readmatrix|readtable)\s*\(','once')) && ...
+        isempty(regexp(source,'\b(rand|randn|rng)\s*\(','once')) && ...
         isempty(regexp(source,'\bcoder\.extrinsic\b','once')), ...
-        'RocketWeatherCheck:HiddenState','%s contains RNG, hidden state, workspace access or extrinsics.',files(k).name);
+        'RocketWeatherCheck:HiddenState','%s contains RNG, hidden state or extrinsics.',files(k).name);
+    if ~ismember(files(k).name,initializers)
+        assert(isempty(regexp(source, ...
+            '\b(evalin|assignin|readmatrix|readtable|fileread|webread|fopen|load|save)\s*\(','once')), ...
+            'RocketWeatherCheck:RuntimeIO','%s accesses files, network or workspace at runtime.',files(k).name);
+    end
 end
 metrics=struct('FilesChecked',numel(files),'HiddenStateAndRNGAbsent',true);
 end

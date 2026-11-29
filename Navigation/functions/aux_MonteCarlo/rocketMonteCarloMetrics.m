@@ -4,8 +4,10 @@ function row=rocketMonteCarloMetrics(out,vars,runId,elapsed,targetTolerance)
 % ErrorMessage. vars contains that run's Rocket, Airbrake and LLA0 snapshot;
 % LLA0(3) is the launch MSL origin [m]. runId is the integer run identifier,
 % elapsed is host wall time [s], and targetTolerance is an AGL tolerance [m].
-% Required logs: RocketPlantState, AirbrakeControl, AirbrakeLQRDiagnostics,
+% Required logs: RocketPlantState, AirbrakeControl, AirbrakeGuidanceDiagnostics,
 % WeatherTruth and MC_Attitude/Velocity/Position/GyroBias/AccelBias Datasets.
+% Historical AirbrakeLQRDiagnostics is accepted when the generic guidance
+% log is absent. Both guidance logs contain 24 scalar diagnostic channels.
 % q/p/v Dataset elements are truth then Navigation; bias elements are
 % Navigation then truth. Quaternions are scalar-last body-to-NED. Root
 % position is [North, East, absolute MSL Up]; velocity is NEU.
@@ -21,6 +23,11 @@ function row=rocketMonteCarloMetrics(out,vars,runId,elapsed,targetTolerance)
 % Missing/malformed/nonfinite logs raise named errors and fail fast rather
 % than being silently classified as completed flights. No model, settings,
 % workspace or random stream is changed.
+% Riccati updates are counted only for ControlLawMode 3. For MPC mode 4,
+% status 1 counts a successful MPC update and status -2 a failed QP attempt;
+% slots 14:16 report total QP iterations, relative KKT residual and maximum
+% constraint violation. Their maxima use solver attempts only. Absent mode
+% information or inapplicable solver diagnostics remain NaN.
 if nargin<1,out=[];end
 if nargin<2,vars=struct();end
 if nargin<3,runId=NaN;end
@@ -44,7 +51,11 @@ assert(~isempty(time) && all(isfinite(time)) && all(diff(time)>0), ...
     'RocketMonteCarlo:Time','Truth timestamps must be finite and strictly increasing.');
 truth=alignedSamples(out.RocketPlantState,time,17);
 control=alignedSamples(out.AirbrakeControl,time,12);
-diagnostics=alignedSamples(out.AirbrakeLQRDiagnostics,time,24);
+if ismember('AirbrakeGuidanceDiagnostics',out.who)
+    diagnostics=alignedSamples(out.AirbrakeGuidanceDiagnostics,time,24);
+else
+    diagnostics=alignedSamples(out.AirbrakeLQRDiagnostics,time,24);
+end
 weather=alignedSamples(out.WeatherTruth,time,11);
 qTruth=scopeSamples(out.MC_Attitude,1,time,4);
 qNav=scopeSamples(out.MC_Attitude,2,time,4);
@@ -111,7 +122,25 @@ if numel(time)>1
 end
 valid=diagnostics(:,1)>.5;
 row.GuidanceUpdates=nnz(any(diagnostics~=0,2));
-row.RiccatiUpdates=nnz(valid & diagnostics(:,2)==1);
+if isfield(vars.Airbrake,'ControlLawMode')
+    mode=vars.Airbrake.ControlLawMode;
+    validateattributes(mode,{'numeric'},{'scalar','real','finite'});
+    row.RiccatiUpdates=0;
+    row.MPCUpdates=0;
+    row.MPCFailures=0;
+    if mode==3
+        row.RiccatiUpdates=nnz(valid & diagnostics(:,2)==1);
+    elseif mode==4
+        row.MPCUpdates=nnz(valid & diagnostics(:,2)==1);
+        row.MPCFailures=nnz(diagnostics(:,2)==-2);
+        attempted=diagnostics(:,2)==1 | diagnostics(:,2)==-2;
+        if any(attempted)
+            row.MaxMPCIterations=max(diagnostics(attempted,14));
+            row.MaxMPCKKTResidual=max(diagnostics(attempted,15));
+            row.MaxMPCConstraintViolation=max(diagnostics(attempted,16));
+        end
+    end
+end
 row.LowTargetUpdates=nnz(valid & diagnostics(:,2)==3);
 row.HighTargetUpdates=nnz(valid & diagnostics(:,2)==2);
 
@@ -145,7 +174,9 @@ row=struct('RunId',runId,'Status',"failed",'Message',"", ...
     'LandingNorthM',NaN,'LandingEastM',NaN,'LandingRangeM',NaN, ...
     'FinalNorthM',NaN,'FinalEastM',NaN,'MaxSpeedMps',NaN,'MaxMach',NaN, ...
     'MaxBodyRateRadps',NaN,'MaxActuatorPosition',NaN,'MaxActuatorRate',NaN, ...
-    'GuidanceUpdates',NaN,'RiccatiUpdates',NaN,'LowTargetUpdates',NaN, ...
+    'GuidanceUpdates',NaN,'RiccatiUpdates',NaN,'MPCUpdates',NaN,'MPCFailures',NaN, ...
+    'MaxMPCIterations',NaN,'MaxMPCKKTResidual',NaN,'MaxMPCConstraintViolation',NaN, ...
+    'LowTargetUpdates',NaN, ...
     'HighTargetUpdates',NaN,'MaxPositionErrorM',NaN,'PositionRMSEM',NaN, ...
     'MaxAttitudeErrorDeg',NaN,'AttitudeRMSEDeg',NaN,'PeakNavigationHeightErrorM',NaN);
 end

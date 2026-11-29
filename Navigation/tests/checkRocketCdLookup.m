@@ -9,6 +9,7 @@ navigationDirectory=fileparts(fileparts(mfilename('fullpath')));
 previousPath=path;
 pathCleanup=onCleanup(@() path(previousPath));
 addpath(fullfile(navigationDirectory,'functions','aux_Rocket'));
+addpath(fullfile(navigationDirectory,'functions','aux_Motor'));
 [Rocket,example]=loadSettings(navigationDirectory);
 names={'nonuniformBilinearOracle','clippingAndNumericScalars', ...
     'editableExampleTable','windFrameAndSourcePriority', ...
@@ -48,6 +49,8 @@ function [Rocket,CdLookup]=loadSettings(navigationDirectory)
 Rocket=struct();
 CdLookup=struct();
 run(fullfile(navigationDirectory,'settings','rocketPlantSettings.m'));
+Rocket.UseCdLookup=1; % controlled-table fixture, independent of Calisto analysis mode
+RocketCdLookupSource='scenario'; % This check retains its legacy velocity-grid fixture.
 run(fullfile(navigationDirectory,'settings','rocketCdLookupSettings.m'));
 end
 
@@ -170,8 +173,20 @@ end
 
 function R=horizontalCoastRocket(R)
 R.IgnitionTime=1e6;
-R.PropellantMass=0;
-R.PropellantInertia=zeros(3,1);
+% Keep the independently derived quadratic-drag oracle at constant mass.
+R.DryMass=R.DryMass+R.Motor.Properties.DryMass;
+R.DryInertia=R.DryInertia+R.Motor.Properties.DryInertia;
+R.DryCenterOfMassZ=0; % ideal fixture tracks its constant center of mass
+R.Motor.Properties.DryMass=0;
+R.Motor.Properties.DryInertia=zeros(3,1);
+R.Motor.Properties.FuelInitialMass=0;
+R.Motor.Properties.FuelResidualMass=0;
+R.Motor.Properties.OxidizerInitialMass=0;
+R.Motor.Properties.OxidizerResidualMass=0;
+R.Motor.Properties.FuelInitialInertia=zeros(3,1);
+R.Motor.Properties.FuelResidualInertia=zeros(3,1);
+R.Motor.Properties.OxidizerInitialInertia=zeros(3,1);
+R.Motor.Properties.OxidizerResidualInertia=zeros(3,1);
 R.ThrustOffset=zeros(3,1);
 R.WindNED(:)=0;
 R.AeroSurfaceCNa(:)=0;

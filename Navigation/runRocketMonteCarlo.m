@@ -29,7 +29,14 @@ validateattributes(numRuns,{'numeric'},{'real','finite','scalar','integer','posi
 navigationDirectory=fileparts(mfilename('fullpath'));
 previousPath=path;pathCleanup=onCleanup(@() path(previousPath));
 addpath(navigationDirectory,fullfile(navigationDirectory,'settings'), ...
-    fullfile(navigationDirectory,'functions','aux_MonteCarlo'));
+    fullfile(navigationDirectory,'settings','environment'), ...
+    fullfile(navigationDirectory,'functions'), ...
+    fullfile(navigationDirectory,'functions','aux_MonteCarlo'), ...
+    fullfile(navigationDirectory,'functions','aux_Rocket'), ...
+    fullfile(navigationDirectory,'functions','aux_Motor'), ...
+    fullfile(navigationDirectory,'functions','aux_math'), ...
+    fullfile(navigationDirectory,'functions','aux_MEKF'), ...
+    fullfile(navigationDirectory,'functions','aux_GNSS'));
 defaults=rocketMonteCarloSettings();
 if nargin<2,options=struct();end
 options=mergeOptions(defaults,options);
@@ -99,7 +106,8 @@ for index=1:numRuns
     in=Simulink.SimulationInput(model);
     in=in.setModelParameter('InitFcn','','FastRestart','off','LoadExternalInput','off', ...
         'CaptureErrors','on','ReturnWorkspaceOutputs','on','StartTime','0', ...
-        'StopTime',num2str(nominal.Rocket.IgnitionTime+options.FlightDurationS,17));
+        'StopTime',num2str(vars.Rocket.IgnitionTime+options.FlightDurationS,17), ...
+        'SimulationMode',char(options.SimulationMode));
     names=fieldnames(vars);
     for j=1:numel(names)
         if ismember(names{j},workspaceNames)
@@ -184,11 +192,18 @@ logicalNames={'RunSimulations','SaveSimulations','MakePlots','RandomizeNoiseSeed
 for k=1:numel(logicalNames)
     validateattributes(options.(logicalNames{k}),{'logical'},{'scalar'});
 end
-textNames={'Model','ParameterSet','Scenario','WeatherSource','CdLookupSource','OutputDirectory','MotorDataset'};
+textNames={'Model','ParameterSet','Scenario','WeatherSource','CdLookupSource', ...
+    'OutputDirectory','MotorDataset','UncertaintyDistribution','FigureVisible','SimulationMode'};
 for k=1:numel(textNames)
     v=options.(textNames{k});assert((ischar(v) && (isrow(v)||isempty(v))) || ...
         (isstring(v)&&isscalar(v)),'RocketMC:Text','%s must be one string.',textNames{k});
 end
+assert(ismember(string(options.UncertaintyDistribution),["normal-lognormal","uniform"]), ...
+    'RocketMC:Distribution','UncertaintyDistribution must be normal-lognormal or uniform.');
+assert(ismember(string(options.FigureVisible),["on","off"]), ...
+    'RocketMC:FigureVisible','FigureVisible must be on or off.');
+assert(ismember(string(options.SimulationMode),["normal","accelerator"]), ...
+    'RocketMC:SimulationMode','SimulationMode must be normal or accelerator.');
 assert(isstruct(options.MotorImportOptions) && isscalar(options.MotorImportOptions), ...
     'RocketMC:MotorImportOptions','MotorImportOptions must be a scalar structure.');
 if ~isempty(options.ControlEnabled),validateattributes(options.ControlEnabled, ...
@@ -201,6 +216,10 @@ for k=1:numel(names)
     validateattributes(value,{'numeric'},{'real','finite','nonnegative'});
     assert(isequal(size(value),size(defaults.Uncertainty.(names{k}))), ...
         'RocketMC:UncertaintyShape','Wrong uncertainty size: %s.',names{k});
+    if strcmp(options.UncertaintyDistribution,'uniform') && endsWith(names{k},'Relative')
+        assert(all(value(:)<1/sqrt(3)),'RocketMC:UniformSupport', ...
+            'Uniform positive multipliers require %s < 1/sqrt(3).',names{k});
+    end
 end
 end
 
@@ -213,6 +232,11 @@ if ~isempty(options.NominalVariables)
     vars=options.NominalVariables;
     assert(isstruct(vars)&&isscalar(vars)&&all(isfield(vars,required)), ...
         'RocketMC:Nominal','NominalVariables must contain the complete initialized snapshot.');
+    if ~isfield(vars.Airbrake,'MPC')
+        % Archived LQR snapshots predate the MPC parameter schema. Preserve
+        % their controller selector while providing the new chart's fields.
+        vars.Airbrake.MPC=airbrakeMPCSettings();
+    end
     return
 end
 RocketParameterSet=char(options.ParameterSet); %#ok<NASGU> consumed by initialization script
@@ -267,6 +291,8 @@ end
 
 function summary=summarize(results,options)
 summary.Seed=options.Seed;
+summary.UncertaintyDistribution=options.UncertaintyDistribution;
+summary.TruncationSigma=options.TruncationSigma;
 summary.Runs=height(results);
 summary.RunSimulations=options.RunSimulations;
 summary.SampleFailures=nnz(results.Status=="sample_failed");

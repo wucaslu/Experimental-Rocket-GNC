@@ -28,6 +28,8 @@ function [thrust,motorMass,motorInertia,massRate,inertiaRate,remaining,Geometry]
 % Parallel-axis terms place total motor inertia at the current motor center.
 % Measured mass profiles interpolate linearly. Absent profiles use exact
 % integrated piecewise-linear thrust with constant effective exhaust velocity.
+% Explicit abrupt endpoint records retain nonzero initial/final samples:
+% thrust is zero before tau=0 and at/after Time(end), with no invented tail.
 % Hybrid/liquid impulse fallback assumes constant consumed oxidizer/fuel ratio.
 % This is data-driven motor replay, not a grain/chamber combustion prediction.
 % All state is supplied explicitly; there are no retained variables.

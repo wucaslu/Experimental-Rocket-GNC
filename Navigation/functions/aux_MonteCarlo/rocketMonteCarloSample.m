@@ -10,53 +10,59 @@ function [vars,sample] = rocketMonteCarloSample(nominal,options,runId)
 % remain fixed; only existing random seeds are optionally renewed.
 stream=RandStream('Threefry','Seed',options.Seed);
 stream.Substream=runId;
-u=options.Uncertainty; b=options.TruncationSigma;
+u=options.Uncertainty;
+distribution=struct('Family','normal-lognormal','Bound',options.TruncationSigma);
+if isfield(options,'UncertaintyDistribution')
+    distribution.Family=char(options.UncertaintyDistribution);
+end
+assert(ismember(string(distribution.Family),["normal-lognormal","uniform"]), ...
+    'RocketMC:Distribution','Unknown uncertainty distribution.');
 sample.RunId=runId;
-sample.DryMassScale=positive(stream,u.DryMassRelative,b);
-sample.DryInertiaScale=positive(stream,u.DryInertiaRelative,b);
-sample.AirframeCenterOffsetM=normal(stream,u.AirframeCenterOfMassM,b);
-sample.BodyRadiusScale=positive(stream,u.BodyRadiusRelative,b);
-sample.FinDimensionScale=positive(stream,u.FinDimensionsRelative,b);
-sample.FinCantOffsetRad=normal(stream,u.FinCantRad,b);
-sample.FinLiftSlopeScale=positive(stream,u.FinLiftSlopeRelative,b);
-sample.DragAreaScale=positive(stream,u.DragAreaRelative,b);
-sample.MotorDryMassScale=positive(stream,u.MotorDryMassRelative,b);
-sample.MotorInertiaScale=positive(stream,u.MotorInertiaRelative,b);
-sample.MotorPositionOffsetM=normal(stream,u.MotorPositionM,b);
-sample.MotorDryCenterOffsetM=normal(stream,u.MotorDryCenterOfMassM,b);
-sample.GrainDensityScale=positive(stream,u.GrainDensityRelative,b);
-sample.GrainDimensionScale=positive(stream,u.GrainDimensionsRelative,b);
-sample.FuelMassScale=positive(stream,u.FuelMassRelative,b);
-sample.OxidizerMassScale=positive(stream,u.OxidizerMassRelative,b);
-sample.ExhaustVelocityScale=positive(stream,u.ExhaustVelocityRelative,b);
-sample.BurnTimeScale=positive(stream,u.BurnTimeRelative,b);
-sample.RailLengthScale=positive(stream,u.RailLengthRelative,b);
-sample.LaunchInclinationOffsetRad=normal(stream,u.LaunchInclinationRad,b);
-sample.LaunchHeadingOffsetRad=normal(stream,u.LaunchHeadingRad,b);
-sample.LaunchRollOffsetRad=normal(stream,u.LaunchRollRad,b);
-sample.LaunchAltitudeOffsetM=normal(stream,u.LaunchAltitudeM,b);
-sample.IgnitionTimeOffsetS=normal(stream,u.IgnitionTimeS,b);
-sample.DrogueCdSScale=positive(stream,u.CanopyCdSRelative,b);
-sample.MainCdSScale=positive(stream,u.CanopyCdSRelative,b);
-sample.DrogueInflationScale=positive(stream,u.CanopyInflationRelative,b);
-sample.MainInflationScale=positive(stream,u.CanopyInflationRelative,b);
-sample.DrogueLagOffsetS=normal(stream,u.RecoveryLagS,b);
-sample.MainLagOffsetS=normal(stream,u.RecoveryLagS,b);
-sample.MainTriggerOffsetM=normal(stream,u.MainTriggerAltitudeM,b);
-sample.TemperatureOffsetK=normal(stream,u.TemperatureK,b);
-sample.PressureScale=positive(stream,u.PressureRelative,b);
-sample.LapseRateOffsetKpm=normal(stream,u.LapseRateKpm,b);
-sample.RelativeHumidityOffset=normal(stream,u.RelativeHumidity,b);
-sample.WindOffsetNED=normal(stream,u.WindOffsetNED,b);
-sample.WindShearNED=normal(stream,u.WindShearNED,b);
-sample.GustRmsNED=abs(normal(stream,u.AdditionalGustRmsNED,b));
+sample.DryMassScale=positive(stream,u.DryMassRelative,distribution);
+sample.DryInertiaScale=positive(stream,u.DryInertiaRelative,distribution);
+sample.AirframeCenterOffsetM=normal(stream,u.AirframeCenterOfMassM,distribution);
+sample.BodyRadiusScale=positive(stream,u.BodyRadiusRelative,distribution);
+sample.FinDimensionScale=positive(stream,u.FinDimensionsRelative,distribution);
+sample.FinCantOffsetRad=normal(stream,u.FinCantRad,distribution);
+sample.FinLiftSlopeScale=positive(stream,u.FinLiftSlopeRelative,distribution);
+sample.DragAreaScale=positive(stream,u.DragAreaRelative,distribution);
+sample.MotorDryMassScale=positive(stream,u.MotorDryMassRelative,distribution);
+sample.MotorInertiaScale=positive(stream,u.MotorInertiaRelative,distribution);
+sample.MotorPositionOffsetM=normal(stream,u.MotorPositionM,distribution);
+sample.MotorDryCenterOffsetM=normal(stream,u.MotorDryCenterOfMassM,distribution);
+sample.GrainDensityScale=positive(stream,u.GrainDensityRelative,distribution);
+sample.GrainDimensionScale=positive(stream,u.GrainDimensionsRelative,distribution);
+sample.FuelMassScale=positive(stream,u.FuelMassRelative,distribution);
+sample.OxidizerMassScale=positive(stream,u.OxidizerMassRelative,distribution);
+sample.ExhaustVelocityScale=positive(stream,u.ExhaustVelocityRelative,distribution);
+sample.BurnTimeScale=positive(stream,u.BurnTimeRelative,distribution);
+sample.RailLengthScale=positive(stream,u.RailLengthRelative,distribution);
+sample.LaunchInclinationOffsetRad=normal(stream,u.LaunchInclinationRad,distribution);
+sample.LaunchHeadingOffsetRad=normal(stream,u.LaunchHeadingRad,distribution);
+sample.LaunchRollOffsetRad=normal(stream,u.LaunchRollRad,distribution);
+sample.LaunchAltitudeOffsetM=normal(stream,u.LaunchAltitudeM,distribution);
+sample.IgnitionTimeOffsetS=normal(stream,u.IgnitionTimeS,distribution);
+sample.DrogueCdSScale=positive(stream,u.CanopyCdSRelative,distribution);
+sample.MainCdSScale=positive(stream,u.CanopyCdSRelative,distribution);
+sample.DrogueInflationScale=positive(stream,u.CanopyInflationRelative,distribution);
+sample.MainInflationScale=positive(stream,u.CanopyInflationRelative,distribution);
+sample.DrogueLagOffsetS=normal(stream,u.RecoveryLagS,distribution);
+sample.MainLagOffsetS=normal(stream,u.RecoveryLagS,distribution);
+sample.MainTriggerOffsetM=normal(stream,u.MainTriggerAltitudeM,distribution);
+sample.TemperatureOffsetK=normal(stream,u.TemperatureK,distribution);
+sample.PressureScale=positive(stream,u.PressureRelative,distribution);
+sample.LapseRateOffsetKpm=normal(stream,u.LapseRateKpm,distribution);
+sample.RelativeHumidityOffset=normal(stream,u.RelativeHumidity,distribution);
+sample.WindOffsetNED=normal(stream,u.WindOffsetNED,distribution);
+sample.WindShearNED=normal(stream,u.WindShearNED,distribution);
+sample.GustRmsNED=abs(normal(stream,u.AdditionalGustRmsNED,distribution));
 sample.GustPhases=2*pi*rand(stream,size(nominal.Weather.GustPhases));
 if all(u.AdditionalGustRmsNED==0),sample.GustPhases=nominal.Weather.GustPhases;end
-sample.NavPositionErrorNEDM=normal(stream,u.NavPositionNEDM,b);
-sample.NavVelocityErrorNEDMps=normal(stream,u.NavVelocityNEDMps,b);
-sample.NavAttitudeErrorRad=normal(stream,u.NavAttitudeRad,b);
-sample.NavGyroBiasErrorRadps=normal(stream,u.NavGyroBiasRadps,b);
-sample.NavAccelBiasErrorMps2=normal(stream,u.NavAccelBiasMps2,b);
+sample.NavPositionErrorNEDM=normal(stream,u.NavPositionNEDM,distribution);
+sample.NavVelocityErrorNEDMps=normal(stream,u.NavVelocityNEDMps,distribution);
+sample.NavAttitudeErrorRad=normal(stream,u.NavAttitudeRad,distribution);
+sample.NavGyroBiasErrorRadps=normal(stream,u.NavGyroBiasRadps,distribution);
+sample.NavAccelBiasErrorMps2=normal(stream,u.NavAccelBiasMps2,distribution);
 vars=nominal;
 R=nominal.Rocket;
 R.DryMass=R.DryMass*sample.DryMassScale;
@@ -144,16 +150,27 @@ sample.FuelMassScaleActive=~sample.PropellantGeometryEnabled;
 sample.OxidizerMassScaleActive=R.Motor.Properties.OxidizerInitialMass>0;
 end
 
-function value=normal(stream,sigma,bound)
+function value=normal(stream,sigma,distribution)
+if strcmp(distribution.Family,'uniform')
+    value=sqrt(3)*sigma.*(2*rand(stream,size(sigma))-1);
+    return
+end
 % Inverse-CDF draw needs no Statistics Toolbox and no rejection loop.
+bound=distribution.Bound;
 lower=.5*(1+erf(-bound/sqrt(2)));upper=1-lower;
 z=sqrt(2)*erfinv(2*(lower+(upper-lower)*rand(stream,size(sigma)))-1);
 value=sigma.*z;
 end
 
-function value=positive(stream,relativeSigma,bound)
+function value=positive(stream,relativeSigma,distribution)
+if strcmp(distribution.Family,'uniform')
+    assert(all(relativeSigma(:)<1/sqrt(3)),'RocketMC:UniformSupport', ...
+        'Uniform positive multipliers need relative uncertainty below 1/sqrt(3).');
+    value=1+normal(stream,relativeSigma,distribution);
+    return
+end
 logSigma=sqrt(log1p(relativeSigma.^2));
-value=exp(-.5*logSigma.^2+normal(stream,logSigma,bound));
+value=exp(-.5*logSigma.^2+normal(stream,logSigma,distribution));
 end
 
 function q=attitudeError(nominal,error)

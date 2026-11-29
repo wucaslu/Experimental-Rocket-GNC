@@ -1,0 +1,53 @@
+{
+  "Notebook": "C:\\Users\\wujia\\Downloads\\getting_started.ipynb",
+  "NotebookSHA256": "A947E0F9ED418447582D3A0B65F264E2DAD1C5C61A341DFF883EBD1976D42E4A",
+  "RetrievedDate": "2026-10-12",
+  "UpstreamReference": "master; assets archived locally with numeric data preserved and whitespace normalized",
+  "Assets": [
+    {
+      "File": "cd_lookup.csv",
+      "SHA256": "726458BA1AAE15961A32E7657B3305FAC666D3F41E9E50C23B212CBAA9AB92FE",
+      "Source": "Derived locally; see README.md"
+    },
+    {
+      "File": "Cesaroni_M1670.eng",
+      "SHA256": "BDEECB419466950F84A9D8B9B5FDB6CD974678394276DD3FAEEC8A035E75DEA9",
+      "Source": "https://raw.githubusercontent.com/RocketPy-Team/RocketPy/master/data/motors/cesaroni/Cesaroni_M1670.eng"
+    },
+    {
+      "File": "motor_static_fire.csv",
+      "SHA256": "B6F163AC1BF81E01788272CA6E9E8BF7B5733C91AE3F8453EEEE9E577DB7DB22",
+      "Source": "Derived locally; see README.md"
+    },
+    {
+      "File": "NACA0012-radians.txt",
+      "SHA256": "13EFC64A250BD7BCE92D5D263EF8E63F2E1D421EF398D8E142EB0DF263E06601",
+      "Source": "https://raw.githubusercontent.com/RocketPy-Team/RocketPy/master/data/airfoils/NACA0012-radians.txt"
+    },
+    {
+      "File": "powerOffDragCurve.csv",
+      "SHA256": "94760A42D5F5FAD4FB815F448DB72201FAFD2B2A3C6EC2D2C83618B2953207E0",
+      "Source": "https://raw.githubusercontent.com/RocketPy-Team/RocketPy/master/data/rockets/calisto/powerOffDragCurve.csv"
+    },
+    {
+      "File": "powerOnDragCurve.csv",
+      "SHA256": "94760A42D5F5FAD4FB815F448DB72201FAFD2B2A3C6EC2D2C83618B2953207E0",
+      "Source": "https://raw.githubusercontent.com/RocketPy-Team/RocketPy/master/data/rockets/calisto/powerOnDragCurve.csv"
+    },
+    {
+      "File": "RocketPy-LICENSE.txt",
+      "SHA256": "3238840FA63E441D7803A3FBED6E96AA7E6BC0C9ECC10F0236711C7E5E7AC171",
+      "Source": "https://raw.githubusercontent.com/RocketPy-Team/RocketPy/master/LICENSE"
+    },
+    {
+      "File": "weather_notebook_gfs.csv",
+      "SHA256": "33499719C610F562330B164EA4987417CC6469E94CD096A733F8EBF63FAAC228",
+      "Source": "Executed user notebook, RocketPy 1.13.0, GFS valid 2026-10-13T12:00:00Z; archived replay"
+    },
+    {
+      "File": "weather_notebook_gfs.json",
+      "SHA256": "BCA467EEDA32583CF55CC7D9F0FD51645C4AC6639B92BE7D0AE8FF7B660043BB",
+      "Source": "Executed user notebook, RocketPy 1.13.0, GFS valid 2026-10-13T12:00:00Z; archived replay"
+    }
+  ]
+}

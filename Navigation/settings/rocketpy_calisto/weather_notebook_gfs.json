@@ -1,0 +1,31 @@
+{
+  "SchemaVersion": 1,
+  "Source": "RocketPy 1.13.0 executed getting_started.ipynb",
+  "ValidTimeUTC": "2026-10-13T12:00:00Z",
+  "LatitudeDeg": 32.990254,
+  "LongitudeDeg": -106.974998,
+  "ElevationM": 1471.4659423828125,
+  "RequestedNotebookElevationM": 1400,
+  "SourceNotebookSHA256": "a947e0f9ed418447582d3a0b65f264e2dad1c5c61a341dff883ebd1976d42e4a",
+  "ProfileSHA256": "33499719c610f562330b164ea4987417cc6469e94cd096a733f8ebf63faac228",
+  "Sampling": "301 geometric MSL samples, -200 to +6000 m relative to GFS launch elevation",
+  "SourceForecast": "Live GFS retrieved by the notebook Environment",
+  "HumidityConvention": "Dry ideal-gas density and sound speed exported from RocketPy; no RH output was used",
+  "VerticalWindMps": 0,
+  "License": "RocketPy MIT; adjacent RocketPy-LICENSE.txt",
+  "HeadingDeg": 0,
+  "InclinationDeg": 85,
+  "PhysicalRailLengthM": 5.2,
+  "UpperRailButtonPositionNotebookM": 0.0818,
+  "LowerRailButtonPositionNotebookM": -0.618,
+  "NozzlePositionNotebookM": -1.255,
+  "RailButtonAngularPositionDeg": 45,
+  "InitialQuaternionWxyz": [
+    0.9230002039112792,
+    -0.04029905920751535,
+    0.01669241687462921,
+    0.38231920253318413
+  ],
+  "LocalLaunchRollDeg": -45.0,
+  "EffectiveRailTravelM": 3.8632
+}

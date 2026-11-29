@@ -1,0 +1,13 @@
+{
+  "SchemaVersion": 1,
+  "Source": "RocketPy 1.13.0 airbrakes example standard atmosphere",
+  "ValidTimeUTC": "not applicable: standard atmosphere",
+  "LatitudeDeg": 32.990254,
+  "LongitudeDeg": -106.974998,
+  "ElevationM": 1400,
+  "ProfileSHA256": "231e1785084147e49efd3da945aed7d9554e0900814e5b19b28db1e8a5516f49",
+  "Sampling": "301 geometric MSL samples, -200 to +6000 m above launch",
+  "VerticalWindMps": 0,
+  "License": "RocketPy MIT; adjacent RocketPy-LICENSE.txt",
+  "ReferenceURL": "https://docs.rocketpy.org/en/latest/user/airbrakes.html"
+}

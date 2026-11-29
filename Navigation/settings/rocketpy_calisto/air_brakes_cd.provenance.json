@@ -1,0 +1,17 @@
+{
+  "SourceURL": "https://raw.githubusercontent.com/RocketPy-Team/RocketPy/v1.13.0/data/rockets/calisto/air_brakes_cd.csv",
+  "DocumentationURL": "https://docs.rocketpy.org/en/latest/user/airbrakes.html",
+  "RetrievedClientDate": "2026-10-13",
+  "SHA256": "760bd12658a90f73d1bd24e5563386a798aeaf728636e8c476c10b8e475b456f",
+  "Bytes": 2154,
+  "Columns": [
+    "deployment_level",
+    "mach",
+    "cd"
+  ],
+  "Semantics": "Additive drag coefficient relative to rocket frontal area",
+  "Interpolation": "RocketPy 1.13.0 default N-D Shepard, distance^-3, natural extrapolation",
+  "License": "RocketPy MIT; RocketPy-LICENSE.txt",
+  "PriorURLAttempts": [],
+  "PrintedDocumentationSubset": "Shown values differ from full linked source; example calculations use the downloaded full CSV."
+}

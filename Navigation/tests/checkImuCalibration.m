@@ -16,9 +16,13 @@ function report = checkImuCalibration(outputDirectory)
 %   E  thermal model
 %   F  full-noise end-to-end run of the recommended bench sequence; INFO
 %      rows compare the residuals with the 'calibrated' profile placeholders.
+%   G  the tools runImuCalibration and runImuAllan: simulated sessions
+%      against the injected errors, and the real-data path (CSV read back,
+%      raw counts with renamed columns, microsecond time and chip axes, a
+%      skipped position with and without labels, a logging gap).
 % report = checkImuCalibration(outputDirectory) also writes
 % imu-calibration-checks.json. Synthetic noise uses fixed seeds, so results
-% are deterministic. Runtime is about a minute. The simulator reproduces
+% are deterministic. Runtime is about 70 s. The simulator reproduces
 % the block law verified by tests/checkSensors.m (S1-S3); the Simulink
 % model is not run.
 if nargin<1
@@ -26,14 +30,14 @@ if nargin<1
 end
 navigationDirectory = fileparts(fileparts(mfilename('fullpath')));
 previousPath = path;
-cleanup = onCleanup(@() path(previousPath)); %#ok<NASGU>
-addpath(fullfile(navigationDirectory,'settings'), ...
+cleanup = onCleanup(@() path(previousPath)); 
+addpath(navigationDirectory,fullfile(navigationDirectory,'settings'), ...
     fullfile(navigationDirectory,'functions','aux_Calibration'));
 rows = struct('Id',{},'Name',{},'Value',{},'Expected',{},'Tolerance',{}, ...
     'Result',{},'Source',{});
 
-[S,pinkFilter] = loadSensorSettings(navigationDirectory,'stressed');
-Scal = loadSensorSettings(navigationDirectory,'calibrated');
+[S,pinkFilter] = imuLoadSensorSettings('stressed');
+Scal = imuLoadSensorSettings('calibrated');
 % Example laboratory location: replace with your own bench.
 labLatitude = -22.0;     % [deg]
 labHeight = 850;         % [m] ellipsoidal
@@ -241,14 +245,16 @@ for model = {'linear','quadratic'}
 end
 
 % Continuous bench sequence: 26 positions, turns between them.
-X = S.Gyro;
-X.NLScaleFactor = 0*X.NLScaleFactor;
-KgTrue = diag(1 + X.ScaleFactor)*X.OR;
-XA = S.Acc;
-XA.NLScaleFactor = 0*XA.NLScaleFactor;
-seq = benchSequence(twentysix.Rotation,60,10,4,Ts,g,earthNED);
-[yAcc,yGyro] = simulatePair(XA,X,seq,whiteOnly,600,pinkFilter);
-segments = imuStaticSegments(seq.Time,yAcc,yGyro);
+Sl = S;
+Sl.Acc.NLScaleFactor = 0*Sl.Acc.NLScaleFactor;
+Sl.Gyro.NLScaleFactor = 0*Sl.Gyro.NLScaleFactor;
+KgTrue = diag(1 + Sl.Gyro.ScaleFactor)*Sl.Gyro.OR;
+benchLog = imuCalibrationSimulateLog(Sl,pinkFilter,struct('Design','twentysix', ...
+    'Sequence','forward','InitialDwell',60,'Dwell',10,'TurnTime',4, ...
+    'Latitude',labLatitude,'Height',labHeight,'Seed',600,'Noise',{{'White'}}));
+yAcc = benchLog.Acc;
+yGyro = benchLog.Gyro;
+segments = imuStaticSegments(benchLog.Time,yAcc,yGyro);
 add('C3','Static intervals detected in the 26-position sequence',numel(segments.Count), ...
     26,'== 26',numel(segments.Count)==26,'imuStaticSegments');
 if numel(segments.Count)==26
@@ -341,11 +347,14 @@ add('E2','Thermal model at 27 degC: max |error| [m/s^2]',thermalError,0,'< 1e-4'
 %% F. End-to-end bench run with the full noise model (INFO vs placeholders)
 % Recommended sequence: 120 s warm-up tail, 26 positions forward then back
 % in reverse (A-B-B-A cancels linear drift), 30 s dwell, 4 s turns.
-rotations = cat(3,twentysix.Rotation,twentysix.Rotation(:,:,end-1:-1:1));
-upAll = [twentysix.Up twentysix.Up(:,end-1:-1:1)];
-seq = benchSequence(rotations,120,30,4,Ts,g,earthNED);
-[yAcc,yGyro,truthA,truthG] = simulatePair(S.Acc,S.Gyro,seq,struct(),800,pinkFilter);
-segments = imuStaticSegments(seq.Time,yAcc,yGyro);
+[benchLog,benchTruth] = imuCalibrationSimulateLog(S,pinkFilter,struct('Design','twentysix', ...
+    'Sequence','forward-reverse','InitialDwell',120,'Dwell',30,'TurnTime',4, ...
+    'Latitude',labLatitude,'Height',labHeight,'Seed',800));
+rotations = benchTruth.Rotation;
+upAll = benchTruth.Up;
+yAcc = benchLog.Acc;
+yGyro = benchLog.Gyro;
+segments = imuStaticSegments(benchLog.Time,yAcc,yGyro);
 P = size(rotations,3);
 add('F1','Static intervals detected (full noise, 51 positions)',numel(segments.Count),P, ...
     sprintf('== %d',P),numel(segments.Count)==P,'imuStaticSegments');
@@ -371,9 +380,9 @@ if numel(segments.Count)==P
         'EarthRateNED',earthNED,'StartAttitude',rotations(:,:,1:turns)));
     staticMask = segments.Static;
     residualReport('Acc',calA.K,calA.Bias,calA.CovarianceK,calA.Std.Bias,S.Acc,Scal.Acc, ...
-        mean(truthA.Bias(:,staticMask),2),truthA.Bias(:,staticMask),'mg',1e3/9.80665);
+        mean(benchTruth.AccBias(:,staticMask),2),benchTruth.AccBias(:,staticMask),'mg',1e3/9.80665);
     residualReport('Gyro',calRot.K,calGs.Bias,calRot.CovarianceK,calGs.Std.Bias,S.Gyro, ...
-        Scal.Gyro,mean(truthG.Bias(:,staticMask),2),truthG.Bias(:,staticMask), ...
+        Scal.Gyro,mean(benchTruth.GyroBias(:,staticMask),2),benchTruth.GyroBias(:,staticMask), ...
         'deg/s',180/pi);
     gError = max(abs(calGs.G - S.Gyro.GSensitivity),[],'all')*9.80665*180/pi;
     add('F6','Gyro g-sensitivity residual [deg/s/g] (model 0.1 max per row)',gError,NaN, ...
@@ -381,8 +390,127 @@ if numel(segments.Count)==P
     add('F7','Accel K2 from the 1 g tumble (quadratic fit) / truth',(calAq.K2./ ...
         (S.Acc.NLScaleFactor.^2./(1 + S.Acc.ScaleFactor).^2)).',[1 1 1],'info',[], ...
         'not resolvable under the bias random walk');
-    add('F8','Sequence duration [min]',seq.Time(end)/60,NaN,'info',[],'bench time');
+    add('F8','Sequence duration [min]',benchLog.Time(end)/60,NaN,'info',[],'bench time');
 end
+
+%% G. Tools: simulated and real-data paths (runImuCalibration, runImuAllan)
+toolFolder = tempname;
+mkdir(toolFolder);
+removeToolFolder = onCleanup(@() rmdir(toolFolder,'s')); 
+bench = struct('Verbose',false,'Latitude',labLatitude,'Height',labHeight);
+simConfig = bench;
+simConfig.OutputDirectory = toolFolder;
+simConfig.Name = 'sim';
+calSim = runImuCalibration('simulate',simConfig);
+add('G1','runImuCalibration simulate: largest |error|/sigma vs injected errors', ...
+    calSim.Truth.MaxNormalizedError,0,sprintf('< %g',zLimit), ...
+    calSim.Truth.MaxNormalizedError < zLimit,'default simulated bench session');
+expectedFiles = {'Report','Calibration','SuggestedSettings','SegmentsFigure', ...
+    'ResidualsFigure','SimulatedLog'};
+present = cellfun(@(f) isfield(calSim.Files,f) && isfile(calSim.Files.(f)),expectedFiles);
+add('G1a','runImuCalibration output files written',nnz(present),numel(expectedFiles), ...
+    'all',all(present),'JSON report, MAT, settings text, 2 figures, log CSV');
+% Real-data path: the CSV just written, processed as a real log.
+fullEarth = bench;
+fullEarth.EarthRate = 'full';
+calCsv = runImuCalibration(calSim.Files.SimulatedLog,fullEarth);
+dK = max([abs(calCsv.Calibration.Acc.K - calSim.Calibration.Acc.K) ...
+    abs(calCsv.Calibration.Gyro.K - calSim.Calibration.Gyro.K)],[],'all');
+dB = max(abs([calCsv.Calibration.Acc.Bias - calSim.Calibration.Acc.Bias; ...
+    calCsv.Calibration.Gyro.Bias - calSim.Calibration.Gyro.Bias]));
+add('G2','Real-data path (CSV log read back): max |K| and |bias| difference vs in-memory run', ...
+    [dK dB],[0 0],'< 1e-9',dK < 1e-9 && dB < 1e-9,'imuLogWrite / imuLogRead round trip');
+calVertical = runImuCalibration(calSim.Files.SimulatedLog,bench);
+add('G2a','Real-log default EarthRate ''vertical'' vs ''full'': gyro bias change [deg/h], K change', ...
+    [max(abs(calVertical.Calibration.Gyro.Bias - calSim.Calibration.Gyro.Bias))*180/pi*3600 ...
+    max(abs(calVertical.Calibration.Gyro.K - calSim.Calibration.Gyro.K),[],'all')],NaN, ...
+    'info',[],'horizontal Earth rate left in the data');
+% Raw counts, microsecond time, chip axes and renamed columns.
+L = imuLogRead(calSim.Files.SimulatedLog);
+A = [0 1 0; -1 0 0; 0 0 1];                      % chip -> body axes
+chipAcc = A.'*L.Acc;
+chipGyro = A.'*L.Gyro;
+T = table(round(L.Time*1e6).',round(chipAcc(1,:)/9.80665*1365).', ...
+    round(chipAcc(2,:)/9.80665*1365).',round(chipAcc(3,:)/9.80665*1365).', ...
+    round(rad2deg(chipGyro(1,:))*16.384).',round(rad2deg(chipGyro(2,:))*16.384).', ...
+    round(rad2deg(chipGyro(3,:))*16.384).',L.Temperature.',L.Label.', ...
+    'VariableNames',{'time_us','acc_x','acc_y','acc_z','gyr_x','gyr_y','gyr_z', ...
+    'temperature','position'});
+countsFile = fullfile(toolFolder,'counts.csv');
+writetable(T,countsFile);
+R = imuLogRead(countsFile,struct('Columns',struct('Time','time_us', ...
+    'Acc',{{'acc_x','acc_y','acc_z'}},'Gyro',{{'gyr_x','gyr_y','gyr_z'}}, ...
+    'Temperature','temperature','Label','position'),'TimeUnit','us', ...
+    'AccUnit','counts','GyroUnit','counts','AccRange',24,'GyroRange',2000,'AxisMap',A));
+countErrors = [max(abs(R.Acc - L.Acc),[],'all') max(abs(R.Gyro - L.Gyro),[],'all') ...
+    max(abs(R.Time - L.Time)) nnz(R.Label ~= L.Label)];
+add('G3','Raw-count log (us, chip axes, renamed columns): max |acc|, |gyro|, |t| error, label mismatches', ...
+    countErrors,[0 0 0 0],'< 1e-9, 0',all(countErrors(1:3) < 1e-9) && countErrors(4)==0, ...
+    'imuLogRead units / ranges / axis map');
+% A skipped position: labels keep the assignment right; without labels the
+% tool must stop instead of mis-assigning positions.
+labeled = L.Label ~= "";
+starts = find(diff([false labeled]) == 1);
+stops = find(diff([labeled false]) == -1);
+keep = true(1,numel(L.Time));
+keep(starts(10):stops(10)) = false;
+M = L;
+M.Time = (0:nnz(keep)-1)*L.Info.Ts;
+M.Acc = L.Acc(:,keep);
+M.Gyro = L.Gyro(:,keep);
+M.Temperature = L.Temperature(keep);
+M.Label = L.Label(keep);
+calMissing = runImuCalibration(M,fullEarth);
+zMissing = max(abs(calMissing.Calibration.Gyro.K - calSim.Calibration.Gyro.K)./ ...
+    calSim.Gyroscope.StdK,[],'all');
+add('G4','Skipped position, labeled log: positions used, max |gyro K change|/sigma', ...
+    [calMissing.Positions.Count zMissing],[50 0],'== 50, < 4', ...
+    calMissing.Positions.Count==50 && zMissing < zLimit,'label-based assignment');
+M.Label = [];
+errorId = '';
+try
+    runImuCalibration(M,bench);
+catch err
+    errorId = err.identifier;
+end
+add('G4a','Skipped position, unlabeled log: stops with a position-count error', ...
+    double(strcmp(errorId,'runImuCalibration:PositionCount')),1,'== 1', ...
+    strcmp(errorId,'runImuCalibration:PositionCount'),'no silent mis-assignment');
+% Hand tumble (orientations unknown).
+handConfig = bench;
+handConfig.Design = 'unknown';
+calHandTool = runImuCalibration('simulate',handConfig);
+zHand = max(abs([calHandTool.Truth.Acc.MaxZ; calHandTool.Truth.Gyro.ScaleFactorZ; ...
+    calHandTool.Truth.Gyro.NonOrthogonalityZ]));
+add('G5','runImuCalibration hand tumble: max |error|/sigma (accel; gyro SF, N)',zHand,0, ...
+    sprintf('< %g',zLimit),zHand < zLimit,'Design ''unknown'', gravity-referenced gyro');
+% Allan tool: simulated record, then the real-data path.
+allanSim = runImuAllan('simulate',struct('Verbose',false,'OutputDirectory',toolFolder, ...
+    'Simulation',struct('Hours',3,'Noise',{{'White','Brown'}})));
+ratios = [allanSim.Truth.Gyro.RatioN.' allanSim.Truth.Acc.RatioN.'];
+add('G6','runImuAllan simulate (3 h): N / expected, gyro and accel',ratios,ones(1,6), ...
+    'rel 3%',all(abs(ratios - 1) < 0.03),'white noise incl. quantization');
+add('G6a','runImuAllan simulate: accel K / Brown.Sigma',allanSim.Truth.Acc.RatioK.',[1 1 1], ...
+    'rel 35%',all(abs(allanSim.Truth.Acc.RatioK - 1) < 0.35),'bias random walk');
+flags = {allanSim.Checks(strcmp({allanSim.Checks.Result},'FLAG')).Check};
+add('G6b','runImuAllan record checks on a clean static record: FLAG rows',numel(flags),0, ...
+    '== 0',isempty(flags),strjoin([{'none'} flags],'; '));
+staticLog = imuCalibrationSimulateLog(S,pinkFilter,struct('Mode','static', ...
+    'Duration',1800,'Seed',710,'Labels',false));
+staticFile = fullfile(toolFolder,'static.csv');
+imuLogWrite(staticLog,staticFile);
+a1 = runImuAllan(staticLog,struct('Verbose',false));
+a2 = runImuAllan(staticFile,struct('Verbose',false));
+dAllan = max(abs([a1.Sensors.Gyro.Adev./a2.Sensors.Gyro.Adev; ...
+    a1.Sensors.Acc.Adev./a2.Sensors.Acc.Adev] - 1),[],'all');
+add('G7','runImuAllan real-data path (CSV): max relative Allan deviation difference',dAllan,0, ...
+    '< 1e-12',dAllan < 1e-12,'imuLogWrite / imuLogRead round trip');
+gapLog = staticLog;
+half = round(numel(gapLog.Time)/2);
+gapLog.Time(half:end) = gapLog.Time(half:end) + 5;       % a 5 s logging gap
+a3 = runImuAllan(gapLog,struct('Verbose',false));
+add('G7a','Log with a 5 s gap: analysed duration [s] (longest gap-free stretch)',a3.Duration, ...
+    900,'~900',abs(a3.Duration - 900) < 1,'GapPolicy longest');
 
 %% Report
 results = {rows.Result};
@@ -441,14 +569,6 @@ assert(report.Passed,'ImuCalibrationCheck:Failed','IMU calibration checks failed
 end
 
 %% Local functions
-function [Sensor,pinkFilter] = loadSensorSettings(navigationDirectory,profile)
-% Run sensorSettings.m in this function's own workspace with the selector.
-SensorErrorProfile = profile; %#ok<NASGU>
-SensorScenario = 'nominal'; %#ok<NASGU>
-evalc('run(fullfile(navigationDirectory,''settings'',''sensorSettings.m''))');
-pinkFilter = {pinkFilterNumerator,pinkFilterDenominator};
-end
-
 function cal = trueCalibration(S)
 cal.Acc.Bias = S.Acc.Bias;
 cal.Acc.K = diag(1 + S.Acc.ScaleFactor)*S.Acc.OR;
@@ -514,51 +634,6 @@ for j = 1:3
 end
 end
 
-function seq = benchSequence(rotations,initialDwell,dwell,turnTime,Ts,g,earthNED)
-% Static positions (fixture -> NED = rotations(:,:,p).') joined by single-
-% axis turns with a raised-cosine rate profile; IMU at the turn centre.
-P = size(rotations,3);
-nTurn = round(turnTime/Ts);
-w = zeros(3,0);
-f = zeros(3,0);
-for p = 1:P
-    Cp = rotations(:,:,p);                         % fixture -> NED
-    nStatic = round((initialDwell*(p==1) + dwell*(p>1))/Ts);
-    w = [w (Cp.'*earthNED).*ones(1,nStatic)]; %#ok<AGROW>
-    f = [f (Cp.'*[0; 0; -g]).*ones(1,nStatic)]; %#ok<AGROW>
-    if p < P
-        r = logSO3(Cp.'*rotations(:,:,p+1));       % turn in the start frame
-        angle = norm(r);
-        a = r/angle;
-        wt = zeros(3,nTurn);
-        ft = zeros(3,nTurn);
-        for i = 1:nTurn
-            s = (i - 1)/nTurn;
-            theta = angle*(s - sin(2*pi*s)/(2*pi));
-            thetaDot = angle/turnTime*(1 - cos(2*pi*s));
-            C = Cp*expSO3(a*theta);
-            wt(:,i) = a*thetaDot + C.'*earthNED;
-            ft(:,i) = C.'*[0; 0; -g];
-        end
-        w = [w wt]; %#ok<AGROW>
-        f = [f ft]; %#ok<AGROW>
-    end
-end
-seq.Rate = w;
-seq.SpecificForce = f;
-seq.Time = (0:size(w,2)-1)*Ts;
-end
-
-function [yAcc,yGyro,truthA,truthG] = simulatePair(XA,XG,seq,options,seed,pinkFilter)
-o = options;
-o.PinkFilter = pinkFilter;
-o.Seed = seed;
-[yAcc,truthA] = imuCalibrationSimulate(XA,seq.SpecificForce,o);
-o.Seed = seed + 1;
-o.SpecificForce = seq.SpecificForce;
-[yGyro,truthG] = imuCalibrationSimulate(XG,seq.Rate,o);
-end
-
 function R = expSO3(r)
 theta = norm(r);
 Sx = [0 -r(3) r(2); r(3) 0 -r(1); -r(2) r(1) 0];
@@ -566,20 +641,5 @@ if theta < 1e-12
     R = eye(3) + Sx;
 else
     R = eye(3) + sin(theta)/theta*Sx + (1 - cos(theta))/theta^2*(Sx*Sx);
-end
-end
-
-function r = logSO3(R)
-c = min(1,max(-1,(trace(R) - 1)/2));
-theta = acos(c);
-w = [R(3,2) - R(2,3); R(1,3) - R(3,1); R(2,1) - R(1,2)];
-if theta < 1e-9
-    r = 0.5*w;
-elseif pi - theta < 1e-6
-    [V,D] = eig((R + R.')/2);
-    [~,i] = max(diag(D));
-    r = theta*V(:,i);
-else
-    r = theta/(2*sin(theta))*w;
 end
 end

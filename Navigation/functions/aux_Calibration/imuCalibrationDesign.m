@@ -11,13 +11,18 @@ function D = imuCalibrationDesign(name,options)
 %                rhombicuboctahedron fixture: each axis sees 0, +/-0.577,
 %                +/-0.707 and +/-1 g, which separates the quadratic term from
 %                bias and scale factor and adds redundancy for verification.
+%   'custom'     the up vectors given in options.Up (3xP), e.g. parsed from
+%                the position labels of a real log (imuParsePositionLabel).
+% options.Heading [deg] (default 0) is the azimuth, clockwise from north,
+% of the fixture direction that the default attitudes point north: every
+% Rotation is turned by it about the vertical.
 % Fields:
 %   Name, Label (1xP cellstr), Up (3xP): unit vector of the fixture axis
 %   pointing up, which is also the direction of the specific force at rest
 %   (f = g*Up, in the fixture frame); Rotation (3x3xP): fixture -> local NED
-%   attitude of each position for a fixture whose reference face is aligned
-%   with north (used for Earth-rate compensation; replace it with the
-%   measured attitudes of the real set-up).
+%   attitude of each position (used for the full Earth-rate compensation
+%   and for known-rotation gyro calibration; it is only valid if the operator
+%   sets each position with that heading, e.g. against a fence on the plate).
 % Positions are ordered so that opposite faces are adjacent: a slow bias
 % drift then changes the scale-factor estimate least (see the procedure).
 %
@@ -62,9 +67,18 @@ switch lower(name)
             end
         end
         up = up./sqrt(sum(up.^2,1));
+    case 'custom'
+        assert(isfield(options,'Up') && size(options.Up,1)==3, ...
+            'imuCalibrationDesign:Up','The custom design needs options.Up (3xP).');
+        up = options.Up./sqrt(sum(options.Up.^2,1));
     otherwise
         error('imuCalibrationDesign:Name','Unknown design ''%s''.',name);
 end
+heading = 0;
+if isfield(options,'Heading') && ~isempty(options.Heading)
+    heading = options.Heading;
+end
+Rz = [cosd(heading) -sind(heading) 0; sind(heading) cosd(heading) 0; 0 0 1];
 P = size(up,2);
 D.Name = lower(name);
 D.Up = up;
@@ -72,16 +86,22 @@ D.Label = cell(1,P);
 D.Rotation = zeros(3,3,P);
 axisNames = 'xyz';
 for p = 1:P
-    label = '';
-    for a = 1:3
-        if up(a,p) > 1e-12
-            label = [label '+' axisNames(a)]; %#ok<AGROW>
-        elseif up(a,p) < -1e-12
-            label = [label '-' axisNames(a)]; %#ok<AGROW>
+    nonzero = abs(up(:,p)) > 1e-9;
+    onLattice = max(abs(abs(up(nonzero,p)) - 1/sqrt(nnz(nonzero)))) < 1e-9;
+    if onLattice
+        label = '';
+        for a = 1:3
+            if up(a,p) > 1e-9
+                label = [label '+' axisNames(a)]; %#ok<AGROW>
+            elseif up(a,p) < -1e-9
+                label = [label '-' axisNames(a)]; %#ok<AGROW>
+            end
         end
+        D.Label{p} = [label ' up'];
+    else
+        D.Label{p} = sprintf('[%.3f %.3f %.3f] up',up(:,p));
     end
-    D.Label{p} = [label ' up'];
-    D.Rotation(:,:,p) = attitudeFromUp(up(:,p));
+    D.Rotation(:,:,p) = Rz*attitudeFromUp(up(:,p));
 end
 
 if isfield(options,'Dwell') && isfield(options,'Gravity')

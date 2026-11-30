@@ -7,7 +7,9 @@ function cal = imuGyroRotationCalibrate(gyro,Ts,motion,reference,options)
 %   w = T*(y - b - G*f),   K = inv(T),
 % with T (9 parameters) found by Levenberg-Marquardt least squares.
 % Inputs:
-%   gyro       3xN raw gyro samples [rad/s] at period Ts [s]
+%   gyro       3xN raw gyro samples [rad/s]
+%   Ts         sample period [s], or the 1xN sample times [s] of a real log
+%              (jitter is then integrated with the true intervals)
 %   motion     2xS first and last sample of each turn (the Motion field of
 %              imuStaticSegments: from the end of one static interval to the
 %              start of the next)
@@ -59,6 +61,7 @@ assert(dofPerTurn*S > 9,'imuGyroRotationCalibrate:Turns', ...
 
 % Pre-correct the samples of every turn: z = y - b - G*f.
 Z = cell(1,S);
+DT = cell(1,S);
 for s = 1:S
     k = motion(1,s):motion(2,s);
     z = gyro(:,k) - options.Bias;
@@ -66,6 +69,11 @@ for s = 1:S
         z = z - options.GSensitivity*options.SpecificForce(:,k);
     end
     Z{s} = z;
+    if isscalar(Ts)
+        DT{s} = Ts*ones(1,numel(k) - 1);
+    else
+        DT{s} = diff(Ts(k));
+    end
 end
 useEarthRate = isfield(options,'EarthRateNED') && isfield(options,'StartAttitude');
 
@@ -106,11 +114,12 @@ cal.Converged = info.Converged;
             if useEarthRate
                 C0 = options.StartAttitude(:,:,ss);
             end
+            dt = DT{ss};
             for n = 1:size(w,2)-1
-                increment = 0.5*(w(:,n) + w(:,n+1))*Ts;
+                increment = 0.5*(w(:,n) + w(:,n+1))*dt(n);
                 if useEarthRate
                     % Earth rate in the current fixture frame.
-                    increment = increment - (C0*R).'*options.EarthRateNED*Ts;
+                    increment = increment - (C0*R).'*options.EarthRateNED*dt(n);
                 end
                 R = R*calExpSO3(increment);
             end

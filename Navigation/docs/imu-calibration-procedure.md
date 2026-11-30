@@ -44,6 +44,7 @@ The IEEE standards are paywalled. This procedure applies their methods; it does 
 | R12 | N. El-Sheimy, H. Hou, X. Niu, "Analysis and Modeling of Inertial Sensors Using Allan Variance", *IEEE Trans. Instrum. Meas.* 57(1), 2008 | Allan confidence intervals |
 | R13 | D. Tedaldi, A. Pretto, E. Menegatti, "A robust and easy to implement method for IMU calibration without external equipments", IEEE ICRA 2014 | Field (hand-tumble) method (T2-U, T4c) |
 | R14 | D. Titterton, J. Weston, *Strapdown Inertial Navigation Technology*, 2nd ed., IET, 2004; P. Groves, *Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems*, 2nd ed., Artech House, 2013 | Background on testing and error models |
+| R15 | JCGM 106:2012, *Evaluation of measurement data — The role of measurement uncertainty in conformity assessment*; ISO 14253-1:2017, *Decision rules for verifying conformity or nonconformity with specifications* | Guarded acceptance decisions (section 10) |
 
 ---
 
@@ -173,7 +174,7 @@ Each test lists its objective, set-up, steps, data reduction and outputs. Accept
 - **Objective:** N, B, K (and Q, R) per axis (R4, R5). These are the inputs that SEN-02 and VAL-01 lack.
 - **Set-up:** IMU on the fixture, one position (+z down), on the isolated bench, constant temperature.
 - **Steps:** after warm-up, record **≥ 6 h** static (3 h minimum). The record should be several times the longest cluster time of interest. With the current model the gyro white-noise and random-walk lines cross at about 100 s; in the simulation a 6 h record gives the random-walk coefficient K to within about ±30 %.
-- **Reduction:** `imuAllanDeviation` (overlapping estimator, 1σ error bars from R12) → `imuAllanFit` (nonnegative least squares of the five IEEE terms on σ², iteratively reweighted with the fitted model so that points that scattered low do not bias K). Also inspect a PSD for spectral lines (fans, pumps, switching regulators).
+- **Reduction:** `runImuAllan(file, config)` (section 8.1) runs the record checks and these steps, and writes the plots and suggested settings: `imuAllanDeviation` (overlapping estimator, 1σ error bars from R12) → `imuAllanFit` (nonnegative least squares of the five IEEE terms on σ², iteratively reweighted with the fitted model so that points that scattered low do not bias K). Also inspect a PSD for spectral lines (fans, pumps, switching regulators).
 - **Outputs:** `Noise.White.PSD = √2·N`, `Noise.Brown.Sigma = K`, and B (compare with `Noise.Pink.Sigma`; the pink-noise filter is flat below about 0.5 Hz, so this match is only approximate, SEN-11). `MEKF.sigma_bg` and `MEKF.sigma_ba` are matched to the Brown values and must change together with them.
 - **Simulated reference (current `sensorSettings` noise):** gyro ARW 0.61 °/√h, BI 1.9 °/h, RRW 36 °/h/√h, Allan floor 5.0 °/h at 114 s. Accel VRW 0.069 m/s/√h, BI 0.07 mg, bias random walk 4.5 mg/√h, Allan floor 0.11 mg at 3 s. The accelerometer floor at 3 s comes from the arbitrary 5 mg/√h Brown term; T1 will replace it.
 
@@ -198,7 +199,7 @@ Each test lists its objective, set-up, steps, data reduction and outputs. Accept
   | twentysix | 30 s | 5 µg | 0.0008 % | 1.3 °/h | 0.0006 °/s/g |
 
   Averaging longer than the Allan floor time (T1) does not help. In practice the bias random walk during the run and the Type B terms of section 9 dominate these numbers: in the full-noise simulation of the recommended sequence the accelerometer bias drifted 7.5 mg over 30 min.
-- **Reduction:** `imuStaticSegments` → `imuAccelCalibrate` with `Method 'known'`, `Up` = the logged positions, `Gravity = imuLocalGravity(...)`, `Sigma = Std./sqrt(Count)`. Use the **linear** model: in a 1 g tumble the quadratic term is 0.2 mg at 1 g, below the bias random walk. In the full-noise simulation the quadratic fit returned K2 = [0.71, −0.17, 2.08] × truth. Take K2 from T5 instead.
+- **Reduction:** `runImuCalibration(file, config)` (section 8.1) runs T2, T3 and T4b/T4c in one pass. The steps are `imuStaticSegments` → `imuAccelCalibrate` with `Method 'known'`, `Up` = the logged positions, `Gravity = imuLocalGravity(...)`, `Sigma = Std./sqrt(Count)`. Use the **linear** model: in a 1 g tumble the quadratic term is 0.2 mg at 1 g, below the bias random walk. In the full-noise simulation the quadratic fit returned K2 = [0.71, −0.17, 2.08] × truth. Take K2 from T5 instead.
 - **Outputs:** b_a, K_a, their covariance, residuals, χ²/dof.
 
 **T2-U (field variant, unknown orientations).** Without a fixture, hold the IMU still in **≥ 18** (9 minimum) well-spread orientations and use `Method 'unknown'`. It needs only |f| = g, but then K is lower-triangular in a sensor-defined frame (x along the sensor x axis, y in the sensor xy-plane), K2 is not estimated, and the rotation to the body is unobservable: do T8. In the simulation, 24 orientations recovered bias, SF and non-orthogonality within 2σ of their reported uncertainty.
@@ -271,8 +272,60 @@ For all three methods, keep the IMU near the rotation centre. Centripetal accele
 
 ## 8. Data reduction (MATLAB)
 
+### 8.1 Tools: `runImuCalibration` and `runImuAllan`
+
+Both tools take a **simulated** session (no argument, or `'simulate'`) or a **real** log (a `.csv` or `.mat` file, or a log struct). Real and simulated data go through the same reader, `imuLogRead`. A simulated session is generated in the reader's format (`imuCalibrationSimulateLog`, with the Sensors error law of `sensorSettings.m`), and `runImuCalibration` writes it to CSV. A rehearsal therefore produces a file that the real-data path can be checked on.
+
+```matlab
+% Rehearsal with simulated data (BMI088 'stressed' errors), files in calibration/sim
+report = runImuCalibration('simulate',struct('OutputDirectory','calibration/sim'));
+noise  = runImuAllan('simulate',struct('OutputDirectory','calibration/sim'));
+
+% Real bench session (T2, T3, T4c): labeled CSV in SI units (Appendix B)
+report = runImuCalibration('logs/bench_2026-12-05.csv',struct( ...
+    'Latitude',-22.0,'Height',850, ...                      % the bench, not the launch site
+    'OutputDirectory','calibration/2026-12-05','Name','imu-SN123-2026-12-05'));
+
+% Real static record (T1) from a logger that writes raw counts, microsecond
+% timestamps, its own column names and the chip axes turned 90 deg on the board
+noise = runImuAllan('logs/static_6h.csv',struct( ...
+    'OutputDirectory','calibration/2026-12-05','TimeRange',[600 inf], ...   % drop 10 min
+    'Read',struct('Columns',struct('Time','time_us','Acc',{{'acc_x','acc_y','acc_z'}}, ...
+        'Gyro',{{'gyr_x','gyr_y','gyr_z'}},'Temperature','temperature'), ...
+        'TimeUnit','us','AccUnit','counts','GyroUnit','counts', ...
+        'AccRange',24,'GyroRange',2000,'AxisMap',[0 1 0; -1 0 0; 0 0 1])));
+```
+
+**`runImuCalibration`** (tests T2, T3, T4b/T4c):
+
+| Step | Behaviour |
+|---|---|
+| Static intervals | `imuStaticSegments`; the log must start with ≥ 60 s at rest (its noise reference). |
+| Positions | With a label column, each interval takes the most frequent label inside it, so skipped or repeated positions are handled. Unlabeled intervals are dropped with a note. Without labels, the intervals must match `Design`/`Sequence` one to one, otherwise the tool stops (`runImuCalibration:PositionCount`) rather than mis-assign positions. `Design 'unknown'` is the hand tumble (T2-U). |
+| Accelerometer | `imuAccelCalibrate`, linear model by default. If χ²/dof > 2 (drift or colored noise, as with the current 5 mg/√h bias random walk), it refits with the a-posteriori covariance and says so. |
+| Gyro bias, G | `imuGyroStaticCalibrate`. `EarthRate 'vertical'` (default for real logs) removes only the heading-free vertical Earth rate. `'full'` (default for simulations, which follow the design heading) needs every position set with the design heading. In the simulation, leaving the horizontal part in moved the gyro bias by 7.7 °/h. |
+| Gyro K | `imuGyroRotationCalibrate`. `GyroMethod 'gravity'` (default, T4c) works for any heading. `'rotation'` (T4b) needs an indexed fixture. Turns smaller than 10° or across a time gap are not used. The real sample times are integrated, so jitter is handled. |
+| Acceptance | Section 10 checks with the guarded decision rule, plus the k = 2 Type A uncertainty against the `calibrated` targets. `report.Passed` is false if any row FAILs. |
+| Outputs | `<Name>-report.json`, `<Name>.mat` (`cal` struct for `imuCalibrationApply`), `<Name>-suggested-settings.txt` (`calibrated` profile magnitudes and the correction parameters, **not applied**), `<Name>-segments.png`, `<Name>-residuals.png`; a simulated run adds `<Name>-simulated-log.csv` and `report.Truth` (errors against the injected parameters). |
+
+**`runImuAllan`** (test T1):
+
+| Step | Behaviour |
+|---|---|
+| Record checks | Length (≥ 3 h, 6 h recommended), time gaps, timing jitter, steps between consecutive 10 s means (handling, bumps), temperature range. Slow drift is not flagged: it is what the analysis measures. |
+| Gaps | `GapPolicy 'longest'` (default) analyses the longest gap-free stretch; `'error'` stops. |
+| Analysis | Optional block averaging (`Decimate`), then `imuAllanDeviation` and `imuAllanFit` per axis. Results in SI and conventional units, compared with `sensorSettings.m`. |
+| Outputs | `<Name>-report.json`, `<Name>-gyro.png`, `<Name>-acc.png` (Allan deviation with error bars, fitted model and the settings' white-noise line), `<Name>-suggested-settings.txt` (`Noise.White.PSD = √2·N`, `Noise.Brown.Sigma = K`, matched `MEKF.sigma_bg`/`sigma_ba`; **not applied**). |
+
+Simulated session results (defaults, 2026-11-30): `runImuCalibration` takes about 30 s including figures (most of it MATLAB's graphics start-up and the turn integration). It recovers every injected parameter within 2.4σ: accelerometer SF [1.01, −0.99, 0.50] % for a true [1, −1, 0.5] %, gyro board rotation [0.666, −0.661, 0.340]° for a true [0.667, −0.667, 0.333]°. The `stressed` profile puts every error at its datasheet limit, so its limit checks come out FLAG or FAIL by construction; the tool notes this. `runImuAllan` on 6 h takes about 15 s with figures and recovers N to 0.2 %.
+
+### 8.2 Building blocks
+
 | Function | Step |
 |---|---|
+| `imuLogRead`, `imuLogWrite` | Real or simulated log in and out (units, columns, axis map, gaps) |
+| `imuCalibrationSimulateLog`, `imuLoadSensorSettings` | Simulated bench or static log from `sensorSettings.m` |
+| `imuParsePositionLabel` | Position label → up vector |
 | `imuLocalGravity` | WGS-84 normal gravity at the bench |
 | `imuEarthRate` | Earth rate in NED or in each fixture position |
 | `imuCalibrationDesign` | Positions, attitudes, predicted uncertainty |
@@ -288,7 +341,7 @@ For all three methods, keep the IMU near the rotation centre. Centripetal accele
 | `imuCalibrationDecompose` | K → ScaleFactor, NonOrthogonality, MountingRotation, with standard uncertainties |
 | `imuCalibrationSimulate` | Synthetic data with the Sensors error law (verification, rehearsal) |
 
-Convert raw counts to SI with the **nominal** sensitivity (1365 LSB/g, 16.384 LSB/(°/s)) before reduction; K then absorbs the sensitivity error. Pipeline for a twenty-six-position bench log (format in Appendix B):
+Convert raw counts to SI with the **nominal** sensitivity (1365 LSB/g, 16.384 LSB/(°/s)) before reduction; K then absorbs the sensitivity error. `imuLogRead` does this with `AccUnit`/`GyroUnit 'counts'`. The pipeline below is what `runImuCalibration` does for a twenty-six-position bench log, written out for custom reductions:
 
 ```matlab
 addpath('functions/aux_Calibration');
@@ -356,6 +409,8 @@ The bias is different. The bench bias uncertainty is a few µg / °/h, but the b
 
 ## 10. Acceptance criteria (proposed project limits)
 
+Limits are checked with the guarded decision rule of R15, with U = 2σ (Type A, k = 2). The result is PASS if value + U is within the limit, FAIL if value − U is beyond it, and FLAG (inconclusive: review it, or measure longer) otherwise. A value just over a limit by less than its uncertainty is therefore not a FAIL, and a value just under it is not a PASS. `runImuCalibration` applies the rule and reports U with each row.
+
 | Check | Limit | Basis |
 |---|---|---|
 | Sign check, self-tests | pass | Section 6 |
@@ -417,7 +472,7 @@ Store the record and raw logs under version control or the team's archive, not o
 
 ## 14. Software verification
 
-`tests/checkImuCalibration.m` runs the reduction functions on synthetic data from `imuCalibrationSimulate`, which reproduces the Sensors block law (checked against the blocks by `tests/checkSensors.m` S1–S3) with the `stressed` BMI088 profile. Result on 2026-11-30: **28 PASS, 0 FAIL, 24 INFO** in about 17 s.
+`tests/checkImuCalibration.m` runs the reduction functions on synthetic data from `imuCalibrationSimulate`, which reproduces the Sensors block law (checked against the blocks by `tests/checkSensors.m` S1–S3) with the `stressed` BMI088 profile. Result on 2026-11-30: **40 PASS, 0 FAIL, 25 INFO** in about 70 s.
 
 | Area | What is shown |
 |---|---|
@@ -427,6 +482,7 @@ Store the record and raw logs under version control or the team's archive, not o
 | D | The Allan fit recovers N to 0.2 % and the random walk K to within 35 % (6 h gyro, 2 h accel records). |
 | E | Thermal polynomial recovery. |
 | F | Full-noise end-to-end run of the recommended sequence: residuals far below the `calibrated` placeholders (section 9), and the 1 g tumble cannot resolve K2 (hence T5). |
+| G | The tools. The simulated session recovers the injected errors within 2.4σ and writes all six outputs. The real-data path reproduces the in-memory result exactly: a CSV read back, and raw counts with renamed columns, µs time and a rotated chip agree to within 1e-12. A skipped position is assigned correctly from the labels and stops the tool without them. The hand-tumble design stays within 2.2σ. `runImuAllan` recovers N to 0.3 %, analyses the CSV identically, and uses the longest stretch around a 5 s gap. |
 
 The simulator draws noise from MATLAB's generator, not the Simulink seeds: the data is statistically equivalent to the model's output, not bit-identical. Real logs remain the open item of VAL-01.
 
@@ -443,17 +499,30 @@ The simulator draws noise from MATLAB's generator, not the Simulink seeds: the d
 
 ## Appendix B. Bench log format
 
-One CSV per session, one row per sample:
+One CSV per session (header row), one row per sample. This is the default that `imuLogRead` reads and `imuLogWrite` writes:
 
 | Column | Unit | Content |
 |---|---|---|
 | `t` | s | MCU timestamp, monotonic |
-| `ax, ay, az` | m/s² | Accelerometer, raw counts × nominal sensitivity |
-| `gx, gy, gz` | rad/s | Gyroscope, raw counts × nominal sensitivity |
-| `temp` | °C | BMI088 temperature register |
-| `label` | text | Position label (or empty during turns), for cross-checking the detected intervals |
+| `ax, ay, az` | m/s² | Accelerometer |
+| `gx, gy, gz` | rad/s | Gyroscope |
+| `temp` | °C | BMI088 temperature register (optional) |
+| `label` | text | Position label while static, empty during turns (optional, recommended) |
 
-Keep the raw counts in a second file, or the conversion constants in the header, so the data can be reprocessed.
+**Labels.** Use the labels of `imuCalibrationDesign`: `+x up`, `-y+z up`, `+x+y-z up` (case and spaces ignored). Alternatively use the index of the position in the expected sequence (1, 2, …). A label only has to be present somewhere inside each static dwell, so a logger button that tags the position while the IMU rests is enough. With labels, skipped, repeated or re-ordered positions are handled. Without them, the dwells must follow the sequence exactly.
+
+**Other logger formats** are read with `imuLogRead` options (also `config.Read` of both tools):
+
+| Option | Use |
+|---|---|
+| `Columns` | Other column names (`Time`, `Acc`, `Gyro`, `Temperature`, `Label`), and `GyroTime` for a separate gyro time base (accelerometer interpolated onto it) |
+| `TimeUnit` | `'s'`, `'ms'`, `'us'`, `'ns'` |
+| `AccUnit`, `GyroUnit` | `'m/s^2'`/`'g'`/`'counts'`, `'rad/s'`/`'deg/s'`/`'counts'` |
+| `AccRange`, `GyroRange` | BMI088 ranges for counts (3–24 g → 10920–1365 LSB/g; 125–2000 °/s → 262.144–16.384 LSB/(°/s)), or `AccSensitivity`/`GyroSensitivity` directly |
+| `AxisMap`, `AccAxisMap`, `GyroAxisMap` | Signed permutation from chip axes to board/body axes; a left-handed map is warned about |
+| `TimeRange` | Window in seconds from the first sample |
+
+The reader removes duplicate timestamps, rejects backward time steps (unwrap a wrapping counter first), and reports gaps longer than 1.5 samples and the timing jitter. A `.mat` file may hold a variable `log` in the reader's format, or a table with the columns above. Keep the raw counts, or the conversion constants, so the data can be reprocessed.
 
 ## Appendix C. Test record sheet (one per session)
 

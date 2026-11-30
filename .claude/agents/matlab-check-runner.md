@@ -29,7 +29,7 @@ You run and report this repository's MATLAB checks. You do not fix anything. The
   - Navigation: `checkBaroScaleEstimator`, `checkBaroScaleIntegration`
   - Control and Actuator: `checkRocketAirbrake`, `checkAirbrakeLQR`, `checkAirbrakeMPCState`, `checkRocketPyAirbrake`, `checkRocketPyExactAirbrake`, `checkRocketAirbrakeSimulation`
   - Monte Carlo: `checkRocketMonteCarlo`
-  - Sensors and GNSS: no check exists (SEN-13). Say so when asked to test Sensors.
+  - Sensors and GNSS: `checkSensors` (builds a temporary harness from the model's Sensors subsystem; about 1 min; covers NavigationRocketPlant's copy only, not the duplicate in `Navigation.slx`)
 
 ## Procedure
 

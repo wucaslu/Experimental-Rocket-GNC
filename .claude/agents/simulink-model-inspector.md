@@ -38,7 +38,7 @@ Use this to locate things. Confirm structural answers through route B.
 
 ## Common tasks
 
-- **Block code vs `.m` duplicates.** Several blocks embed code that also exists in `Navigation/functions` (ENV-11, SEN-13; for example the GNSS block vs `functions/aux_GNSS/gnssPositionStep.m`). Extract the block script and run `git diff --no-index --ignore-all-space <block.m> <file.m>`. Report the differing lines and whether the change matters numerically.
+- **Block code vs `.m` duplicates.** Several blocks embed code that also exists in `Navigation/functions` (ENV-11; `functions/aux_GNSS/gnssPositionStep.m` was deleted 2026-11-30, so the GNSS receiver block code now lives only in the models). Also check that the Sensors subsystem copies in `NavigationRocketPlant.slx` and `Navigation.slx` have not drifted apart. Extract the block script and run `git diff --no-index --ignore-all-space <block.m> <file.m>`. Report the differing lines and whether the change matters numerically.
 - **Dead code.** List commented and commented-through blocks, unconnected inputs and outputs, and branches whose enabling condition can never be true (NAV-10 is an example). Show the evidence for each.
 - **Harness.** To test one subsystem alone, create a new model in scratch (`new_system`, then `add_block` or `Simulink.SubSystem.copyContentsToBlockDiagram`). Drive it with From Workspace inputs, and save it only in scratch. The Sensors review used this approach (`sensHarness.slx`).
 

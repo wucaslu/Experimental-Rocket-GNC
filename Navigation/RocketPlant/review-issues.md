@@ -5,7 +5,8 @@ Backlog from the gated subsystem review of `Navigation/RocketPlant/NavigationRoc
 - Revision reviewed: git `c53eced`, ModelVersion 1.488 (R2025b), model SHA-256 `8513642d6c2516e239a4279f153f3e6d41588a31e5f77584b041e7a9ffcf35c6`.
 - Active configuration: `irec` / `irec-baseline` / `irec-nominal` Cd, `rocketpy-airbrakes` standard weather, `MomentumModel=1`, `IncludeCoriolis=1`.
 - Reference: RocketPy 1.13.0 (installed in `.rp-env`).
-- Nothing below has been fixed. No model, settings, calibration, tuning or test file was changed.
+- The review itself changed nothing. A fix phase started 2026-11-30, one subsystem at a time, each change approved first. Fixed items say so in the overview and in their section.
+- Fix phase, Sensors batch A (2026-11-30): SEN-01, SEN-07, SEN-08 (relabel), SEN-09, SEN-10 (units), SEN-11 (documented), SEN-13. Models after it: NavigationRocketPlant ModelVersion 1.489, SHA-256 `657d033089b3c4df402153642690a09a4952c5c11e6b6c2c472b91a234f73959`; Navigation.slx 1.408, SHA-256 `ca4ddbb8744f1b28079d1f70a767e09717db2d1875664792e1911783ade26b47`.
 
 | Subsystem | Review status |
 |---|---|
@@ -36,19 +37,19 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | ENV-10 | Low | Approx | Rail exit not localized within the RK4 substep | Enviroment |
 | ENV-11 | Low | Cleanup | Duplicated plant code in blocks; dead and commented-out blocks; unconnected inputs not reported | Enviroment |
 | ENV-12 | Low | Gap | Descent, recovery and landing not verified | Integration |
-| SEN-01 | Medium | Defect | IMU nonlinearity term `(k·u)²` is dimensionally inconsistent | Sensors |
+| SEN-01 | Medium | Defect | IMU nonlinearity term `(k·u)²` is dimensionally inconsistent — **fixed 2026-11-30** | Sensors |
 | SEN-02 | Medium | Provenance | Gyro rate random walk 1e-3 rad/s/√s is orders of magnitude above typical MEMS | Sensors |
 | SEN-03 | Medium | Provenance | Accel bias value (0.1 mg) contradicts its comment (±400 mg) | Sensors |
 | SEN-04 | Medium | Decision | "Stressed" uncalibrated IMU errors: 10.2% accel scale factor, multi-degree misalignment | Sensors / Navigation |
 | SEN-05 | Medium | Suspected | GNSS dynamics limit (4 g) not enforced; fix stays valid through the ≈17 g boost | Sensors |
 | SEN-06 | Medium | Gap | Barometer sees ideal static pressure at O: no port position, dynamic, transonic or thermal effects | Sensors |
-| SEN-07 | Low | Defect | Barometer saturation block is commented through (no 10–1200 mbar clamp) | Sensors |
-| SEN-08 | Low | Defect (doc) | Misalignment angles mislabelled: real rotation is √3 × the setting, plus a first-order scale distortion | Sensors |
-| SEN-09 | Low | Approx | Baro LSB 0.007 Pa vs MS5611 output resolution 1 Pa | Sensors |
-| SEN-10 | Low | Gap | No dropout, invalid flag or timestamp for IMU, baro or mag; `Delay` units differ (samples vs seconds) | Sensors |
-| SEN-11 | Low | Approx | IMU point-samples truth (no anti-alias averaging); mag/baro white noise fixed per sample; pink noise flat below 0.05 Hz | Sensors |
+| SEN-07 | Low | Defect | Barometer saturation block is commented through (no 10–1200 mbar clamp) — **fixed 2026-11-30** | Sensors |
+| SEN-08 | Low | Defect (doc) | Misalignment angles mislabelled: real rotation is √3 × the setting, plus a first-order scale distortion — **labels fixed 2026-11-30**; geometry model open (SEN-20) | Sensors |
+| SEN-09 | Low | Approx | Baro LSB 0.007 Pa vs MS5611 output resolution 1 Pa — **fixed 2026-11-30** | Sensors |
+| SEN-10 | Low | Gap | No dropout, invalid flag or timestamp for IMU, baro or mag; `Delay` units differ (samples vs seconds) — **units fixed 2026-11-30**; dropout open (NAV-24) | Sensors |
+| SEN-11 | Low | Approx | IMU point-samples truth (no anti-alias averaging); mag/baro white noise fixed per sample; pink noise flat below 0.05 Hz — **documented 2026-11-30**; modeling open (SEN-16, SEN-18) | Sensors |
 | SEN-12 | Low | Approx | Gyro truth has no Earth rate; IMU at O (no lever arm) | Sensors |
-| SEN-13 | Medium | Gap | No tracked or local checks cover Sensors/GNSS; `gnssPositionStep.m` duplicates block code (without geoid) | Sensors |
+| SEN-13 | Medium | Gap | No tracked or local checks cover Sensors/GNSS; `gnssPositionStep.m` duplicates block code (without geoid) — **fixed 2026-11-30** (`tests/checkSensors.m`) | Sensors |
 | SEN-14 | Low | Question | Accelerometer choice ADXL375 (49 mg/LSB) vs BMI088's ±24 g accelerometer | Sensors / design |
 | SEN-15 | High* | Enhancement | Gyro sensitivity to acceleration (g-sensitivity) not modeled (*pending datasheet value) | Sensors |
 | SEN-16 | Medium | Enhancement | IMU sampling chain: internal rate, digital filter delay, aliasing; output angle/velocity increments | Sensors |
@@ -283,7 +284,9 @@ Interpretation: the Navigation baro model is pad-zeroed, so h0 only shapes the p
 - **Impact:** only reachable through misconfiguration, since the input is a constant from initialization.
 - **Proposed action:** assert 0 < p and finite p, and document the range. This disappears if ENV-24 removes the block.
 
-## B. Sensors issues (subsystem approved; issues open)
+## B. Sensors issues (subsystem approved; fix phase started 2026-11-30)
+
+Verification for every Sensors fix: tracked check `Navigation/tests/checkSensors.m` (65 PASS, 0 FAIL, 7 INFO after batch A; before it, the same check failed S5, S10, S11, S12, S15, S18, S21). Full-flight effect of batch A (IREC, to 100 s): attitude error at burnout 9.13° → 9.21°, burnout velocity error 5.20 → 5.16 m/s, boost velocity RMS 14.20 → 14.11 m/s, apogee altitude error +3.00 → +3.00 m. Raw-signal changes: accelerometer 1-LSB flips on the axial axis only (mean −0.06 m/s² in the boost), gyro 1-LSB flips, barometer 0.29 Pa RMS (new 1 Pa step).
 
 ### SEN-01 (Medium): IMU nonlinearity term is dimensionally inconsistent
 
@@ -296,6 +299,7 @@ Interpretation: the Navigation baro model is pad-zeroed, so h0 only shapes the p
 - **Proposed action:** change the term to `k·u.^2/FS` (or `k·FS·(u/FS).^2`), and document the sign/shape assumption.
 - **Tradeoff:** changes the error model (calibration/tuning area), so authorization is needed.
 - **Verify:** harness check S5/S6 at full scale and mid-scale.
+- **Status: fixed 2026-11-30 (settings only, both models).** New field `NonLinearity` (fraction of FS) per sensor; `NLScaleFactor = sqrt(NonLinearity/UpperLim)`, so the unchanged `SF2 → Square` blocks compute `NonLinearity·u²/FS`. Full-scale error now equals the datasheet bound (accel 4.90 m/s², gyro 0.0175 rad/s). Shape: one-sided quadratic bow with a fixed worst-case sign. Evidence: `checkSensors` S1–S3 (block law) and S5 (bound, all three IMU sensors).
 
 ### SEN-02 (Medium): gyro rate random walk not traceable
 
@@ -342,22 +346,26 @@ Interpretation: the Navigation baro model is pad-zeroed, so h0 only shapes the p
 - **Evidence (S10/S11):** inputs of 500 Pa and 130000 Pa come out as 550 Pa and 130050 Pa.
 - **Impact:** none in the IREC nominal envelope (≈55–86 kPa).
 - **Proposed action:** uncomment the block, or remove it and the limit settings.
+- **Status: fixed 2026-11-30.** `Sensors/Barometer/Saturation` un-commented in both `NavigationRocketPlant.slx` and `Navigation.slx` (XML diff: only the `Commented` line, the version bump and an editor "Open" flag). Evidence: `checkSensors` S10–S12.
 
 ### SEN-08 (Low): misalignment angle labels
 
 - **Where:** `settings/sensorSettings.m:118-121`, `:175-178`, `:230-233`; `E_cross` at `:47-50`.
 - **What:** `OR = I + ε·E_cross`, where `E_cross` is skew([-1,-1,-1]). The actual rotation is ε√3: 4.33° for accel (labelled 2.5°), 1.73° for gyro (1°), 3.46° for mag (2°). The first-order matrix also adds a scale distortion (det−1 = 0.57% for accel).
 - **Proposed action:** normalize the axis (ε/√3) or relabel; use an orthonormal rotation plus a separate non-orthogonality term.
+- **Status: labels fixed 2026-11-30 (option "relabel"; matrices bit-identical, no result change).** The per-axis coefficient is now `eps_*` and `MisalignmentAngle = √3·eps_*` (1.73°, 4.33°, 3.46°); the `E_cross` convention and det−1 = 3ε² are documented. Evidence: `checkSensors` S18. Open: the rotation magnitude itself (SEN-04) and a proper geometry model (SEN-20).
 
 ### SEN-09 (Low): barometer quantization
 
 - **Where:** `settings/sensorSettings.m:282` (0.0071 Pa from 24 bits over range).
 - **What:** the MS5611 compensated output resolution is 0.01 mbar = 1 Pa. Impact is minor; noise is 1.2 Pa RMS.
+- **Status: fixed 2026-11-30.** `Sensor.Baro.Quant = 1` Pa; `ADC_Bits` is kept as information only. Evidence: `checkSensors` S15.
 
 ### SEN-10 (Low): no dropout or validity model for IMU, baro, mag
 
 - **What:** no dropout, invalid flag or timestamp. `Sensor.{Gyro,Acc,Mag,Baro}.Delay` is a Delay-block length in **samples**, while `Sensor.GPS.Delay` is in **seconds**.
 - **Proposed action:** document units; add optional dropout/latency scenarios if Navigation's fault handling is to be tested.
+- **Status: units fixed 2026-11-30.** New `DelayTime` [s] per sensor; `Delay` [samples] is derived from it, and `sensorSettings.m` asserts a whole number of samples. `Sensor.Baro.DelayTime` must stay 0 because the barometer chain has no Delay block (asserted). Evidence: `checkSensors` S21 (settings) and S22 (a 2-sample gyro delay appears at +0.04 s). Open: dropout and validity flags (with NAV-24).
 
 ### SEN-11 (Low): sampling and noise-shape approximations
 
@@ -366,6 +374,7 @@ Interpretation: the Navigation baro model is pad-zeroed, so h0 only shapes the p
   - Mag and baro white noise are a fixed RMS per sample, so the implied noise density changes if `Ts` changes (check N16).
   - Pink noise is about 1/f between 0.5 and 20 Hz (slope −1.03) but flat below 0.05 Hz (slope −0.16), so it does not represent bias instability. This is documented in settings.
   - The gyro/accel white-noise convention (variance = ND²/(2Ts), Nyquist bandwidth) is verified: Allan deviation at 1 s = ND/√2 and is independent of Ts. The sensor's real filter bandwidth is not modeled.
+- **Status: documented 2026-11-30.** `sensorSettings.m` now states the block chain, that truth is point-sampled (SEN-16), and that mag/baro white noise is a per-sample RMS for the configured ODR/OSR that must be re-set if Ts changes. Modeling remains open in SEN-16 and SEN-18.
 
 ### SEN-12 (Low): no Earth rate; IMU at O
 
@@ -376,6 +385,7 @@ Interpretation: the Navigation baro model is pad-zeroed, so h0 only shapes the p
 
 - **What:** no tracked or local check references the sensor blocks or the `aux_GNSS` functions. `functions/aux_GNSS/gnssPositionStep.m` duplicates the receiver block code but without the geoid-separation output, and nothing uses it.
 - **Proposed action:** make the scratch harness (`sens_harness.m`, see section E) a tracked check; delete `gnssPositionStep.m` or make the block call it.
+- **Status: fixed 2026-11-30.** Tracked `Navigation/tests/checkSensors.m` (about 1 min): builds a temporary harness from the model's Sensors subsystem (never saves the model), runs the S/N/G/F checks with settings-derived expectations, and fixes the old harness's barometer pink-noise check (truth now subtracted). The SEN-03 comment-vs-value check was left out while that decision is open. `functions/aux_GNSS/gnssPositionStep.m` deleted (unused; git keeps the history). Note: `Navigation.slx` carries its own copy of the Sensors subsystem; the check covers only NavigationRocketPlant's copy.
 
 ### SEN-14 (Low): accelerometer selection (question)
 
@@ -859,9 +869,9 @@ Requested after the integration review. These are not repeats of the items above
 
 1. **Momentum model** for GNC truth (ENV-01).
 2. **Test fixture edit** (ENV-02).
-3. **Where to persist** evidence and scripts in the repo (ENV-03, SEN-13).
+3. **Where to persist** evidence and scripts in the repo (ENV-03). SEN-13 resolved 2026-11-30: Sensors checks live in `Navigation/tests/checkSensors.m`.
 4. **Sensor error intent:** calibrated vs stressed IMU (SEN-04); intended accel bias (SEN-03); gyro random walk source (SEN-02); GNSS dynamics gate (SEN-05).
-5. **Authorization** to correct the nonlinearity law (SEN-01) and the barometer saturation (SEN-07).
+5. ~~**Authorization** to correct the nonlinearity law (SEN-01) and the barometer saturation (SEN-07).~~ Granted and done 2026-11-30 (Sensors batch A).
 6. **Which enhancements to pursue** (SEN-15 to SEN-25, ENV-13 to ENV-16), and whether real sensor logs can be recorded (VAL-01).
 7. **Navigation consistency strategy:** add error states (accelerometer scale factor/misalignment, magnetometer bias, GNSS Gauss–Markov) or inflate noise; launch detection instead of the truth ignition time; intent of the accelerometer-tilt branch; barometer noise retuning (NAV-07 to NAV-11).
 8. **Accelerometer error handling:** pre-flight calibration (NAV-18) first, then whether to add scale-factor/misalignment states (NAV-19), GNSS Doppler velocity (NAV-20), a rail-attitude pad measurement (NAV-21) and |f|-scaled process noise (NAV-22).
@@ -886,7 +896,7 @@ Requested after the integration review. These are not repeats of the items above
 | Sensors: random-walk increment variance | 2% relative | ≤ 0.4% |
 | Sensors: GNSS NED error std (12,000 s, AR τ = 60 s) | 15% relative | ≤ 6.3% |
 | Sensors: GNSS CEP50 at altitude | 1.5 m ± 15% | 1.48 m |
-| Sensors: nonlinearity at full scale vs datasheet bound | ratio 1 ± 10% | 4.9 (accel), 0.017 (gyro) |
+| Sensors: nonlinearity at full scale vs datasheet bound | ratio 1 ± 10% | 4.9 (accel), 0.017 (gyro) before SEN-01; 1.000 (all) after |
 | Magnetic field / `NEU to LLA` absolute accuracy | needs a requirement | 0.58%, 0.33° / up to 5.65 m |
 
 ## E. Evidence and reproduction
@@ -900,6 +910,7 @@ The evidence currently lives in a temporary scratchpad and may be deleted:
 - `evidence\enviroment_rocketpy_checks.csv`, `evidence\derivative_comparison.csv`, `evidence\enviroment_vs_rocketpy.png`, `evidence\enviroment_sim60.png`, `evidence\sim_env_60s.mat`.
 
 **Sensors:**
+- Tracked since 2026-11-30: `Navigation/tests/checkSensors.m` supersedes the scratch harness below. Batch A before/after runs (`checkSensors` baseline JSON, `flight_metrics.m` with `before.mat`/`after.mat`) are in the session scratchpad `C:\Users\wujia\AppData\Local\Temp\claude\1d31a65c17dd3683\26bb5f33-98ae-496f-afa3-590a8e2e045e\scratchpad\sensors` (temporary).
 - `sens_harness.m`: builds `harness\sensHarness.slx` (a scratch copy of the Sensors subsystem driven by From Workspace truth) and runs the checks.
 - `sens_followup.m`: commented-block scan; corrected baro pink-noise check (5.06 Pa vs 5 Pa, PASS).
 - `evidence\sensors_checks.txt`, `evidence\sensors_checks.mat`, `evidence\sensors_checks.png`, `evidence\sensors_gnss_stats.mat`.

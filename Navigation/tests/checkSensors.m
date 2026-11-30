@@ -1,0 +1,507 @@
+function report = checkSensors(outputDirectory)
+%CHECKSENSORS Isolated checks of the NavigationRocketPlant Sensors subsystem.
+% report = checkSensors() copies NavigationRocketPlant/Sensors into a
+% temporary harness model, drives it with From Workspace truth and checks it
+% against sensorSettings.m: deterministic error law, nonlinearity bound,
+% saturation, quantization, misalignment geometry, latency, white/pink/Brown
+% noise statistics, GNSS error statistics and GNSS fault/latency flags.
+% report = checkSensors(outputDirectory) also writes sensors-checks.json.
+%
+% The production model is loaded but never modified or saved; it is closed
+% again if it was not loaded before. The harness, its cache and generated
+% code live in a temporary folder that is removed on exit. Settings come from
+% rocketPlantMain.m run in the base workspace (the GNSS state bus object must
+% live there); base variables that did not exist before are cleared on exit.
+% Noise seeds are fixed, so results are deterministic. Rows marked INFO are
+% reported but never fail. Runtime is about a minute (about 18,000 s of
+% simulated sensor time). Navigation.slx carries its own copy of the Sensors
+% subsystem; only NavigationRocketPlant's copy is exercised here.
+
+if nargin<1
+    outputDirectory = '';
+end
+navigationDirectory = fileparts(fileparts(mfilename('fullpath')));
+modelName = 'NavigationRocketPlant';
+harnessName = 'checkSensorsHarness';
+previousPath = path;
+previousFolder = pwd;
+baseBefore = evalin('base','who');
+fileGenConfig = Simulink.fileGenControl('getConfig');
+modelWasLoaded = bdIsLoaded(modelName);
+workFolder = tempname;
+mkdir(workFolder);
+% Capture the state to restore now: an exiting function's variables are
+% already destroyed when onCleanup runs.
+restore = struct('HarnessName',harnessName,'ModelName',modelName, ...
+    'ModelWasLoaded',modelWasLoaded,'FileGenConfig',fileGenConfig, ...
+    'PreviousFolder',previousFolder,'WorkFolder',workFolder, ...
+    'BaseBefore',{baseBefore},'PreviousPath',previousPath);
+cleanup = onCleanup(@() restoreState(restore)); %#ok<NASGU>
+rows = struct('Id',{},'Name',{},'Value',{},'Expected',{},'Tolerance',{}, ...
+    'Result',{},'Source',{});
+
+% Initialization; the model's PostLoadFcn expects the Navigation folder.
+cd(navigationDirectory);
+Simulink.fileGenControl('set','CacheFolder',workFolder, ...
+    'CodeGenFolder',workFolder,'createDir',true);
+evalin('base',sprintf('run(''%s'');', ...
+    strrep(fullfile(navigationDirectory,'rocketPlantMain.m'),'''','''''')));
+S0 = evalin('base','Sensor');
+G0 = evalin('base','GNSSConfig');
+LLA0 = evalin('base','LLA0');
+pinkNumerator = evalin('base','pinkFilterNumerator');
+pinkDenominator = evalin('base','pinkFilterDenominator');
+buildHarness();
+sensors = {'Gyro','Acc','Mag'};
+allSensors = [sensors {'Baro'}];
+outIndex = struct('Gyro',1,'Acc',2,'Mag',4,'Baro',3);
+
+%% Deterministic transfer, nonlinearity, limits and geometry (3 s)
+S = S0;
+for k=1:numel(allSensors), S = zeroNoise(S,allSensors{k},{'White','Pink','Brown'}); end
+t = (0:0.02:3).';
+w = repmat([0.5 -1 3],numel(t),1);  w(t>=2,:) = repmat([40 -40 10],nnz(t>=2),1);
+f = repmat([1 2 150],numel(t),1);   f(t>=2,:) = repmat([-2500 2500 0],nnz(t>=2),1);
+B = repmat([2e-5 3e-6 4e-5],numel(t),1); B(t>=2,:) = repmat([2e-3 -2e-3 0],nnz(t>=2),1);
+P = 85000*ones(numel(t),1); P(t>=1) = 500; P(t>=2) = 130000;
+Gt = repmat([0 0 LLA0(3) 0 0 0],numel(t),1);
+o = runHarness(S,G0,t,w,f,P,Gt,B,'3');
+yw = o.y{1}; yf = o.y{2}; yP = o.y{3}; yB = o.y{4};
+i1 = find(t>=0.5,1);
+[ew,qw] = expectDeterministic(S.Gyro,w(i1,:).');
+[ef,qf] = expectDeterministic(S.Acc,f(i1,:).');
+[eB,qB] = expectDeterministic(S.Mag,B(i1,:).');
+dw = max(abs(yw(:,i1)-ew)); df = max(abs(yf(:,i1)-ef)); dB = max(abs(yB(:,i1)-eB));
+add('S1','Gyro output = Q(OR u + SF OR u + (NL OR u).^2 + b) [rad/s]',dw,0,'<= q/2', ...
+    dw<=qw/2+1e-12,'block law');
+add('S2','Accel output, same law [m/s^2]',df,0,'<= q/2',df<=qf/2+1e-12,'block law');
+add('S3','Mag output, same law [T]',dB,0,'<= q/2',dB<=qB/2+1e-15,'block law');
+dP = abs(yP(i1)-(85000+S.Baro.Bias));
+add('S4','Baro output = P + bias [Pa]',dP,0,'<= q/2',dP<=S.Baro.Quant/2+1e-9,'block law');
+% The block squares (NLScaleFactor*u); settings must make that k*u^2/FS so
+% the error at full scale equals the datasheet bound k*FS (SEN-01).
+for k=1:numel(sensors)
+    X = S0.(sensors{k});
+    atFullScale = (X.NLScaleFactor*X.UpperLim)^2;
+    bound = NaN;
+    if isfield(X,'NonLinearity'), bound = X.NonLinearity*X.UpperLim; end
+    add('S5',sprintf('%s nonlinearity error at full scale vs NonLinearity*FS',sensors{k}), ...
+        atFullScale,bound,'rel 1e-9',abs(atFullScale-bound)<=1e-9*max(bound,eps), ...
+        'datasheet %FS bound');
+end
+i3 = find(t>=2.5,1);
+add('S7','Gyro saturates at UpperLim [rad/s]',max(abs(yw(:,i3))),S.Gyro.UpperLim,'<= limit', ...
+    max(abs(yw(:,i3)))<=S.Gyro.UpperLim+1e-12 && max(abs(yw(:,i3)))>=S.Gyro.UpperLim-qw,'BMI088 range');
+add('S8','Accel saturates at UpperLim [m/s^2]',max(abs(yf(:,i3))),S.Acc.UpperLim,'<= limit', ...
+    max(abs(yf(:,i3)))<=S.Acc.UpperLim+1e-12 && max(abs(yf(:,i3)))>=S.Acc.UpperLim-qf,'ADXL375 range');
+add('S9','Mag saturates at UpperLim [T]',max(abs(yB(:,i3))),S.Mag.UpperLim,'<= limit', ...
+    max(abs(yB(:,i3)))<=S.Mag.UpperLim+1e-15,'LIS3MDL range');
+i2 = find(t>=1.5,1);
+add('S10','Baro low limit with truth 500 Pa [Pa]',yP(i2),S.Baro.LowerLim,'== limit', ...
+    abs(yP(i2)-S.Baro.LowerLim)<1e-9,'MS5611 10 mbar (SEN-07)');
+add('S11','Baro high limit with truth 130000 Pa [Pa]',yP(i3),S.Baro.UpperLim,'== limit', ...
+    abs(yP(i3)-S.Baro.UpperLim)<1e-9,'MS5611 1200 mbar (SEN-07)');
+k1 = find(t>=1,1);
+expectedStep = min(max(500+S.Baro.Bias,S.Baro.LowerLim),S.Baro.UpperLim);
+add('S12','Baro responds in the same sample as a truth step [Pa]',yP(k1),expectedStep, ...
+    'same tick',abs(yP(k1)-expectedStep)<1e-9 && yP(k1)~=yP(k1-1),'no baro delay block');
+add('S13','Gyro LSB [deg/s]',rad2deg(S0.Gyro.Quant),1/16.384,'rel 1e-12', ...
+    abs(rad2deg(S0.Gyro.Quant)*16.384-1)<1e-12,'BMI088 16.384 LSB/(deg/s)');
+add('S14','Accel LSB [mg]',S0.Acc.Quant/9.80665*1000,1000/20.5,'rel 1e-12', ...
+    abs(S0.Acc.Quant/9.80665*20.5-1)<1e-12,'ADXL375 20.5 LSB/g');
+add('S15','Baro LSB [Pa]',S0.Baro.Quant,1,'== 1',S0.Baro.Quant==1, ...
+    'MS5611 compensated output 0.01 mbar (SEN-09)');
+add('S16','gyro_bias output = Bias with Brown off [rad/s]',max(abs(o.y{7}(:,i1)-S.Gyro.Bias)),0, ...
+    '1e-15',max(abs(o.y{7}(:,i1)-S.Gyro.Bias))<1e-15,'structure');
+add('S17','acc_bias output = Bias with Brown off [m/s^2]',max(abs(o.y{8}(:,i1)-S.Acc.Bias)),0, ...
+    '1e-15',max(abs(o.y{8}(:,i1)-S.Acc.Bias))<1e-15,'structure');
+skewAngle = @(R) norm([R(3,2)-R(2,3); R(1,3)-R(3,1); R(2,1)-R(1,2)])/2;
+for k=1:numel(sensors)
+    X = S0.(sensors{k});
+    add('S18',sprintf('%s OR rotation angle vs MisalignmentAngle [deg]',sensors{k}), ...
+        rad2deg(skewAngle(X.OR)),rad2deg(X.MisalignmentAngle),'rel 1e-12', ...
+        abs(skewAngle(X.OR)-X.MisalignmentAngle)<=1e-12*X.MisalignmentAngle+eps, ...
+        'settings label (SEN-08)');
+end
+add('S19','Gyro-accel relative triad rotation [deg]',rad2deg(skewAngle(S0.Acc.OR/S0.Gyro.OR)), ...
+    NaN,'info',[],'derived');
+add('S20','Accel OR scale distortion |det(OR)-1|',abs(det(S0.Acc.OR)-1),NaN,'info',[],'derived');
+
+%% Latency settings and Delay-block behaviour (SEN-10)
+for k=1:numel(sensors)
+    X = S0.(sensors{k});
+    expectedSamples = NaN; ok = false;
+    if isfield(X,'DelayTime')
+        expectedSamples = X.DelayTime/X.Ts;
+        ok = X.Delay==round(expectedSamples) && abs(X.Delay*X.Ts-X.DelayTime)<1e-12;
+    end
+    add('S21',sprintf('%s Delay [samples] = DelayTime/Ts',sensors{k}),X.Delay, ...
+        expectedSamples,'integer, exact',ok,'settings units (SEN-10)');
+end
+baroDelayTime = NaN;
+if isfield(S0.Baro,'DelayTime'), baroDelayTime = S0.Baro.DelayTime; end
+add('S21','Baro DelayTime is zero (no baro delay block)',baroDelayTime,0,'== 0', ...
+    baroDelayTime==0,'settings units (SEN-10)');
+S = S0;
+for k=1:numel(allSensors), S = zeroNoise(S,allSensors{k},{'White','Pink','Brown'}); end
+S.Gyro.DelayTime = 2*S.Gyro.Ts;
+S.Gyro.Delay = round(S.Gyro.DelayTime/S.Gyro.Ts);
+t = (0:0.02:2).'; n = numel(t);
+w = zeros(n,3); w(t>=1,1) = 1;
+o = runHarness(S,G0,t,w,zeros(n,3),85000*ones(n,1), ...
+    repmat([0 0 LLA0(3) 0 0 0],n,1),zeros(n,3),'2');
+firstChange = t(find(abs(o.y{1}(1,:)-o.y{1}(1,1))>S.Gyro.Quant/2,1));
+add('S22','Gyro step with DelayTime = 2 Ts appears at [s]',firstChange,1+S.Gyro.DelayTime, ...
+    '1e-9',~isempty(firstChange) && abs(firstChange-1-S.Gyro.DelayTime)<1e-9,'Delay block');
+
+%% White, pink and Brown noise (2000 s each, zero truth, quantization off)
+T = 2000; t = (0:0.02:T).'; n = numel(t);
+z3 = zeros(n,3); Pc = 85000*ones(n,1); Gt = repmat([0 0 LLA0(3) 0 0 0],n,1);
+S = noQuantization(S0);
+for k=1:numel(allSensors), S = zeroNoise(S,allSensors{k},{'Pink','Brown'}); end
+o = runHarness(S,G0,t,z3,z3,Pc,Gt,z3,num2str(T));
+whiteSigma = struct('Gyro',S0.Gyro.Noise.White.PSD/sqrt(2*S0.Gyro.Ts), ...
+    'Acc',S0.Acc.Noise.White.PSD/sqrt(2*S0.Acc.Ts), ...
+    'Mag',S0.Mag.Noise.White.Sigma,'Baro',S0.Baro.Noise.White.Sigma);
+for k=1:numel(allSensors)
+    name = allSensors{k};
+    s = std(o.y{outIndex.(name)},0,2);
+    e = whiteSigma.(name)(:).*ones(size(s));
+    add('N1',sprintf('%s white std vs datasheet-derived sigma',name),s.',e.', ...
+        'rel 2% (n=1e5)',max(abs(s./e-1))<0.02,'datasheet density/RMS');
+end
+gyroAdev = allanDeviation(o.y{1}(1,:)-S.Gyro.Bias(1),0.02,1);
+accAdev = allanDeviation(o.y{2}(1,:)-S.Acc.Bias(1),0.02,1);
+add('N2','Gyro Allan deviation at 1 s vs PSD/sqrt(2) [rad/s]',gyroAdev, ...
+    S0.Gyro.Noise.White.PSD/sqrt(2),'rel 5%', ...
+    abs(gyroAdev/(S0.Gyro.Noise.White.PSD/sqrt(2))-1)<0.05,'BMI088 0.014 deg/s/sqrt(Hz)');
+add('N3','Accel Allan deviation at 1 s vs PSD/sqrt(2) [m/s^2]',accAdev, ...
+    S0.Acc.Noise.White.PSD/sqrt(2),'rel 5%', ...
+    abs(accAdev/(S0.Acc.Noise.White.PSD/sqrt(2))-1)<0.05,'ADXL375 5 mg/sqrt(Hz)');
+gyroMean = max(abs(mean(o.y{1}-S.Gyro.Bias,2)));
+add('N4','Gyro white mean [rad/s]',gyroMean,0,'< 4 sigma/sqrt(n)', ...
+    gyroMean<4*whiteSigma.Gyro/sqrt(n),'zero mean');
+C = corrcoef(o.y{2}.');
+add('N5','Accel white cross-axis |correlation| max',max(abs(C(~eye(3)))),0,'< 0.02', ...
+    max(abs(C(~eye(3))))<0.02,'distinct seeds');
+whiteOutputs = o.y;
+o2 = runHarness(S,G0,t(1:5001),z3(1:5001,:),z3(1:5001,:),Pc(1:5001),Gt(1:5001,:), ...
+    z3(1:5001,:),'100');
+add('N6','Re-run reproducibility (fixed seeds), max |diff|', ...
+    max(abs(o2.y{2}-whiteOutputs{2}(:,1:size(o2.y{2},2))),[],'all'),0,'== 0', ...
+    isequal(o2.y{2},whiteOutputs{2}(:,1:size(o2.y{2},2))),'Seed parameters');
+
+S = noQuantization(S0);
+for k=1:numel(allSensors), S = zeroNoise(S,allSensors{k},{'White','Brown'}); end
+o = runHarness(S,G0,t,z3,z3,Pc,Gt,z3,num2str(T));
+keep = t>=50;
+truthOffset = struct('Gyro',0,'Acc',0,'Mag',0,'Baro',85000);
+for k=1:numel(allSensors)
+    name = allSensors{k};
+    y = o.y{outIndex.(name)}(:,keep)-S.(name).Bias(:)-truthOffset.(name);
+    s = sqrt(mean(y.^2,2));
+    e = S0.(name).Noise.Pink.Sigma(:).*ones(size(s));
+    add('N7',sprintf('%s pink RMS vs Pink.Sigma',name),s.',e.','rel 10%', ...
+        max(abs(s./e-1))<0.10,'sensorSettings Pink.Sigma');
+end
+[frequency,psd] = averagedPsd(o.y{2}(1,keep)-S.Acc.Bias(1),0.02,4096);
+band = frequency>=0.5 & frequency<=20;
+slope = polyfit(log10(frequency(band)),log10(psd(band)),1);
+add('N8','Pink PSD log-log slope 0.5-20 Hz (accel x)',slope(1),-1,'+/-0.3', ...
+    abs(slope(1)+1)<0.3,'1/f claim in settings');
+low = frequency>=0.002 & frequency<=0.05;
+lowSlope = polyfit(log10(frequency(low)),log10(psd(low)),1);
+add('N9','Pink PSD slope 0.002-0.05 Hz (flat by design)',lowSlope(1),NaN,'info',[], ...
+    'settings: not bias instability');
+blocks = {'Gyroscope','Accelerometer','Magnetometer','Barometer'};
+coefficientError = 0;
+for j=1:numel(blocks)
+    b = [harnessName '/Sensors/' blocks{j} '/Discrete Transfer Fcn'];
+    num = evalin('base',get_param(b,'Numerator'));
+    den = evalin('base',get_param(b,'Denominator'));
+    coefficientError = max([coefficientError, abs(num-pinkNumerator), abs(den-pinkDenominator)]);
+end
+add('N10','Model pink filters (4) == settings coefficients',coefficientError,0,'== 0', ...
+    coefficientError==0,'sensorSettings pink filter');
+
+S = noQuantization(S0);
+for k=1:numel(allSensors), S = zeroNoise(S,allSensors{k},{'White','Pink'}); end
+o = runHarness(S,G0,t,z3,z3,Pc,Gt,z3,num2str(T));
+ratio = var(diff(o.y{7},1,2),0,2)./(S0.Gyro.Noise.Brown.Sigma.^2*S0.Gyro.Ts);
+add('N11','Gyro Brown increment variance / (Sigma^2 Ts)',ratio.',[1 1 1],'rel 2%', ...
+    max(abs(ratio-1))<0.02,'sensorSettings Brown');
+ratio = var(diff(o.y{8},1,2),0,2)./(S0.Acc.Noise.Brown.Sigma.^2*S0.Acc.Ts);
+add('N12','Accel Brown increment variance / (Sigma^2 Ts)',ratio.',[1 1 1],'rel 2%', ...
+    max(abs(ratio-1))<0.02,'sensorSettings Brown');
+add('N13','gyro_bias output == measured rate with only Brown + Bias', ...
+    max(abs(o.y{1}-o.y{7}),[],'all'),0,'1e-12',max(abs(o.y{1}-o.y{7}),[],'all')<1e-12,'structure');
+add('N14','Gyro bias drift after 2000 s, one realization [deg/h]', ...
+    rad2deg(o.y{7}(:,end)-S.Gyro.Bias).'*3600, ...
+    rad2deg(S0.Gyro.Noise.Brown.Sigma.'*sqrt(T))*3600,'info (1 sigma)',[],'settings');
+
+%% White-noise scaling with the sample time (Ts = 0.01 s)
+S = noQuantization(S0); S.Ts = 0.01;
+for k=1:numel(allSensors)
+    S = zeroNoise(S,allSensors{k},{'Pink','Brown'});
+    S.(allSensors{k}).Ts = 0.01;
+end
+S.Gyro.Noise.White.Variance = S.Gyro.Noise.White.PSD^2/(2*S.Gyro.Ts);
+S.Acc.Noise.White.Variance = S.Acc.Noise.White.PSD^2/(2*S.Acc.Ts);
+t1 = (0:0.01:T).'; n1 = numel(t1);
+o = runHarness(S,G0,t1,zeros(n1,3),zeros(n1,3),85000*ones(n1,1), ...
+    repmat([0 0 LLA0(3) 0 0 0],n1,1),zeros(n1,3),num2str(T));
+gyroAdevFast = allanDeviation(o.y{1}(1,:)-S.Gyro.Bias(1),0.01,1);
+add('N15','Gyro Allan deviation at 1 s, Ts 0.01 vs 0.02 s',gyroAdevFast,gyroAdev,'rel 5%', ...
+    abs(gyroAdevFast/gyroAdev-1)<0.05,'PSD-based white variance');
+add('N16','Mag white: ADEV(1 s) ratio Ts 0.01/0.02 (fixed per-sample RMS)', ...
+    allanDeviation(o.y{4}(1,:),0.01,1)/allanDeviation(whiteOutputs{4}(1,:),0.02,1), ...
+    1/sqrt(2),'info',[],'datasheet RMS at configured ODR');
+
+%% GNSS statistics: 6000 s on the pad, then 6000 s static at 3000 m AGL
+T5 = 12000; t = (0:0.02:T5).'; n = numel(t);
+Gt = repmat([0 0 LLA0(3) 0 0 0],n,1); Gt(t>=T5/2,3) = LLA0(3)+3000;
+o = runHarness(S0,G0,t,zeros(n,3),zeros(n,3),85000*ones(n,1),Gt,zeros(n,3),num2str(T5));
+lla = o.y{5}; info = o.y{6};
+fresh = info(1,:)>0.5; nFresh = nnz(fresh);
+add('G1','Fresh GNSS pulses per second',nFresh/T5,1/G0.Ts,'+/-0.1%', ...
+    abs(nFresh/T5*G0.Ts-1)<1e-3,'MAX-M10S 10 Hz');
+add('G2','Valid flag on all fresh epochs',mean(info(2,fresh)),1,'== 1', ...
+    all(info(2,fresh)==1),'nominal configuration');
+add('G3','Age at fresh pulse [s] (Delay = 0)',max(info(4,fresh)),0,'<= 1e-9', ...
+    max(info(4,fresh))<=1e-9,'Delay = 0');
+add('G4','Maximum age between fixes [s]',max(info(4,:)),G0.Ts-S0.Ts,'<= Ts(GNSS)-Ts(IMU)', ...
+    max(info(4,:))<=G0.Ts-S0.Ts+1e-9,'10 Hz / 50 Hz');
+geoid = G0.GeoidSeparation;
+freshTimes = t(fresh); freshLla = lla(:,fresh);
+ned = zeros(3,nFresh);
+for k=1:nFresh
+    ned(:,k) = gnssLlaToNed([freshLla(1:2,k); freshLla(3,k)-geoid],LLA0);
+end
+truth = zeros(3,nFresh); truth(3,freshTimes>=T5/2) = -3000;
+err = ned-truth;
+pad = freshTimes<T5/2; altitude = freshTimes>=T5/2+300;
+padStd = std(err(:,pad),0,2); altitudeStd = std(err(:,altitude),0,2);
+padExpected = sqrt(G0.Noise.TotalSigma.^2+G0.Multipath.Sigma.^2);
+altitudeExpected = G0.Noise.TotalSigma;
+add('G5','GNSS NED error std on pad vs sqrt(total^2+multipath^2) [m]',padStd.', ...
+    padExpected.','rel 15% (AR tau 60 s)',max(abs(padStd./padExpected-1))<0.15,'sensorSettings GPS');
+add('G6','GNSS NED error std at 3000 m AGL vs TotalSigma [m]',altitudeStd.', ...
+    altitudeExpected.','rel 15%',max(abs(altitudeStd./altitudeExpected-1))<0.15,'MAX-M10S 1.5 m CEP');
+cep = median(sqrt(sum(err(1:2,altitude).^2,1)));
+add('G7','Horizontal CEP50 at altitude [m]',cep,G0.PositionAccuracyCEP,'rel 15%', ...
+    abs(cep/G0.PositionAccuracyCEP-1)<0.15,'MAX-M10S 1.5 m CEP');
+padMean = mean(err(:,pad),2);
+add('G8','GNSS NED error mean on pad [m]',padMean.',[0 0 0],'|mean| < 3 std sqrt(2 tau/T)', ...
+    all(abs(padMean)<3*padStd*sqrt(2*G0.Correlated.Tau/(T5/2))),'zero mean');
+firstFresh = find(fresh,1);
+add('G9','Reported sigma (fix_info 5:7) on pad vs model [m]',info(5:7,firstFresh).', ...
+    padExpected.','abs 1e-9',max(abs(info(5:7,firstFresh)-padExpected))<1e-9,'structure');
+p = [123.4; -567.8; LLA0(3)+2500];
+roundTrip = gnssLlaToNed(gnssNeuToLla(p,LLA0),LLA0)-[p(1); p(2); LLA0(3)-p(3)];
+add('G10','NEU -> LLA -> NED round-trip error [m]',max(abs(roundTrip)),0,'< 1e-6', ...
+    max(abs(roundTrip))<1e-6,'interface consistency');
+add('G11','EGM96 geoid separation used at the site [m]',geoid,NaN,'info',[],'geoidheight');
+lag = round(G0.Correlated.Tau/G0.Ts);
+x = err(1,altitude)-mean(err(1,altitude));
+correlation = sum(x(1+lag:end).*x(1:end-lag))/sum(x.^2);
+expectedCorrelation = exp(-1)*G0.Correlated.Sigma(1)^2/G0.Noise.TotalSigma(1)^2;
+add('G12','North error autocorrelation at lag tau (altitude)',correlation,expectedCorrelation, ...
+    'abs 0.2',abs(correlation-expectedCorrelation)<0.2,'AR(1) tau');
+
+%% GNSS fault and latency scenario (400 s at 500 m AGL)
+G = G0; G.Delay = 0.1; G.OutageWindows = [100 110]; G.QualityWindows = [200 210 3];
+G.OutlierWindows = [300 300.05 10 0 0]; G.PacketLossProbability = 0.1;
+T7 = 400; t = (0:0.02:T7).'; n = numel(t);
+Gt = repmat([0 0 LLA0(3)+500 0 0 0],n,1);
+o = runHarness(S0,G,t,zeros(n,3),zeros(n,3),85000*ones(n,1),Gt,zeros(n,3),num2str(T7), ...
+    gnssPositionInitialize(LLA0,G));
+info = o.y{6}; lla = o.y{5}; fresh = info(1,:)>0.5; reason = round(info(8,:));
+inWindow = @(a,b) (t>=a & t<b).';
+epochs = unique(info(3,:));
+observed = 0; lost = 0;
+for e = epochs(epochs>20 & epochs<95)
+    k = find(info(3,:)==e,1);
+    observed = observed+1;
+    lost = lost+(bitand(reason(k),16)>0);
+end
+add('F1','Packet-loss fraction among epochs 20-95 s (p = 0.1)',lost/max(observed,1), ...
+    G.PacketLossProbability,'+/-0.05',abs(lost/max(observed,1)-G.PacketLossProbability)<0.05, ...
+    'PacketLossProbability');
+delivered = fresh & inWindow(20,95);
+add('F2','Latency: age at fresh delivery [s]',median(info(4,delivered)),G.Delay,'1e-9', ...
+    abs(median(info(4,delivered))-G.Delay)<1e-9,'Delay');
+outage = inWindow(100.5,110);
+add('F3','Outage: valid = 0 throughout the window',max(info(2,outage)),0,'== 0', ...
+    all(info(2,outage)==0),'OutageWindows');
+add('F4','Outage: reason bit 2 (or stale bit 32) set',mean(bitand(reason(outage),2)>0),1, ...
+    '== 1',all(bitand(reason(outage),2)>0 | bitand(reason(outage),32)>0),'reason mask');
+held = max(abs(diff(lla(:,outage),1,2)),[],'all');
+add('F5','Outage: position held',held,0,'== 0',held==0,'hold policy');
+reacquiring = inWindow(110.2,111.0);
+add('F6','Reacquisition after outage: valid = 0 and bit 8 set',mean(info(2,reacquiring)),0, ...
+    'valid == 0',all(info(2,reacquiring)==0) && any(bitand(reason(reacquiring),8)>0), ...
+    'ReacquisitionTime');
+recovered = find(t>=110 & info(2,:).'>0.5,1);
+expectedRecovery = 110+G.ReacquisitionTime+G.Delay;
+add('F7','First valid fix after the outage [s]',t(recovered),expectedRecovery,'+/-0.05', ...
+    ~isempty(recovered) && abs(t(recovered)-expectedRecovery)<=0.05, ...
+    'last outage epoch + Ts + ReacquisitionTime + Delay');
+add('F8','Stale bit (32) fraction during the outage',mean(bitand(reason(inWindow(100.4,110)),32)>0), ...
+    NaN,'info',[],'MaxAge');
+degraded = info(5:7,find(fresh & inWindow(200.2,210),1));
+nominal = info(5:7,find(fresh & inWindow(150,160),1));
+add('F9','Quality window scales the reported sigma',degraded(1)/nominal(1),3,'1e-9', ...
+    abs(degraded(1)/nominal(1)-3)<1e-9,'QualityWindows');
+outlier = find(fresh.' & t>=300.1 & t<=300.3,1);
+outlierNorth = NaN;
+if ~isempty(outlier)
+    outlierNed = gnssLlaToNed([lla(1:2,outlier); lla(3,outlier)-G.GeoidSeparation],LLA0);
+    outlierNorth = outlierNed(1);
+end
+add('F10','Outlier window adds +10 m North [m]',outlierNorth,10,'+/-4 m (noise)', ...
+    abs(outlierNorth-10)<4,'OutlierWindows');
+
+%% Report
+results = {rows.Result};
+failed = strcmp(results,'FAIL');
+report = struct('Passed',~any(failed), ...
+    'CreatedUTC',char(datetime('now','TimeZone','UTC')), ...
+    'PassCount',nnz(strcmp(results,'PASS')),'FailCount',nnz(failed), ...
+    'InfoCount',nnz(strcmp(results,'INFO')),'Checks',rows);
+if ~isempty(outputDirectory)
+    if ~isfolder(outputDirectory), mkdir(outputDirectory); end
+    fid = fopen(fullfile(outputDirectory,'sensors-checks.json'),'w');
+    assert(fid>=0,'SensorsCheck:OutputFile','Cannot write the JSON report.');
+    fwrite(fid,jsonencode(report,'PrettyPrint',true));
+    fclose(fid);
+end
+fprintf('Sensors checks: %d PASS, %d FAIL, %d INFO\n', ...
+    report.PassCount,report.FailCount,report.InfoCount);
+failedIds = unique({rows(failed).Id},'stable');
+assert(report.Passed,'SensorsCheck:Failed','Sensors checks failed: %s.', ...
+    strjoin(failedIds,', '));
+
+    function add(id,name,value,expected,tolerance,passed,source)
+        if isempty(passed)
+            result = 'INFO';
+        elseif passed
+            result = 'PASS';
+        else
+            result = 'FAIL';
+        end
+        rows(end+1) = struct('Id',id,'Name',name,'Value',value,'Expected',expected, ...
+            'Tolerance',tolerance,'Result',result,'Source',source);
+        fprintf('%s %s %s: value %s, expected %s (%s)\n',result,id,name, ...
+            mat2str(value,5),mat2str(expected,5),tolerance);
+    end
+
+    function buildHarness()
+        load_system(fullfile(navigationDirectory,'RocketPlant',[modelName '.slx']));
+        if bdIsLoaded(harnessName), close_system(harnessName,0); end
+        new_system(harnessName);
+        add_block([modelName '/Sensors'],[harnessName '/Sensors']);
+        inputs = {'w','f','P','G','B'};
+        for i=1:numel(inputs)
+            add_block('simulink/Sources/From Workspace',[harnessName '/in_' inputs{i}], ...
+                'VariableName',['harnessInput_' inputs{i}],'SampleTime','Sensor.Ts', ...
+                'Interpolate','off','OutputAfterFinalValue','Holding final value');
+            add_line(harnessName,['in_' inputs{i} '/1'],['Sensors/' num2str(i)]);
+        end
+        for j=1:8
+            add_block('simulink/Sinks/Out1',[harnessName '/out' num2str(j)]);
+            add_line(harnessName,['Sensors/' num2str(j)],['out' num2str(j) '/1']);
+        end
+        set_param(harnessName,'SolverType','Fixed-step','Solver','FixedStepDiscrete', ...
+            'FixedStep','auto','SaveOutput','on','OutputSaveName','yout', ...
+            'SaveFormat','Dataset','ReturnWorkspaceOutputs','on', ...
+            'SignalLogging','off','SaveTime','on');
+        save_system(harnessName,fullfile(workFolder,[harnessName '.slx']));
+        if ~modelWasLoaded
+            close_system(modelName,0);
+        end
+    end
+
+    function o = runHarness(S,G,t,w,f,P,Gt,B,stopTime,initialState)
+        if nargin<10
+            initialState = gnssPositionInitialize(LLA0,G);
+        end
+        in = Simulink.SimulationInput(harnessName);
+        in = in.setVariable('Sensor',S).setVariable('GNSSConfig',G) ...
+            .setVariable('GNSSInitialState',initialState);
+        in = in.setVariable('harnessInput_w',[t w]).setVariable('harnessInput_f',[t f]) ...
+            .setVariable('harnessInput_P',[t P]).setVariable('harnessInput_G',[t Gt]) ...
+            .setVariable('harnessInput_B',[t B]);
+        in = in.setModelParameter('StopTime',stopTime);
+        out = sim(in);
+        o.y = cell(1,8);
+        for j=1:8
+            v = out.yout.getElement(j).Values;
+            d = v.Data; nT = numel(v.Time);
+            if ndims(d)==3
+                d = reshape(d,[],nT);
+            elseif size(d,1)==nT
+                d = d.';
+            end
+            o.y{j} = d;
+        end
+    end
+
+end
+
+function restoreState(restore)
+if bdIsLoaded(restore.HarnessName), close_system(restore.HarnessName,0); end
+if ~restore.ModelWasLoaded && bdIsLoaded(restore.ModelName)
+    close_system(restore.ModelName,0);
+end
+Simulink.fileGenControl('setConfig','config',restore.FileGenConfig);
+cd(restore.PreviousFolder);
+try
+    rmdir(restore.WorkFolder,'s');
+catch
+end
+added = setdiff(evalin('base','who'),restore.BaseBefore);
+if ~isempty(added)
+    evalin('base',['clear ' strjoin(added(:).',' ')]);
+end
+path(restore.PreviousPath);
+end
+
+function S = zeroNoise(S,name,kinds)
+for k=1:numel(kinds)
+    S.(name).Noise.(kinds{k}).Variance = 0*S.(name).Noise.(kinds{k}).Variance;
+end
+end
+
+function S = noQuantization(S)
+for name = {'Gyro','Acc','Mag'}
+    S.(name{1}).Quant = 1e-15;
+end
+S.Baro.Quant = 1e-9;
+end
+
+function [y,q] = expectDeterministic(X,u)
+v = X.OR*u;
+y = v+X.ScaleFactor.*v+(X.NLScaleFactor.*v).^2+abs(X.Assymetry.*v)+X.Bias(:);
+q = X.Quant;
+y = round(y/q)*q;
+y = min(max(y,X.LowerLim),X.UpperLim);
+end
+
+function s = allanDeviation(x,Ts,tau)
+x = x(:); m = round(tau/Ts); theta = cumsum(x)*Ts; N = numel(theta);
+d = theta(1+2*m:N)-2*theta(1+m:N-m)+theta(1:N-2*m);
+s = sqrt(sum(d.^2)/(2*(m*Ts)^2*numel(d)));
+end
+
+function [f,p] = averagedPsd(x,Ts,L)
+x = x(:)-mean(x); segments = floor(numel(x)/L);
+window = 0.5-0.5*cos(2*pi*(0:L-1).'/(L-1)); U = sum(window.^2);
+p = zeros(L/2+1,1);
+for k=1:segments
+    X = fft(x((k-1)*L+(1:L)).*window);
+    p = p+abs(X(1:L/2+1)).^2;
+end
+p = p/(segments*U)*Ts*2;
+f = (0:L/2).'/(L*Ts);
+f = f(2:end); p = p(2:end);
+end

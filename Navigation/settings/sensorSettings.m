@@ -20,8 +20,15 @@
 % Notes:
 %   - No random parameters are used in this script.
 %   - Biases are deterministic worst-case values with fixed signs.
-%   - Misalignment matrices are deterministic small-angle approximations.
+%   - Misalignment matrices are deterministic first-order (small-angle)
+%     approximations; MisalignmentAngle is the actual rotation they apply.
 %   - Brown and pink noise terms are arbitrary when not available from datasheets.
+%   - Each IMU/baro block chain is: OR*u -> Delay -> u + SF*u + (NL*u).^2 +
+%     |Assymetry*u| -> + bias + Brown + white + pink -> sample (Ts) ->
+%     quantize -> saturate. Truth is point-sampled at Ts: no internal sensor
+%     rate, anti-alias filter or decimation is modeled (review item SEN-16).
+%   - Latency: DelayTime is in seconds; Delay is the derived Delay-block
+%     length in samples. Sensor.GPS.Delay is in seconds (receiver queue).
 %   - For a higher-fidelity model, replace the deterministic values with
 %     calibration and Allan-variance results from real sensor logs.
 
@@ -43,7 +50,9 @@ sec_per_year = 365.25*24*3600;
 % Fixed sign pattern deterministic bias assignment.
 sgn3 = [1; -1; 0.5];
 
-% Generic small-angle cross-axis pattern.
+% Generic small-angle cross-axis pattern: E_cross = skew([-1; -1; -1]).
+% OR = I + eps*E_cross is a first-order rotation by sqrt(3)*eps about
+% -[1; 1; 1]/sqrt(3), with a scale distortion det(OR) - 1 = 3*eps^2.
 E_cross = [ ...
      0   1  -1; ...
     -1   0   1; ...
@@ -100,23 +109,30 @@ Sensor.Gyro.Noise.Pink.Seed = [1301;1302;1303];
 
 % Systematic errors
 Sensor.Gyro.Bias = deg2rad(0.1)*sgn3;    % fixed bias [rad/s]
-Sensor.Gyro.Delay = 0;
+Sensor.Gyro.DelayTime = 0;               % [s] output latency
+Sensor.Gyro.Delay = round(Sensor.Gyro.DelayTime/Sensor.Gyro.Ts); % [samples]
 Sensor.Gyro.ScaleFactor = 1.0/100;       % 1% scale-factor error
-Sensor.Gyro.NLScaleFactor = 0.05/100;    % 0.05% FS nonlinearity
+Sensor.Gyro.NonLinearity = 0.05/100;     % 0.05% FS, best-fit straight line
 Sensor.Gyro.Assymetry = 0;
 
 % Saturation
 Sensor.Gyro.UpperLim = deg2rad(2000);    % [rad/s]
 Sensor.Gyro.LowerLim = -deg2rad(2000);   % [rad/s]
 
+% Nonlinearity: the block adds (NLScaleFactor*u).^2 on each axis. This gain
+% makes that NonLinearity*u.^2/FS: zero at rest and NonLinearity*FS at full
+% scale (a one-sided quadratic bow with a fixed worst-case sign).
+Sensor.Gyro.NLScaleFactor = ...
+    sqrt(Sensor.Gyro.NonLinearity/Sensor.Gyro.UpperLim); % [1/sqrt(rad/s)]
+
 % Sensitivity / quantization
 Sensor.Gyro.ADC_Bits = 16;
 Sensor.Gyro.Sensitivity = 16.384/deg2rad(1);      % [LSB/(rad/s)]
 Sensor.Gyro.Quant = 1/Sensor.Gyro.Sensitivity;    % [rad/s/LSB]
 
-% Non-orthogonality / alignment error
-Sensor.Gyro.MisalignmentAngle = deg2rad(1.0);     % [rad]
-eps_g = Sensor.Gyro.MisalignmentAngle;
+% Non-orthogonality / alignment error (see E_cross above)
+eps_g = deg2rad(1.0);                             % [rad] per-axis coefficient
+Sensor.Gyro.MisalignmentAngle = sqrt(3)*eps_g;    % [rad] actual rotation, 1.73 deg
 
 Sensor.Gyro.OR = eye(3) + eps_g*E_cross;
 
@@ -157,23 +173,28 @@ Sensor.Acc.Noise.Pink.Seed = [2301;2302;2303];
 
 % Systematic errors
 Sensor.Acc.Bias = 0.001*sgn3;       % fixed bias [m/s^2], +/-400 mg
-Sensor.Acc.Delay = 0;
+Sensor.Acc.DelayTime = 0;            % [s] output latency
+Sensor.Acc.Delay = round(Sensor.Acc.DelayTime/Sensor.Acc.Ts); % [samples]
 Sensor.Acc.ScaleFactor = 5/49;       % sensitivity spread approximation
-Sensor.Acc.NLScaleFactor = 0.25/100; % 0.25% FS nonlinearity
+Sensor.Acc.NonLinearity = 0.25/100;  % 0.25% FS nonlinearity
 Sensor.Acc.Assymetry = 0;
 
 % Saturation
 Sensor.Acc.UpperLim = 200*g0;        % [m/s^2]
 Sensor.Acc.LowerLim = -200*g0;       % [m/s^2]
 
+% Nonlinearity gain, same convention as the gyroscope.
+Sensor.Acc.NLScaleFactor = ...
+    sqrt(Sensor.Acc.NonLinearity/Sensor.Acc.UpperLim);   % [1/sqrt(m/s^2)]
+
 % Sensitivity / quantization
 Sensor.Acc.ADC_Bits = 16;
 Sensor.Acc.Sensitivity = 20.5/g0;             % [LSB/(m/s^2)]
 Sensor.Acc.Quant = 1/Sensor.Acc.Sensitivity;  % [m/s^2/LSB]
 
-% Non-orthogonality / alignment error
-Sensor.Acc.MisalignmentAngle = deg2rad(2.5);  % [rad]
-eps_a = Sensor.Acc.MisalignmentAngle;
+% Non-orthogonality / alignment error (see E_cross above)
+eps_a = deg2rad(2.5);                         % [rad] per-axis coefficient
+Sensor.Acc.MisalignmentAngle = sqrt(3)*eps_a; % [rad] actual rotation, 4.33 deg
 
 Sensor.Acc.OR = eye(3) + eps_a*E_cross;
 
@@ -198,6 +219,9 @@ Sensor.Mag.Noise.Brown.Variance = ...
     (Sensor.Mag.Noise.Brown.Sigma).^2 * Sensor.Mag.Ts;
 Sensor.Mag.Noise.Brown.Seed = [3101;3102;3103];
 
+% White noise is a fixed RMS per sample, as the datasheet specifies it for a
+% configured ODR/mode. It is not rescaled with Ts: if Sensor.Mag.Ts changes,
+% set Sigma to the datasheet RMS of the matching sensor configuration.
 Sensor.Mag.Noise.White.Mean = zeros(3,1);
 Sensor.Mag.Noise.White.Sigma = [3.2; 3.2; 4.1]*1e-3*gauss_to_T;   % [T RMS]
 Sensor.Mag.Noise.White.Variance = (Sensor.Mag.Noise.White.Sigma).^2;
@@ -212,23 +236,28 @@ Sensor.Mag.Noise.Pink.Seed = [3301;3302;3303];
 
 % Systematic errors
 Sensor.Mag.Bias = 0.01*gauss_to_T*sgn3;   % fixed bias [T], +/-0.01 gauss
-Sensor.Mag.Delay = 0;
+Sensor.Mag.DelayTime = 0;                % [s] output latency
+Sensor.Mag.Delay = round(Sensor.Mag.DelayTime/Sensor.Mag.Ts); % [samples]
 Sensor.Mag.ScaleFactor = 0;
-Sensor.Mag.NLScaleFactor = 0.12/100;     % 0.12% FS nonlinearity
+Sensor.Mag.NonLinearity = 0.12/100;      % 0.12% FS nonlinearity
 Sensor.Mag.Assymetry = 0;
 
 % Saturation
 Sensor.Mag.UpperLim = 16*gauss_to_T;     % [T]
 Sensor.Mag.LowerLim = -16*gauss_to_T;    % [T]
 
+% Nonlinearity gain, same convention as the gyroscope.
+Sensor.Mag.NLScaleFactor = ...
+    sqrt(Sensor.Mag.NonLinearity/Sensor.Mag.UpperLim);   % [1/sqrt(T)]
+
 % Sensitivity / quantization
 Sensor.Mag.ADC_Bits = 16;
 Sensor.Mag.Sensitivity = 1711/gauss_to_T;     % [LSB/T]
 Sensor.Mag.Quant = 1/Sensor.Mag.Sensitivity;  % [T/LSB]
 
-% Non-orthogonality / alignment error
-Sensor.Mag.MisalignmentAngle = deg2rad(2.0);  % [rad]
-eps_m = Sensor.Mag.MisalignmentAngle;
+% Non-orthogonality / alignment error (see E_cross above)
+eps_m = deg2rad(2.0);                         % [rad] per-axis coefficient
+Sensor.Mag.MisalignmentAngle = sqrt(3)*eps_m; % [rad] actual rotation, 3.46 deg
 
 Sensor.Mag.OR = eye(3) + eps_m*E_cross;
 
@@ -239,7 +268,8 @@ Sensor.Mag.OR = eye(3) + eps_m*E_cross;
 % Selected configuration:
 %   - Pressure range: 10 to 1200 mbar
 %   - Digital pressure output: 24-bit ADC
-%   - Pressure resolution at OSR = 4096: approximately 0.012 mbar
+%   - Pressure resolution (RMS) at OSR = 4096: approximately 0.012 mbar
+%   - Compensated pressure output step: 0.01 mbar (1 Pa)
 %   - Typical use: altimeters and variometers
 
 Sensor.Baro.Ts = Sensor.Ts;
@@ -253,6 +283,8 @@ Sensor.Baro.Noise.Brown.Variance = ...
     Sensor.Baro.Noise.Brown.Sigma^2 * Sensor.Baro.Ts;
 Sensor.Baro.Noise.Brown.Seed = 4101;
 
+% Fixed RMS per sample, as specified for the configured OSR; not rescaled
+% with Ts (set Sigma for the OSR that matches a new Sensor.Baro.Ts).
 Sensor.Baro.Noise.White.Mean = 0;
 Sensor.Baro.Noise.White.Sigma = 1.2;      % [Pa RMS] = 0.012 mbar
 Sensor.Baro.Noise.White.Variance = Sensor.Baro.Noise.White.Sigma^2;
@@ -268,19 +300,41 @@ Sensor.Baro.Noise.Pink.Seed = 4301;
 % With one-point calibration, a representative fixed bias of +50 Pa is assumed.
 % For the opposite deterministic case, change this value to -50.
 Sensor.Baro.Bias = 50;          % [Pa]
-Sensor.Baro.Delay = 0;
+% The barometer chain has no Delay block, so DelayTime must stay 0 until a
+% conversion/pneumatic delay is modeled (review items SEN-06, SEN-19).
+Sensor.Baro.DelayTime = 0;      % [s]
+Sensor.Baro.Delay = 0;          % [samples], not read by the model
 Sensor.Baro.ScaleFactor = 0;
-Sensor.Baro.NLScaleFactor = 0;
+Sensor.Baro.NonLinearity = 0;   % fraction of FS
 Sensor.Baro.Assymetry = 0;
 
 % Saturation
 Sensor.Baro.UpperLim = 120000;  % [Pa] = 1200 mbar
 Sensor.Baro.LowerLim = 1000;    % [Pa] = 10 mbar
 
+% Nonlinearity gain, same convention as the gyroscope.
+Sensor.Baro.NLScaleFactor = ...
+    sqrt(Sensor.Baro.NonLinearity/Sensor.Baro.UpperLim);  % [1/sqrt(Pa)]
+
 % Sensitivity / quantization
-Sensor.Baro.ADC_Bits = 24;
-Sensor.Baro.Quant = ...
-    (Sensor.Baro.UpperLim - Sensor.Baro.LowerLim)/2^Sensor.Baro.ADC_Bits;  % [Pa/LSB]
+% The compensated MS5611 pressure P is an integer number of 0.01 mbar, so the
+% output step is 1 Pa. The 24-bit raw ADC word is compensated on the MCU and
+% is not what Navigation receives.
+Sensor.Baro.ADC_Bits = 24;      % raw ADC word length (informative)
+Sensor.Baro.Quant = 1;          % [Pa/LSB] compensated output resolution
+
+%% Latency consistency
+for sensorSettingsName = {'Gyro','Acc','Mag'}
+    sensorSettingsEntry = Sensor.(sensorSettingsName{1});
+    assert(sensorSettingsEntry.Delay >= 0 && ...
+        abs(sensorSettingsEntry.Delay*sensorSettingsEntry.Ts - ...
+        sensorSettingsEntry.DelayTime) < 1e-12, 'SensorSettings:DelayTime', ...
+        '%s.DelayTime must be a nonnegative whole number of samples.', ...
+        sensorSettingsName{1});
+end
+assert(Sensor.Baro.DelayTime == 0, 'SensorSettings:BaroDelay', ...
+    'The barometer chain has no Delay block; Sensor.Baro.DelayTime must be 0.');
+clear sensorSettingsName sensorSettingsEntry
 
 
 %% GPS / GNSS

@@ -1,0 +1,475 @@
+# IMU calibration procedure: BMI088 accelerometer and gyroscope
+
+| | |
+|---|---|
+| Document | `Navigation/docs/imu-calibration-procedure.md` |
+| Revision | A, 2026-11-30 (first issue) |
+| Applies to | BMI088 IMU on the flight avionics, configured as in `settings/sensorSettings.m` (gyro ±2000 °/s, accelerometer ±24 g) |
+| Software | `functions/aux_Calibration/` (data reduction), `tests/checkImuCalibration.m` (verification) |
+| Backlog items | VAL-01, SEN-02, SEN-04, SEN-18, SEN-20, SEN-21, NAV-18, NAV-21 (`RocketPlant/review-issues.md`) |
+
+"Shall" marks a step required before the calibration can be used for flight. "Should" marks a recommended step.
+
+---
+
+## 1. Purpose and scope
+
+This procedure defines how to calibrate and characterize the gyroscope and accelerometer triads of the flight IMU, how to reduce the data, how to state the uncertainty, and how the results feed the simulation and the flight software.
+
+**Covered:** bias, scale factor, misalignment and non-orthogonality, the accelerometer second-order (quadratic) coefficient, gyro g-sensitivity, noise coefficients (Allan variance), temperature sensitivity, repeatability, and the alignment of the IMU to the airframe.
+
+**Not covered:** the magnetometer (ellipsoid fit, SEN-22), the barometer, environmental qualification (vibration, shock, thermal cycling: MIL-STD-810H, RTCA DO-160G or ECSS-E-ST-10-03C type tests), and in-flight estimation by the MEKF.
+
+The procedure tailors the inertial-sensor test standards of section 2 to a university rocketry project. There is no accredited laboratory: traceability and records follow ISO/IEC 17025 as guidance only.
+
+---
+
+## 2. Applicable and reference documents
+
+The IEEE standards are paywalled. This procedure applies their methods; it does not reproduce their text or cite clause numbers. Edition status was checked online on 2026-11-30 where marked ✓. Check the current edition before citing any of them in a formal review.
+
+| Ref | Document | Used for |
+|---|---|---|
+| R1 | IEEE Std 528-2019, *Standard for Inertial Sensor Terminology* ✓ | Terms (section 3) |
+| R2 | IEEE Std 1293-2018, *Specification Format Guide and Test Procedure for Linear Single-Axis, Nongyroscopic Accelerometers* ✓ (covers micromechanical accelerometers) | Accelerometer model equation, multipoint tumble test (T2) |
+| R3 | IEEE Std 1431-2004, *Specification Format Guide and Test Procedure for Coriolis Vibratory Gyros* (IEEE lists a 2026 revision as superseding it ✓) | MEMS gyro model, static drift, g-sensitivity, scale-factor tests (T3, T4) |
+| R4 | IEEE Std 952-2020, *Standard for Specifying and Testing Single-Axis Interferometric Fiber Optic Gyros* ✓ | Allan-variance noise model, rate tests (T1, T4). Written for FOGs; its methods apply here by analogy |
+| R5 | IEEE Std 1554-2005, *Recommended Practice for Inertial Sensor Test Equipment, Instrumentation, Data Acquisition, and Analysis* (listed inactive-reserved by IEEE since 2022 ✓) | Fixtures, dividing heads, rate tables, chambers; least-squares, PSD and Allan analysis |
+| R6 | IEEE Std 836-2009, *Recommended Practice for Precision Centrifuge Testing of Linear Accelerometers* | High-g scale factor and second-order coefficient (T5) |
+| R7 | ECSS-E-ST-60-21C (15 Feb 2017), *Gyro terminology and performance specification* ✓ (free from ecss.nl; excludes launcher gyros) | Performance metrics and their statistical interpretation |
+| R8 | JCGM 100:2008 (GUM), *Guide to the expression of uncertainty in measurement*; JCGM 101:2008 (Monte Carlo supplement) | Uncertainty evaluation (section 9) |
+| R9 | ISO/IEC 17025:2017, *General requirements for the competence of testing and calibration laboratories* | Records, traceability, reporting (section 13) |
+| R10 | NIMA TR8350.2, 3rd ed., *Department of Defense World Geodetic System 1984* | WGS-84 normal gravity (`imuLocalGravity`) |
+| R11 | Bosch Sensortec, *BMI088 Data Sheet* (BST-BMI088-DS001, rev. 1.3 tables; rev. 1.9) | Acceptance limits (section 10) |
+| R12 | N. El-Sheimy, H. Hou, X. Niu, "Analysis and Modeling of Inertial Sensors Using Allan Variance", *IEEE Trans. Instrum. Meas.* 57(1), 2008 | Allan confidence intervals |
+| R13 | D. Tedaldi, A. Pretto, E. Menegatti, "A robust and easy to implement method for IMU calibration without external equipments", IEEE ICRA 2014 | Field (hand-tumble) method (T2-U, T4c) |
+| R14 | D. Titterton, J. Weston, *Strapdown Inertial Navigation Technology*, 2nd ed., IET, 2004; P. Groves, *Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems*, 2nd ed., Artech House, 2013 | Background on testing and error models |
+
+---
+
+## 3. Terms
+
+Terms follow IEEE 528 (R1) and ECSS-E-ST-60-21C (R7).
+
+| Term | Meaning here |
+|---|---|
+| Bias | Output with zero input (zero-rate output, zero-g offset). |
+| Bias repeatability | Spread of the bias between power cycles (turn-on to turn-on) or between days. |
+| Bias instability | The flat minimum of the Allan deviation, reported as the coefficient B (`0.664·B` = Allan floor). |
+| Scale factor (SF), SF error | Ratio of output change to input change; SF error is its deviation from nominal, as a fraction. |
+| SF nonlinearity | Largest deviation from the best-fit straight line (BFSL) over the input range, as a fraction of full scale (%FS) or of the input. |
+| SF asymmetry | Difference between the SF for positive and negative inputs, divided by their mean. |
+| Misalignment | Angle between a sensor's input axis and the corresponding reference (fixture or body) axis. |
+| Non-orthogonality | The part of the misalignment that makes the three input axes non-perpendicular. It is symmetric, independent of the mounting rotation. |
+| Cross-axis sensitivity | The off-diagonal entries of K: output on one axis per unit input on another. |
+| g-sensitivity | False gyro rate per unit specific force (IEEE 1431 "g-sensitive drift"). |
+| ARW / VRW | Angle / velocity random walk: white rate / acceleration noise, Allan coefficient N. |
+| RRW / bias random walk | Rate / acceleration random walk of the bias, Allan coefficient K. |
+| Frames | S: sensor (the IMU's input axes); F: calibration fixture; B: rocket body (x along the axis, `sensorBuildErrors` convention); NED: local level. |
+
+---
+
+## 4. Sensor model and calibration parameters
+
+### 4.1 Model used by the simulation
+
+`sensorSettings.m` and the Sensors blocks apply, per triad:
+
+```
+v = OR·u,   OR = (I + N)·expm(skew(MountingRotation))
+y = v + SF⊙v + (NLScaleFactor·v)² + |Assymetry·v| + Bias + Brown + White + Pink (+ G·f, gyro only)
+y = saturate(quantize(y))
+```
+
+`u` is the true angular rate or specific force in the body frame. N is symmetric with zero diagonal.
+
+### 4.2 Calibration model (what is estimated)
+
+```
+accelerometer:  y_a = b_a + K_a·f + K2_a ⊙ (K_a·f)²       + noise
+gyroscope:      y_g = b_g + K_g·ω + K2_g ⊙ (K_g·ω)² + G·f + noise
+```
+
+- `K = diag(1 + SF)·(I + N)·R` is the full 3×3 scale-factor and misalignment matrix. Its diagonal is 1 + SF; its off-diagonal entries are the cross-axis terms. `imuCalibrationDecompose` splits an estimated K back into `ScaleFactor`, `NonOrthogonality` and `MountingRotation`, exactly in the `sensorBuildErrors` convention.
+- `K2` is the own-axis second-order coefficient. For the simulation model, `K2 = NLScaleFactor²/(1 + SF)²`.
+- In IEEE 1293 (R2) terms: b ↔ K0, diag(K) ↔ K1, K2 ↔ K2/K1, off-diagonal K ↔ the misalignments δ and cross-coupling. In IEEE 1431 (R3) terms: b_g ↔ bias drift, G ↔ g-sensitive drift.
+- K is relative to the frame in which the reference input is known. With a fixture that frame is F, so K includes the mounting misalignment; with the field method it is a sensor-defined frame (T2-U).
+
+### 4.3 Correction applied in software
+
+`imuCalibrationApply` inverts the model:
+
+```
+z = y − b (− G·f̂ for the gyro)
+v = 2z / (1 + sqrt(1 + 4·K2⊙z))      exact per-axis inverse of the quadratic term
+û = K⁻¹·v
+```
+
+The accelerometer is corrected first; its output f̂ feeds the gyro's g-sensitivity term.
+
+### 4.4 Parameters
+
+| Parameter | Units | Test | BMI088 datasheet (R11) | `stressed` profile | `calibrated` placeholder |
+|---|---|---|---|---|---|
+| Accel bias b_a | m/s² | T2, T6, T7 | 20 mg offset (typ), TCO < 0.2 mg/K | 20 mg | 2 mg |
+| Accel K_a: scale factor | – | T2 | not given | 1 % | 0.3 % |
+| Accel K_a: non-orthogonality / cross-axis | – | T2 | 0.5 % | 0.5 % | 0.1 % |
+| Accel mounting rotation | rad | T2 (fixture), T8 | 0.5° alignment to package | 1.0° board + 0.5° | 0.2° |
+| Accel K2 | 1/(m/s²) | T5 | 0.5 %FS BFSL (at ±3 g) | 0.5 %FS bow | 0.5 %FS bow |
+| Gyro bias b_g | rad/s | T3, T6, T7 | ±1 °/s, TCO ±0.015 °/s/K | 0.1 °/s | 0.1 °/s |
+| Gyro K_g: scale factor | – | T4 | ±1 % | 1 % | 0.1 % |
+| Gyro K_g: non-orthogonality / cross-axis | – | T4 | ±1 % | 1 % | 0.1 % |
+| Gyro mounting rotation | rad | T4, T8 | not given | 1.0° board | 0.2° |
+| Gyro G | rad/s per m/s² | T3 | 0.1 °/s/g (max) | 0.1 °/s/g per row | same |
+| Gyro K2 | 1/(rad/s) | T4a | 0.05 %FS | 0.05 %FS bow | same |
+| Noise N, B, K | see T1 | T1 | 0.014 °/s/√Hz; 160/190 µg/√Hz | datasheet / assumed | same |
+
+### 4.5 Noise-density convention
+
+`Sensor.*.Noise.White.PSD` is a one-sided amplitude density: the per-sample variance is PSD²/(2·Ts). For these samples the Allan coefficient is **N = PSD/√2**. `tests/checkSensors.m` (N2, N3) checks this.
+
+| | Datasheet | Allan N | Conventional |
+|---|---|---|---|
+| Gyro | 0.014 °/s/√Hz | 1.728e-4 rad/s/√s | ARW 0.594 °/√h (not 0.014·60 = 0.84) |
+| Accel x, y | 160 µg/√Hz | 1.109e-3 m/s²/√s | VRW 0.0666 m/s/√h |
+
+When comparing a measured ARW with a datasheet, confirm which convention the datasheet uses. `imuAllanFit` returns `EquivalentPSD = √2·N` in the `sensorSettings` convention.
+
+---
+
+## 5. Test equipment and conditions
+
+| Item | Requirement | Reason |
+|---|---|---|
+| Calibration fixture | Machined cube (6 faces, T2 minimum) or rhombicuboctahedron (26 faces, recommended). Face angles known to ≤ 0.02° (measured on a CMM or with a height gauge and sine bar). | Fixture angle errors go directly into the misalignment and into the T4b turn angles: 0.05° is 0.087 % cross-axis, comparable to the 0.1 % target. A 3D-printed fixture should have its actual angles measured and used, or its tolerance carried in the budget (section 9). |
+| IMU mounting | Flight PCB (or the avionics sled) clamped to the fixture with the flight screws and torque, registered to a fixture datum. | Mounting stress shifts MEMS bias and SF. The calibration is valid only for the mounted state. |
+| Reference surface | Granite surface plate or bench, levelled to ≤ 0.02° with a calibrated electronic level. | A tilt changes the reference gravity direction. |
+| Local gravity | `imuLocalGravity(latitude, height)` at the **bench** location, or a surveyed value. | At latitude −22°, 850 m, g = 9.78495 m/s², 0.221 % below g0 = 9.80665 m/s². Using g0 would put a 0.22 % error in every accelerometer SF. Normal gravity is within about 1e-4 of true gravity; survey it if the SF target is tighter. |
+| Fixture heading | Bench orientation known to ±5° (compass or site plan). | Earth-rate removal (T3). Earth rate is 15.04 °/h; a 5° heading error leaves ≤ 1.3 °/h. |
+| Rate table (T4a, T5; optional) | Single axis, rate accuracy ≤ 0.01 %, up to ≥ 1600 °/s, slip ring or on-board logging; radial arm with r ≥ 0.25 m for 20 g. | IEEE 1431 / 952 rate tests and the spin (centrifuge) test. |
+| Indexing / dividing head (T4b alternative) | 90° steps accurate to ≤ 0.01°. | Gives known turn angles without a rate table. |
+| Thermal chamber (T6) | Covers the predicted avionics-bay range with margin: pad soak in the sun, ascent cooling. Example: −10 to +50 °C. | Temperature model (SEN-21). |
+| Data acquisition | Raw register values, the same range/ODR/filter settings and firmware as flight, MCU timestamps, BMI088 temperature register. Rotations (T4b, T4c) logged at ≥ 200 Hz where possible. | The calibration is valid only for the flight configuration. The rotation integration assumes the rate varies linearly between samples. |
+| Environment | 23 ± 3 °C, no draughts on the board, no vibration sources on the bench, stable supply (flight battery or a regulated supply). | Reference conditions. |
+| Instrument records | Each instrument (level, thermometer, rate-table encoder, CMM) listed with its calibration status. | Traceability (R9). |
+
+---
+
+## 6. Preparation
+
+1. **Configuration record.** Record the IMU and board serial numbers, board revision, firmware hash, BMI088 register configuration (range, ODR, bandwidth), fixture ID and operator.
+2. **Sign check.** With +x up the accelerometer x output shall be about +1 g. A positive (right-hand) rotation about +z shall give a positive z rate; repeat for x and y. Sign and axis-mapping errors are the most common real calibration fault; no fit can absorb them silently because they give K entries near −1 or permutations.
+3. **Self-test.** Run the BMI088 accelerometer self-test and gyroscope built-in self-test as described in the datasheet; record pass/fail.
+4. **Warm-up.** Power the IMU on the fixture until the BMI088 temperature changes by less than 0.05 K/min. Record how long that takes and use it as the minimum warm-up for later sessions. Keep logging: the last ≥ 60 s of the warm-up are the "initial static period" that `imuStaticSegments` uses as its noise reference.
+
+---
+
+## 7. Test procedures
+
+Each test lists its objective, set-up, steps, data reduction and outputs. Acceptance limits are in section 10.
+
+### T1 Static noise characterization (Allan variance)
+
+- **Objective:** N, B, K (and Q, R) per axis (R4, R5). These are the inputs that SEN-02 and VAL-01 lack.
+- **Set-up:** IMU on the fixture, one position (+z down), on the isolated bench, constant temperature.
+- **Steps:** after warm-up, record **≥ 6 h** static (3 h minimum). The record should be several times the longest cluster time of interest. With the current model the gyro white-noise and random-walk lines cross at about 100 s; in the simulation a 6 h record gives the random-walk coefficient K to within about ±30 %.
+- **Reduction:** `imuAllanDeviation` (overlapping estimator, 1σ error bars from R12) → `imuAllanFit` (nonnegative least squares of the five IEEE terms on σ², iteratively reweighted with the fitted model so that points that scattered low do not bias K). Also inspect a PSD for spectral lines (fans, pumps, switching regulators).
+- **Outputs:** `Noise.White.PSD = √2·N`, `Noise.Brown.Sigma = K`, and B (compare with `Noise.Pink.Sigma`; the pink-noise filter is flat below about 0.5 Hz, so this match is only approximate, SEN-11). `MEKF.sigma_bg` and `MEKF.sigma_ba` are matched to the Brown values and must change together with them.
+- **Simulated reference (current `sensorSettings` noise):** gyro ARW 0.61 °/√h, BI 1.9 °/h, RRW 36 °/h/√h, Allan floor 5.0 °/h at 114 s. Accel VRW 0.069 m/s/√h, BI 0.07 mg, bias random walk 4.5 mg/√h, Allan floor 0.11 mg at 3 s. The accelerometer floor at 3 s comes from the arbitrary 5 mg/√h Brown term; T1 will replace it.
+
+### T2 Accelerometer multi-position static test (multipoint tumble)
+
+- **Objective:** b_a and the full K_a (R2 multipoint tumble).
+- **Set-up:** fixture on the surface plate; positions from `imuCalibrationDesign`:
+  - `'six'` (minimum): +x, −x, +y, −y, +z, −z up.
+  - `'twentysix'` (recommended): −z, +z, −y, +y, −x, +x, then the 12 edges (45°), then the 8 corners (54.7°), each followed by its opposite. Each axis then sees 0, ±0.577, ±0.707 and ±1 g, and the extra positions give redundancy for verification.
+- **Steps:**
+  1. Keep the warm-up tail (≥ 60 s static).
+  2. Run the positions forward, then back in reverse order (A-B-B-A; the last position is not repeated). Opposite faces are measured consecutively, and the reverse pass cancels a linear bias drift.
+  3. Dwell **30 s** per position (10 s minimum). Turn the fixture by hand in about 4 s, smoothly, keeping it on the plate.
+  4. Log the position labels in order. The data reduction relies on the detected static intervals matching that list.
+- **Dwell time:** white-noise-only standard uncertainty predicted by `imuCalibrationDesign`, BMI088 noise, linear model:
+
+  | Design | Dwell | Accel bias | Accel SF / cross-axis | Gyro bias | Gyro G |
+  |---|---|---|---|---|---|
+  | six | 10 s | 17 µg | 0.0030 % | 4.6 °/h | 0.0022 °/s/g |
+  | six | 30 s | 10 µg | 0.0017 % | 2.7 °/h | 0.0013 °/s/g |
+  | six | 60 s | 7 µg | 0.0012 % | 1.9 °/h | 0.0009 °/s/g |
+  | twentysix | 30 s | 5 µg | 0.0008 % | 1.3 °/h | 0.0006 °/s/g |
+
+  Averaging longer than the Allan floor time (T1) does not help. In practice the bias random walk during the run and the Type B terms of section 9 dominate these numbers: in the full-noise simulation of the recommended sequence the accelerometer bias drifted 7.5 mg over 30 min.
+- **Reduction:** `imuStaticSegments` → `imuAccelCalibrate` with `Method 'known'`, `Up` = the logged positions, `Gravity = imuLocalGravity(...)`, `Sigma = Std./sqrt(Count)`. Use the **linear** model: in a 1 g tumble the quadratic term is 0.2 mg at 1 g, below the bias random walk. In the full-noise simulation the quadratic fit returned K2 = [0.71, −0.17, 2.08] × truth. Take K2 from T5 instead.
+- **Outputs:** b_a, K_a, their covariance, residuals, χ²/dof.
+
+**T2-U (field variant, unknown orientations).** Without a fixture, hold the IMU still in **≥ 18** (9 minimum) well-spread orientations and use `Method 'unknown'`. It needs only |f| = g, but then K is lower-triangular in a sensor-defined frame (x along the sensor x axis, y in the sensor xy-plane), K2 is not estimated, and the rotation to the body is unobservable: do T8. In the simulation, 24 orientations recovered bias, SF and non-orthogonality within 2σ of their reported uncertainty.
+
+### T3 Gyro static bias and g-sensitivity
+
+- **Objective:** b_g and the 3×3 G (R3).
+- **Set-up / steps:** same data as T2; no extra bench time.
+- **Earth rate:** the gyro senses Earth rate, Ω_E = 7.292115e-5 rad/s (15.04 °/h). At latitude −22° that is 13.9 °/h horizontal and 5.6 °/h vertical, comparable to the bias uncertainty. Remove it with `imuEarthRate(latitude, attitude)`, where attitude is the fixture → NED rotation of each position. Use `imuCalibrationDesign(...).Rotation` only if the fixture's reference face points north; otherwise build the attitudes from the measured heading. Without removal, Earth rate aliases into G: in the simulation the G error grew to 2.5σ.
+- **Reduction:** `imuGyroStaticCalibrate(gyroMeans, fHat, struct('EarthRate', ..., 'Sigma', ...))`, with fHat the T2-corrected accelerometer means.
+- **Outputs:** b_g, G. The bench bias is not the flight bias: the MEKF re-estimates it on the pad. The bench value is used for screening, repeatability (T7) and the MEKF prior.
+
+### T4 Gyro scale factor and misalignment
+
+Three methods, in order of accuracy.
+
+**T4a Rate table (preferred; R3, R4).**
+- Mount each gyro axis in turn on the table axis, vertical. Use rates ±{10, 50, 100, 200, 500, 1000, 1500} °/s plus 0, with 10 s dwell after the rate settles.
+- Reference rate = table rate + Earth rate in the fixture frame. The vertical component of Earth rate is constant. The horizontal component averages out over whole revolutions, so choose dwell times that give integer revolutions where possible.
+- Remove G·f with the T3 G (f is 1 g along the table axis).
+- **Reduction:** `imuGyroRateCalibrate` (linear, and quadratic for K2_g). It also reports the BFSL nonlinearity (%FS) and the asymmetry.
+- In the simulation the fit recovered K and K2 within 2σ. The model's 0.05 %FS one-sided bow appears as a 0.022 %FS BFSL nonlinearity and, in the separate positive/negative fits, as a 0.04 % asymmetry.
+
+**T4b Indexed rotations (angular displacement), no rate table.**
+- The T2 sequence itself is the test: each turn between two known fixture attitudes is a known rotation `R_start'·R_end`.
+- **Reduction:** `imuGyroRotationCalibrate(gyro, Ts, seg.Motion, struct('Rotation', ...), struct('Bias', b_g, 'GSensitivity', G, 'SpecificForce', fSamples, 'EarthRateNED', ..., 'StartAttitude', ...))`. It integrates the corrected rate over each turn and fits the 9 entries of K⁻¹ (Levenberg–Marquardt).
+- Accuracy is set by the fixture face angles (a 0.05° error on a 90° turn is 0.056 % SF). The noise contribution is small: with 25 turns at 50 Hz the simulation gives σ_SF ≈ 0.008 % (white noise only), and 0.003–0.006 % with 50 turns and the full noise model.
+
+**T4c Gravity-referenced turns (field method, R13).**
+- Use the same turns, referenced to the accelerometer gravity directions before and after each turn (`struct('GravityStart', ..., 'GravityEnd', ...)`). It needs no fixture, only a calibrated accelerometer, and K comes out relative to the accelerometer frame.
+- The turns must tilt the gravity vector (a turn about the vertical is invisible), about all three axes in both directions.
+- Earth rate cannot be removed without the heading. It biases K by about Ω_E·t_turn/θ_turn ≈ 2e-4 for 4 s, 90° turns.
+
+For all three methods, keep the IMU near the rotation centre. Centripetal acceleration does not affect the gyro fit, but it corrupts G·f if the turns are fast.
+
+### T5 High-g accelerometer test (spin arm / centrifuge)
+
+- **Objective:** K2_a and the scale factor at boost g-levels (R6). This test is specific to rockets: the IREC boost reaches about 17–19 g. There, the model's 0.5 %FS bow is **60 mg**, against 0.2 mg at 1 g. A 1 g tumble cannot determine it: with white noise only, the twenty-six-position tumble gives K2 with a 6 % (1σ) uncertainty, and with the bias random walk the estimate is meaningless (T2).
+- **Set-up:** rate table with a radial arm, IMU at radius r. Each axis is radial in turn, both inward and outward (re-mount), at 2, 5, 10, 15 and 20 g, with another axis vertical. Add the six static positions.
+- **Reference:** f = ω²·r toward the spin axis, plus 1 g up. r is measured to the sensing element. Its uncertainty gives an SF uncertainty δr/r; use two radii if the element position in the package is uncertain (IEEE 836 practice). For 20 g at r = 0.25 m the rate is about 1600 °/s, which also exercises the gyro on the spin axis.
+- **Reduction:** `imuAccelCalibrate` with `SpecificForce` (3×P, m/s²) and `Model 'quadratic'`. In the simulation this gives K2 with a 0.02 % (1σ) uncertainty.
+- **If T5 is not possible:** keep K2 = 0 in the correction and carry the datasheet nonlinearity (up to about 60 mg at 17 g) in the navigation error budget (NAV-08, NAV-19).
+
+### T6 Thermal test
+
+- **Objective:** b(T) and SF(T) (SEN-21; R2/R3 temperature sensitivity).
+- **Steps:** at ≥ 5 soak temperatures across the range (e.g. −10, 5, 20, 35, 50 °C), soak until the BMI088 temperature changes < 0.1 K in 10 min. Then repeat T2 + T3 (and T4b if the fixture can be turned without opening the chamber: rotary feed-through or a rate table in the chamber). If it cannot be turned, measure the bias in one orientation per soak and run the full T2 at 2–3 temperatures. Visit the temperatures both rising and falling to check for hysteresis.
+- **Reduction:** `imuThermalFit(T, values, order)` (order 1 or 2; use at least order + 2 temperatures so the residual checks the model) → `imuThermalEvaluate`. `imuCalibrationApply` uses `Thermal.Bias` (absolute bias vs T) and `Thermal.ScaleFactor` (relative SF change vs T).
+
+### T7 Repeatability
+
+- **Turn-on to turn-on:** ≥ 5 power cycles (≥ 10 min off) on the same day, T2 + T3 each time.
+- **Day to day:** T2 + T3 on ≥ 3 different days.
+- **Integration and events:** repeat T2 + T3 after integration into the avionics bay (mounting stress), and after any shock event (drop, hard landing).
+- **Outputs:** the standard deviation of b, SF, non-orthogonality and rotation between runs. These usually dominate the bench Type A uncertainty and set the `calibrated` profile values (section 11) and the MEKF bias priors (NAV-21).
+
+### T8 Body alignment
+
+- **Objective:** the IMU-to-airframe rotation, which a sensor-only calibration cannot observe.
+- **Steps:** with the assembled airframe (or the avionics sled in a jig that reproduces the airframe interface), take 60 s static at two or three known attitudes. For example: level on V-blocks at a known roll index (specific force along body −z), and nose up against a square (along +x).
+- **Reduction:** `imuBodyAlignment(fCal, fBody)` (Wahba's problem by SVD) → C; the body-frame matrix is `K·C'`. In the simulation the residual was 0.001° (noise-limited). The real limit is the airframe datum (V-block level, roll index): budget it (section 9).
+- **Simpler alternative:** do T2 in a fixture that **is** the airframe interface. K then includes the mounting rotation directly.
+
+### T9 Verification
+
+- **Independent check:** on a different day, apply the calibration to a new set of positions (e.g. the twenty-six positions, or 45° positions not used in the fit) and to known turns. Check |f̂| − g, the gravity-direction errors and the integrated turn angles against 3× the combined standard uncertainty. A calibration that only fits its own data is not verified (R5, R9).
+- **Pre-launch field check:** before each launch campaign, a short T2-U (≥ 12 orientations) with the flight-ready avionics. K and b shall agree with the bench calibration within the expanded uncertainty.
+
+---
+
+## 8. Data reduction (MATLAB)
+
+| Function | Step |
+|---|---|
+| `imuLocalGravity` | WGS-84 normal gravity at the bench |
+| `imuEarthRate` | Earth rate in NED or in each fixture position |
+| `imuCalibrationDesign` | Positions, attitudes, predicted uncertainty |
+| `imuStaticSegments` | Static interval detection, per-interval means, turn sample ranges |
+| `imuAccelCalibrate` | T2 (known), T2-U (unknown), T5 (SpecificForce, quadratic) |
+| `imuGyroStaticCalibrate` | T3 |
+| `imuGyroRateCalibrate` | T4a |
+| `imuGyroRotationCalibrate` | T4b (Rotation), T4c (Gravity) |
+| `imuBodyAlignment` | T8 |
+| `imuAllanDeviation`, `imuAllanFit` | T1 |
+| `imuThermalFit`, `imuThermalEvaluate` | T6 |
+| `imuCalibrationApply` | Correction of raw samples |
+| `imuCalibrationDecompose` | K → ScaleFactor, NonOrthogonality, MountingRotation, with standard uncertainties |
+| `imuCalibrationSimulate` | Synthetic data with the Sensors error law (verification, rehearsal) |
+
+Convert raw counts to SI with the **nominal** sensitivity (1365 LSB/g, 16.384 LSB/(°/s)) before reduction; K then absorbs the sensitivity error. Pipeline for a twenty-six-position bench log (format in Appendix B):
+
+```matlab
+addpath('functions/aux_Calibration');
+L = readtable('imu_bench_log.csv');
+t = L.t.'; acc = [L.ax L.ay L.az].'; gyro = [L.gx L.gy L.gz].';
+latitude = -22.0; height = 850;                   % bench location
+g = imuLocalGravity(latitude,height);
+D = imuCalibrationDesign('twentysix');
+up = [D.Up D.Up(:,end-1:-1:1)];                    % forward + reverse pass
+attitude = cat(3,D.Rotation,D.Rotation(:,:,end-1:-1:1));   % replace with measured headings
+seg = imuStaticSegments(t,acc,gyro,struct('Temperature',L.temp.'));
+assert(numel(seg.Count)==size(up,2),'Detected %d static intervals, expected %d.', ...
+    numel(seg.Count),size(up,2));
+
+calA = imuAccelCalibrate(seg.Acc.Mean,struct('Method','known','Up',up,'Gravity',g, ...
+    'Sigma',seg.Acc.Std./sqrt(seg.Count)));                          % T2
+fStatic = imuCalibrationApply(struct('Acc',calA),seg.Acc.Mean);
+calG = imuGyroStaticCalibrate(seg.Gyro.Mean,fStatic,struct( ...
+    'EarthRate',imuEarthRate(latitude,attitude), ...
+    'Sigma',seg.Gyro.Std./sqrt(seg.Count)));                         % T3
+turns = size(seg.Motion,2);
+Rref = zeros(3,3,turns);
+for s = 1:turns, Rref(:,:,s) = attitude(:,:,s).'*attitude(:,:,s+1); end
+calK = imuGyroRotationCalibrate(gyro,median(diff(t)),seg.Motion, ...
+    struct('Rotation',Rref),struct('Bias',calG.Bias,'GSensitivity',calG.G, ...
+    'SpecificForce',imuCalibrationApply(struct('Acc',calA),acc), ...
+    'EarthRateNED',imuEarthRate(latitude),'StartAttitude',attitude(:,:,1:turns)));   % T4b
+
+cal.Acc = calA;
+cal.Gyro = struct('Bias',calG.Bias,'K',calK.K,'K2',zeros(3,1),'G',calG.G);
+eAcc = imuCalibrationDecompose(calA.K,calA.CovarianceK);           % SF, N, rotation + std
+eGyro = imuCalibrationDecompose(calK.K,calK.CovarianceK);
+```
+
+**Notes:**
+- `Sigma = Std/√Count` assumes white noise. If χ²/dof (`ChiSquarePerDof`) is well above 1 (> 2), colored noise or drift dominates. In that case omit `Sigma` so the covariance is scaled by the residual variance, or use the Allan deviation at τ = dwell as the uncertainty of each mean.
+- Check the residuals per position: one bad position (moved during the dwell, wrong label) shows as an outlier. Re-measure it; do not delete it silently.
+
+---
+
+## 9. Uncertainty evaluation (GUM, R8)
+
+For each parameter, combine in quadrature the independent standard uncertainties:
+
+- **Type A:** the least-squares covariance from the reduction functions (`Std`, `CovarianceK` propagated by `imuCalibrationDecompose`); the repeatability from T7.
+- **Type B:** fixture face angles, plate levelling, local gravity, rate-table rate accuracy, spin-arm radius, airframe datum (T8), and temperature difference between calibration and flight × temperature coefficient (T6).
+
+Report the expanded uncertainty U = k·u_c with **k = 2** (about 95 %). Example budget, using the simulated Type A values from the full-noise run of the recommended sequence (twenty-six positions forward and reverse, 30 s dwell). The Type B entries are this procedure's proposed equipment requirements; replace them with the measured values.
+
+| Contribution | Accel SF | Accel misalignment | Gyro SF (T4b) | Gyro misalignment |
+|---|---|---|---|---|
+| Type A, fit (simulation, a-posteriori σ) | 0.035–0.062 % | 0.013–0.020° | 0.003–0.006 % | 0.002–0.003° |
+| Fixture face angles, 0.02° | – | 0.02° | 0.02°/90° = 0.022 % | 0.02° |
+| Plate levelling, 0.02° | 0.6e-5 % (cosine) | 0.02° | – | – |
+| Local gravity (normal vs true), 1e-4 | 0.01 % | – | – | – |
+| Temperature, ΔT × coefficient (T6) | from T6 | from T6 | from T6 | from T6 |
+| Repeatability (T7) | from T7 | from T7 | from T7 | from T7 |
+| Airframe datum (T8), e.g. 0.05° | – | 0.05° | – | 0.05° |
+
+The residuals of that run were accel SF 0.007 %, misalignment 0.004°; gyro SF 0.002 %, misalignment 0.004°. A second synthetic log with another seed (the section 8 pipeline) had a 0.06 % accelerometer z scale-factor error, i.e. 1σ. For the accelerometer the a-posteriori σ is the honest figure: it includes the bias random walk during the run, which the white-noise prediction of T2 does not. The noise-limited Type A terms are one to two orders of magnitude below the `calibrated` placeholders (0.3 % / 0.1 % SF, 0.2° rotation). The placeholders are therefore reachable, but only if the fixture, levelling, thermal and repeatability terms are controlled as above; those terms, not the noise, will set the real values.
+
+The bias is different. The bench bias uncertainty is a few µg / °/h, but the bias random walk moves it by milligs and hundredths of °/s within 30 min (simulation: 7.5 mg, 0.010 °/s). The flight-relevant bias uncertainty is the T7 turn-on repeatability plus the thermal term. The pad estimate of the MEKF then reduces it.
+
+---
+
+## 10. Acceptance criteria (proposed project limits)
+
+| Check | Limit | Basis |
+|---|---|---|
+| Sign check, self-tests | pass | Section 6 |
+| Gyro bias \|b_g\| | ≤ 1 °/s per axis | BMI088 zero-rate offset |
+| Gyro g-sensitivity | ≤ 0.1 °/s/g per row | BMI088 maximum |
+| Gyro SF error, cross-axis | ≤ 1 % | BMI088 tolerances |
+| Accel bias \|b_a\| | flag > 20 mg, reject > 60 mg | 20 mg is the datasheet typical value; 3× typical is a project choice |
+| Accel cross-axis / package misalignment | ≤ 0.5 % / 0.5° (+ the measured board rotation) | BMI088 |
+| Fit quality | χ²/dof ≤ 2, no position residual > 4σ | Section 8 |
+| Verification (T9) | residuals ≤ 3 u_c | Section 7 |
+| Expanded uncertainty (k = 2) | accel SF ≤ 0.3 %, gyro SF ≤ 0.1 %, non-orthogonality ≤ 0.1 %, misalignment ≤ 0.2° | The `calibrated` profile with which Navigation was evaluated (SEN-04) |
+| Noise (T1) | N within 1.2× datasheet; no spectral lines | Datasheet with margin |
+| Repeatability (T7) | within the expanded uncertainty used in the profile | Section 11 |
+
+A failed check stops the use of the calibration for flight until it is understood. Record the cause and the corrective action.
+
+---
+
+## 11. Outputs and how they are used
+
+1. **Calibration record** (section 13): the parameters with covariance, the uncertainty budget, the χ²/dof and verification results, and the hashes of the raw logs.
+2. **Flight software (NAV-18):** apply `imuCalibrationApply` (K⁻¹, b, K2, G, thermal models) before the MEKF. Put the calibration ID in telemetry. The MEKF bias states then carry only the residual bias.
+3. **Simulation, `calibrated` SensorErrorProfile:** set each `Error.*` magnitude to the **standard uncertainty (k = 1)** of the residual: Type A from `imuCalibrationDecompose(K, CovarianceK).Std`, combined with the Type B and T7 terms. Keep the profile's fixed sign pattern. `rocketMonteCarloSample` then draws each term as N(0, profile value × `SensorSystematicRelative`), which is the correct dispersion for a calibrated sensor. For the bias, use the T7 turn-on repeatability plus the thermal term, not the bench Type A value.
+4. **Noise and filter:** `Noise.White.PSD = √2·N`, `Noise.Brown.Sigma = K` (T1). `MEKF.sigma_bg` and `MEKF.sigma_ba` change with the Brown terms, and the P0 bias priors (`rocketPlantMain.m`) follow T7 (NAV-21).
+
+Steps 3 and 4 change calibration and tuning values. They are decided per backlog item (VAL-01, SEN-02, SEN-04, SEN-18, NAV-21), not applied automatically by this procedure.
+
+---
+
+## 12. Validity and recalibration
+
+A calibration is valid only for one IMU serial number, board, firmware configuration (range, ODR, filter) and mounting. Repeat T2 + T3 (and T8 when the mounting changed) after:
+
+- board rework or reflow, or re-mounting of the board or sled;
+- any shock beyond the handling environment (drop, hard landing);
+- a change of range, ODR or filter settings;
+- six months, and before each launch campaign.
+
+Do the T9 field check before every launch.
+
+---
+
+## 13. Records
+
+Each calibration shall produce a record with the content that ISO/IEC 17025 (R9) asks of a calibration certificate:
+
+- unique calibration ID, date, operator, reviewer;
+- item: IMU and board serial numbers, firmware hash, register configuration, mounting state;
+- method: tests performed (T1–T9), positions and sequence, deviations from this procedure;
+- equipment: fixture ID with its measured angles, level, rate table, chamber, thermometers, each with its calibration status;
+- conditions: ambient and sensor temperatures, bench latitude, height and heading, local gravity value and source;
+- results: every parameter with its expanded uncertainty and k, the χ²/dof, the residual plots and the verification (T9) results;
+- statement of conformity against section 10;
+- raw log file names and hashes, and the software version (git commit) used for the reduction.
+
+Store the record and raw logs under version control or the team's archive, not only on a laptop.
+
+---
+
+## 14. Software verification
+
+`tests/checkImuCalibration.m` runs the reduction functions on synthetic data from `imuCalibrationSimulate`, which reproduces the Sensors block law (checked against the blocks by `tests/checkSensors.m` S1–S3) with the `stressed` BMI088 profile. Result on 2026-11-30: **28 PASS, 0 FAIL, 24 INFO** in about 17 s.
+
+| Area | What is shown |
+|---|---|
+| A | Normal gravity matches WGS-84 at the equator and pole. `imuCalibrationDecompose` inverts `sensorBuildErrors` to 1e-15. `imuCalibrationApply` inverts the full error law (including K2 and G) to 1e-15. |
+| B | Six- and twenty-six-position tumbles recover b, K (and K2) within 4σ of their reported uncertainty. 200 repeated runs give a mean normalized squared error of 0.98, so the reported covariance is realistic. Hand tumble plus two-attitude body alignment recovers the full geometry to 0.001°. The spin-arm test recovers K2 within its 0.02 % (1σ) uncertainty. |
+| C | Static bias and g-sensitivity with Earth-rate removal; rate table (linear and quadratic); indexed-rotation and gravity-referenced methods all recover K within 4σ. |
+| D | The Allan fit recovers N to 0.2 % and the random walk K to within 35 % (6 h gyro, 2 h accel records). |
+| E | Thermal polynomial recovery. |
+| F | Full-noise end-to-end run of the recommended sequence: residuals far below the `calibrated` placeholders (section 9), and the 1 g tumble cannot resolve K2 (hence T5). |
+
+The simulator draws noise from MATLAB's generator, not the Simulink seeds: the data is statistically equivalent to the model's output, not bit-identical. Real logs remain the open item of VAL-01.
+
+---
+
+## Appendix A. Estimation details
+
+- **T2 known orientations:** for each sensor axis j, weighted linear least squares on `[f_1 f_2 f_3 1 ((K f)_j)²]` over the positions. The quadratic regressor uses K from a first pass (two passes in total). The parameter covariance is (AᵀWA)⁻¹ with W from `Sigma`, or scaled by RSS/dof without it. The six-position design already makes K2 observable, because each axis sees +g, −g and 0 g (the IEEE four-point tumble principle). The bias is then fixed by the 0 g positions alone, which raises its uncertainty by about √(6/4).
+- **T2-U unknown orientations:** minimize Σ(|L(y_p − b)| − g)² over b and the lower-triangular L (9 parameters) with Levenberg–Marquardt and an analytic Jacobian; K = L⁻¹. The covariance is propagated through dK = −K·dL·K.
+- **T3:** per axis, least squares on `[1 f_1 f_2 f_3]` after subtracting Earth rate.
+- **T4b/T4c:** w = T(y − b − G f̂) is integrated over each turn with trapezoidal increments, R ← R·exp([w̄·Ts]×), with Earth rate removed in the current frame when given. Residual per turn: log(R_refᵀR) for known rotations, or ĝ_end − Rᵀĝ_start for gravity references (2 independent components per turn). T has 9 parameters; the covariance is scaled by the residual variance.
+- **Decomposition:** find D = diag(1 + SF) such that M = sqrtm(D⁻¹KKᵀD⁻¹) has a unit diagonal (fixed-point iteration). Then I + N = M and R = M⁻¹D⁻¹K, which is exactly orthonormal.
+- **Allan:** σ²(τ) = 3Q²/τ² + N²/τ + (2 ln 2/π)B² + K²τ/3 + R²τ²/2, fitted with nonnegative least squares on unit-norm scaled columns. The weights 1/(2·δ·σ²_model), with δ the fractional error 1/√(2(N/m − 1)) of each point, are iterated with the fitted model.
+
+## Appendix B. Bench log format
+
+One CSV per session, one row per sample:
+
+| Column | Unit | Content |
+|---|---|---|
+| `t` | s | MCU timestamp, monotonic |
+| `ax, ay, az` | m/s² | Accelerometer, raw counts × nominal sensitivity |
+| `gx, gy, gz` | rad/s | Gyroscope, raw counts × nominal sensitivity |
+| `temp` | °C | BMI088 temperature register |
+| `label` | text | Position label (or empty during turns), for cross-checking the detected intervals |
+
+Keep the raw counts in a second file, or the conversion constants in the header, so the data can be reprocessed.
+
+## Appendix C. Test record sheet (one per session)
+
+| Field | Entry |
+|---|---|
+| Calibration ID / date / operator | |
+| IMU S/N, board S/N, firmware hash, range/ODR/filter | |
+| Fixture ID and measured face angles | |
+| Bench latitude / height / heading of the reference face | |
+| Local gravity value and source | |
+| Ambient / sensor temperature at start and end | |
+| Warm-up time and final drift [K/min] | |
+| Self-test results | |
+| Test(s) performed and sequence (positions, dwell, turn time) | |
+| Deviations from the procedure | |
+| Log file names and hashes | |
+| Reduction software commit | |
+| Results summary and conformity (section 10) | |
+| Reviewer / date | |

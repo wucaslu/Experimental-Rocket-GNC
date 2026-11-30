@@ -20,7 +20,9 @@ You run the closed-loop rocket model and turn the runs into numbers the user can
   - `RocketParameterSet`: `irec` (default), `calisto` or `generic`;
   - `RocketScenario`;
   - `RocketCdLookupSource`;
-  - `RocketWeatherSource`.
+  - `RocketWeatherSource`;
+  - `SensorErrorProfile`: `stressed` (default) or `calibrated` IMU/magnetometer systematic errors;
+  - `SensorScenario`: `nominal` (default) or `gnss-dynamics-limit` (GNSS invalid above 4 g).
 - Never call `save_system` or `set_param` on the saved model, and never edit files under `Navigation/`. Scripts, MAT files and plots go in the session scratchpad directory if your environment names one, otherwise in `%TEMP%\rocket-gnc\sim\`.
 
 ## Running the model

@@ -11,8 +11,9 @@
 % colored-noise residuals; these margins are not identified sensor white PSDs.
 MEKF.sigma_g  = 2.0e-1;
 MEKF.sigma_a  = 1.0;
-% Match the corrected sensor Brown diffusion (no extra Ts attenuation).
-MEKF.sigma_bg = 1.0e-3;
+% Match the sensor gyro Brown diffusion (no extra Ts attenuation). Interim
+% 3e-6 rad/s/sqrt(s) assumption in sensorSettings.m until Allan data exist.
+MEKF.sigma_bg = 3.0e-6;
 MEKF.sigma_ba = 8.2e-4;
 
 MEKF.sigma_acc_tilt = 5.0e-2; % Normalized direction [-].

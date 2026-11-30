@@ -2,9 +2,10 @@ function report = checkSensors(outputDirectory)
 %CHECKSENSORS Isolated checks of the NavigationRocketPlant Sensors subsystem.
 % report = checkSensors() copies NavigationRocketPlant/Sensors into a
 % temporary harness model, drives it with From Workspace truth and checks it
-% against sensorSettings.m: deterministic error law, nonlinearity bound,
-% saturation, quantization, misalignment geometry, latency, white/pink/Brown
-% noise statistics, GNSS error statistics and GNSS fault/latency flags.
+% against sensorSettings.m: deterministic error law (with gyro g-sensitivity),
+% nonlinearity bound, saturation, quantization, IMU geometry, latency, error
+% profiles and scenarios, white/pink/Brown noise statistics, GNSS error
+% statistics, GNSS fault/latency flags and the GNSS dynamics limit.
 % report = checkSensors(outputDirectory) also writes sensors-checks.json.
 %
 % The production model is loaded but never modified or saved; it is closed
@@ -68,12 +69,12 @@ Gt = repmat([0 0 LLA0(3) 0 0 0],numel(t),1);
 o = runHarness(S,G0,t,w,f,P,Gt,B,'3');
 yw = o.y{1}; yf = o.y{2}; yP = o.y{3}; yB = o.y{4};
 i1 = find(t>=0.5,1);
-[ew,qw] = expectDeterministic(S.Gyro,w(i1,:).');
+[ew,qw] = expectDeterministic(S.Gyro,w(i1,:).',f(i1,:).');
 [ef,qf] = expectDeterministic(S.Acc,f(i1,:).');
 [eB,qB] = expectDeterministic(S.Mag,B(i1,:).');
 dw = max(abs(yw(:,i1)-ew)); df = max(abs(yf(:,i1)-ef)); dB = max(abs(yB(:,i1)-eB));
-add('S1','Gyro output = Q(OR u + SF OR u + (NL OR u).^2 + b) [rad/s]',dw,0,'<= q/2', ...
-    dw<=qw/2+1e-12,'block law');
+add('S1','Gyro output = Q(OR u + SF.*OR u + (NL OR u).^2 + b + G f) [rad/s]',dw,0,'<= q/2', ...
+    dw<=qw/2+1e-12,'block law incl. g-sensitivity');
 add('S2','Accel output, same law [m/s^2]',df,0,'<= q/2',df<=qf/2+1e-12,'block law');
 add('S3','Mag output, same law [T]',dB,0,'<= q/2',dB<=qB/2+1e-15,'block law');
 dP = abs(yP(i1)-(85000+S.Baro.Bias));
@@ -93,7 +94,8 @@ i3 = find(t>=2.5,1);
 add('S7','Gyro saturates at UpperLim [rad/s]',max(abs(yw(:,i3))),S.Gyro.UpperLim,'<= limit', ...
     max(abs(yw(:,i3)))<=S.Gyro.UpperLim+1e-12 && max(abs(yw(:,i3)))>=S.Gyro.UpperLim-qw,'BMI088 range');
 add('S8','Accel saturates at UpperLim [m/s^2]',max(abs(yf(:,i3))),S.Acc.UpperLim,'<= limit', ...
-    max(abs(yf(:,i3)))<=S.Acc.UpperLim+1e-12 && max(abs(yf(:,i3)))>=S.Acc.UpperLim-qf,'ADXL375 range');
+    max(abs(yf(:,i3)))<=S.Acc.UpperLim+1e-12 && max(abs(yf(:,i3)))>=S.Acc.UpperLim-qf, ...
+    'BMI088 +/-24 g range');
 add('S9','Mag saturates at UpperLim [T]',max(abs(yB(:,i3))),S.Mag.UpperLim,'<= limit', ...
     max(abs(yB(:,i3)))<=S.Mag.UpperLim+1e-15,'LIS3MDL range');
 i2 = find(t>=1.5,1);
@@ -107,25 +109,68 @@ add('S12','Baro responds in the same sample as a truth step [Pa]',yP(k1),expecte
     'same tick',abs(yP(k1)-expectedStep)<1e-9 && yP(k1)~=yP(k1-1),'no baro delay block');
 add('S13','Gyro LSB [deg/s]',rad2deg(S0.Gyro.Quant),1/16.384,'rel 1e-12', ...
     abs(rad2deg(S0.Gyro.Quant)*16.384-1)<1e-12,'BMI088 16.384 LSB/(deg/s)');
-add('S14','Accel LSB [mg]',S0.Acc.Quant/9.80665*1000,1000/20.5,'rel 1e-12', ...
-    abs(S0.Acc.Quant/9.80665*20.5-1)<1e-12,'ADXL375 20.5 LSB/g');
+add('S14','Accel LSB [mg]',S0.Acc.Quant/9.80665*1000,1000/1365,'rel 1e-12', ...
+    abs(S0.Acc.Quant/9.80665*1365-1)<1e-12,'BMI088 1365 LSB/g at +/-24 g');
 add('S15','Baro LSB [Pa]',S0.Baro.Quant,1,'== 1',S0.Baro.Quant==1, ...
     'MS5611 compensated output 0.01 mbar (SEN-09)');
 add('S16','gyro_bias output = Bias with Brown off [rad/s]',max(abs(o.y{7}(:,i1)-S.Gyro.Bias)),0, ...
     '1e-15',max(abs(o.y{7}(:,i1)-S.Gyro.Bias))<1e-15,'structure');
 add('S17','acc_bias output = Bias with Brown off [m/s^2]',max(abs(o.y{8}(:,i1)-S.Acc.Bias)),0, ...
     '1e-15',max(abs(o.y{8}(:,i1)-S.Acc.Bias))<1e-15,'structure');
-skewAngle = @(R) norm([R(3,2)-R(2,3); R(1,3)-R(3,1); R(2,1)-R(1,2)])/2;
+% Geometry (SEN-08, SEN-20): OR = (I+N)*R, so its polar factors must be the
+% symmetric non-orthogonality I+N and the exact mounting rotation R.
 for k=1:numel(sensors)
     X = S0.(sensors{k});
-    add('S18',sprintf('%s OR rotation angle vs MisalignmentAngle [deg]',sensors{k}), ...
-        rad2deg(skewAngle(X.OR)),rad2deg(X.MisalignmentAngle),'rel 1e-12', ...
-        abs(skewAngle(X.OR)-X.MisalignmentAngle)<=1e-12*X.MisalignmentAngle+eps, ...
-        'settings label (SEN-08)');
+    [U,Psym] = polarFactors(X.OR);
+    add('S18',sprintf('%s rotation angle of OR (polar) vs MisalignmentAngle [deg]',sensors{k}), ...
+        rad2deg(rotationAngle(U)),rad2deg(X.MisalignmentAngle),'abs 1e-9 rad', ...
+        abs(rotationAngle(U)-X.MisalignmentAngle)<1e-9,'settings label (SEN-08)');
+    nonOrth = X.Error.NonOrthogonality; r = X.Error.MountingRotation;
+    N = [0 nonOrth(1) nonOrth(2); nonOrth(1) 0 nonOrth(3); nonOrth(2) nonOrth(3) 0];
+    geometryError = max([max(abs(Psym-eye(3)-N),[],'all'), ...
+        max(abs(U-expm([0 -r(3) r(2); r(3) 0 -r(1); -r(2) r(1) 0])),[],'all')]);
+    add('S24',sprintf('%s OR polar factors == (I+N), expm(skew(rotation))',sensors{k}), ...
+        geometryError,0,'abs 1e-12',geometryError<1e-12,'sensorBuildErrors (SEN-20)');
 end
-add('S19','Gyro-accel relative triad rotation [deg]',rad2deg(skewAngle(S0.Acc.OR/S0.Gyro.OR)), ...
-    NaN,'info',[],'derived');
+add('S19','Gyro-accel relative triad rotation [deg]', ...
+    rad2deg(rotationAngle(polarFactors(S0.Acc.OR)*polarFactors(S0.Gyro.OR).')), ...
+    rad2deg(norm(S0.Acc.Error.PackageRotation-S0.Gyro.Error.PackageRotation)),'info',[], ...
+    'shared BMI088 board rotation');
 add('S20','Accel OR scale distortion |det(OR)-1|',abs(det(S0.Acc.OR)-1),NaN,'info',[],'derived');
+gRowNorm = sqrt(sum(S0.Gyro.GSensitivity.^2,2));
+add('S23','Gyro g-sensitivity row norms [deg/s/g] (block law in S1)', ...
+    (rad2deg(gRowNorm)*9.80665).',[0.1 0.1 0.1],'rel 1e-12', ...
+    max(abs(rad2deg(gRowNorm)*9.80665/0.1-1))<1e-12,'BMI088 0.1 deg/s/g max (SEN-15)');
+
+%% Error profiles and scenario selectors (SEN-04, SEN-05)
+add('P1','Default profile and scenario', ...
+    double([strcmp(S0.ErrorProfile,'stressed') strcmp(S0.Scenario,'nominal') ...
+    ~S0.GPS.EnforceDynamicsLimits]),[1 1 1],'== 1', ...
+    strcmp(S0.ErrorProfile,'stressed') && strcmp(S0.Scenario,'nominal') && ...
+    ~S0.GPS.EnforceDynamicsLimits,'sensorSettings defaults');
+Sc = loadSensorSettings(navigationDirectory,'calibrated','nominal');
+calibratedValues = [max(abs(Sc.Acc.ScaleFactor))*100, rad2deg(Sc.Acc.MisalignmentAngle), ...
+    max(abs(Sc.Acc.Bias))/9.80665*1000, max(abs(Sc.Gyro.ScaleFactor))*100, ...
+    max(abs(Sc.Mag.Bias))*1e6];
+add('P2','Calibrated: acc SF %, acc rotation deg, acc bias mg, gyro SF %, mag bias uT', ...
+    calibratedValues,[0.3 0.2 2 0.1 0.2],'rel 1e-9', ...
+    max(abs(calibratedValues./[0.3 0.2 2 0.1 0.2]-1))<1e-9,'calibrated placeholders');
+add('P3','Calibrated profile keeps noise, limits and LSBs', ...
+    double(isequal(Sc.Acc.Noise,S0.Acc.Noise) && isequal(Sc.Gyro.Noise,S0.Gyro.Noise) && ...
+    Sc.Acc.Quant==S0.Acc.Quant && Sc.Acc.UpperLim==S0.Acc.UpperLim),1,'== 1', ...
+    isequal(Sc.Acc.Noise,S0.Acc.Noise) && isequal(Sc.Gyro.Noise,S0.Gyro.Noise) && ...
+    Sc.Acc.Quant==S0.Acc.Quant && Sc.Acc.UpperLim==S0.Acc.UpperLim,'profile scope');
+Sg = loadSensorSettings(navigationDirectory,'stressed','gnss-dynamics-limit');
+add('P4','Scenario gnss-dynamics-limit enforces GNSS limits',double(Sg.GPS.EnforceDynamicsLimits), ...
+    1,'== 1',Sg.GPS.EnforceDynamicsLimits,'SensorScenario');
+rejected = '';
+try
+    loadSensorSettings(navigationDirectory,'bogus','nominal');
+catch exception
+    rejected = exception.identifier;
+end
+add('P5','Unknown profile is rejected',double(strcmp(rejected,'SensorSettings:ErrorProfile')),1, ...
+    '== 1',strcmp(rejected,'SensorSettings:ErrorProfile'),'input validation');
 
 %% Latency settings and Delay-block behaviour (SEN-10)
 for k=1:numel(sensors)
@@ -175,9 +220,9 @@ accAdev = allanDeviation(o.y{2}(1,:)-S.Acc.Bias(1),0.02,1);
 add('N2','Gyro Allan deviation at 1 s vs PSD/sqrt(2) [rad/s]',gyroAdev, ...
     S0.Gyro.Noise.White.PSD/sqrt(2),'rel 5%', ...
     abs(gyroAdev/(S0.Gyro.Noise.White.PSD/sqrt(2))-1)<0.05,'BMI088 0.014 deg/s/sqrt(Hz)');
-add('N3','Accel Allan deviation at 1 s vs PSD/sqrt(2) [m/s^2]',accAdev, ...
-    S0.Acc.Noise.White.PSD/sqrt(2),'rel 5%', ...
-    abs(accAdev/(S0.Acc.Noise.White.PSD/sqrt(2))-1)<0.05,'ADXL375 5 mg/sqrt(Hz)');
+add('N3','Accel x Allan deviation at 1 s vs PSD/sqrt(2) [m/s^2]',accAdev, ...
+    S0.Acc.Noise.White.PSD(1)/sqrt(2),'rel 5%', ...
+    abs(accAdev/(S0.Acc.Noise.White.PSD(1)/sqrt(2))-1)<0.05,'BMI088 160 ug/sqrt(Hz)');
 gyroMean = max(abs(mean(o.y{1}-S.Gyro.Bias,2)));
 add('N4','Gyro white mean [rad/s]',gyroMean,0,'< 4 sigma/sqrt(n)', ...
     gyroMean<4*whiteSigma.Gyro/sqrt(n),'zero mean');
@@ -245,8 +290,8 @@ for k=1:numel(allSensors)
     S = zeroNoise(S,allSensors{k},{'Pink','Brown'});
     S.(allSensors{k}).Ts = 0.01;
 end
-S.Gyro.Noise.White.Variance = S.Gyro.Noise.White.PSD^2/(2*S.Gyro.Ts);
-S.Acc.Noise.White.Variance = S.Acc.Noise.White.PSD^2/(2*S.Acc.Ts);
+S.Gyro.Noise.White.Variance = S.Gyro.Noise.White.PSD.^2/(2*S.Gyro.Ts);
+S.Acc.Noise.White.Variance = S.Acc.Noise.White.PSD.^2/(2*S.Acc.Ts);
 t1 = (0:0.01:T).'; n1 = numel(t1);
 o = runHarness(S,G0,t1,zeros(n1,3),zeros(n1,3),85000*ones(n1,1), ...
     repmat([0 0 LLA0(3) 0 0 0],n1,1),zeros(n1,3),num2str(T));
@@ -360,6 +405,35 @@ if ~isempty(outlier)
 end
 add('F10','Outlier window adds +10 m North [m]',outlierNorth,10,'+/-4 m (noise)', ...
     abs(outlierNorth-10)<4,'OutlierWindows');
+
+%% GNSS dynamics limit (SEN-05): 3 g for 20-22 s, then 5 g for 50-52 s
+T8 = 70; t = (0:0.02:T8).'; n = numel(t);
+vUp = 3*9.80665*min(max(t-20,0),2) + 5*9.80665*min(max(t-50,0),2);
+Gt = repmat([0 0 LLA0(3)+500 0 0 0],n,1); Gt(:,6) = vUp;
+% Datum fields (geoid separation) come from initialization; take the
+% scenario's switch from the gnss-dynamics-limit settings.
+G = G0; G.EnforceDynamicsLimits = Sg.GPS.EnforceDynamicsLimits;
+o = runHarness(S0,G,t,zeros(n,3),zeros(n,3),85000*ones(n,1),Gt,zeros(n,3),num2str(T8), ...
+    gnssPositionInitialize(LLA0,G));
+info = o.y{6}; reason = round(info(8,:)); epoch = info(3,:);
+fresh = info(1,:)>0.5;
+dynamicsBit = bitand(reason,4)>0;
+belowLimit = fresh & epoch>=15 & epoch<49.95;
+add('F11','Dynamics bit never set at 3 g (limit 4 g)',nnz(dynamicsBit(belowLimit)),0,'== 0', ...
+    ~any(dynamicsBit(belowLimit)) && all(info(2,belowLimit)==1),'MaxAcceleration');
+aboveLimit = fresh & epoch>50.05 & epoch<51.95;
+add('F12','At 5 g: fixes invalid with reason bit 4',mean(dynamicsBit(aboveLimit)),1,'== 1', ...
+    any(aboveLimit) && all(dynamicsBit(aboveLimit)) && all(info(2,aboveLimit)==0), ...
+    'MaxAcceleration');
+recovered = find(t>=52 & info(2,:).'>0.5,1);
+expectedRecovery = 52+G.Ts+G.ReacquisitionTime;
+add('F13','First valid fix after the 5 g window [s]',t(recovered),expectedRecovery,'+/-0.05', ...
+    ~isempty(recovered) && abs(t(recovered)-expectedRecovery)<=0.05, ...
+    'last tripped epoch + Ts + ReacquisitionTime');
+o = runHarness(S0,G0,t,zeros(n,3),zeros(n,3),85000*ones(n,1),Gt,zeros(n,3),num2str(T8));
+nominalReason = round(o.y{6}(8,:));
+add('F14','Nominal scenario: dynamics bit never set at 5 g',nnz(bitand(nominalReason,4)>0),0, ...
+    '== 0',~any(bitand(nominalReason,4)>0),'SensorScenario nominal');
 
 %% Report
 results = {rows.Result};
@@ -479,12 +553,33 @@ end
 S.Baro.Quant = 1e-9;
 end
 
-function [y,q] = expectDeterministic(X,u)
+function [y,q] = expectDeterministic(X,u,specificForce)
 v = X.OR*u;
 y = v+X.ScaleFactor.*v+(X.NLScaleFactor.*v).^2+abs(X.Assymetry.*v)+X.Bias(:);
+if nargin>2
+    y = y+X.GSensitivity*specificForce;
+end
 q = X.Quant;
 y = round(y/q)*q;
 y = min(max(y,X.LowerLim),X.UpperLim);
+end
+
+function [U,P] = polarFactors(A)
+% Left polar decomposition A = P*U, P symmetric positive definite, U orthonormal.
+P = sqrtm(A*A.');
+P = (P+P.')/2;
+U = P\A;
+end
+
+function angle = rotationAngle(R)
+angle = acos(min(1,max(-1,(trace(R)-1)/2)));
+end
+
+function Sensor = loadSensorSettings(navigationDirectory,profile,scenario)
+% Run sensorSettings.m in this function's own workspace with the selectors.
+SensorErrorProfile = profile; %#ok<NASGU>
+SensorScenario = scenario; %#ok<NASGU>
+run(fullfile(navigationDirectory,'settings','sensorSettings.m'));
 end
 
 function s = allanDeviation(x,Ts,tau)

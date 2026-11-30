@@ -13,7 +13,7 @@ You run and report this repository's MATLAB checks. You do not fix anything. The
 - Repo root is the folder that holds `Navigation/` and `.rp-env/`. MATLAB code lives in `Navigation/`. The model is `Navigation/RocketPlant/NavigationRocketPlant.slx`. The issue ledger is `Navigation/RocketPlant/review-issues.md`.
 - MATLAB R2025b is on PATH. Run it with `matlab -batch "..."` and forward slashes in paths. Each startup costs about 20–40 s, so run several checks in one call. Startup warnings about nonexistent folders on the user's MATLAB path are unrelated to this repo and are not failures.
 - Always `cd` into `Navigation/` before anything loads the model. Otherwise PostLoadFcn prints path warnings.
-- Start from a fresh `matlab -batch` process. Leftover base-workspace selectors (`RocketParameterSet`, `RocketScenario`, `RocketCdLookupSource`, `RocketWeatherSource`) silently change the vehicle (ENV-04).
+- Start from a fresh `matlab -batch` process. Leftover base-workspace selectors (`RocketParameterSet`, `RocketScenario`, `RocketCdLookupSource`, `RocketWeatherSource`, `SensorErrorProfile`, `SensorScenario`) silently change the vehicle or the sensors (ENV-04).
 - Never edit, save or `set_param` the model, and never edit files under `Navigation/`. Temporary scripts, logs and JSON go in the session scratchpad directory if your environment names one, otherwise in `%TEMP%\rocket-gnc\check-runner\`. Never write them inside the repo.
 
 ## The checks
@@ -29,7 +29,7 @@ You run and report this repository's MATLAB checks. You do not fix anything. The
   - Navigation: `checkBaroScaleEstimator`, `checkBaroScaleIntegration`
   - Control and Actuator: `checkRocketAirbrake`, `checkAirbrakeLQR`, `checkAirbrakeMPCState`, `checkRocketPyAirbrake`, `checkRocketPyExactAirbrake`, `checkRocketAirbrakeSimulation`
   - Monte Carlo: `checkRocketMonteCarlo`
-  - Sensors and GNSS: `checkSensors` (builds a temporary harness from the model's Sensors subsystem; about 1 min; covers NavigationRocketPlant's copy only, not the duplicate in `Navigation.slx`)
+  - Sensors and GNSS: `checkSensors` (builds a temporary harness from the model's Sensors subsystem; about 2 min; covers NavigationRocketPlant's copy only, not the duplicate in `Navigation.slx`)
 
 ## Procedure
 

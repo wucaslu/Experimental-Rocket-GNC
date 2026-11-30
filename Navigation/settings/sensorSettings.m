@@ -3,11 +3,12 @@
 %
 % Datasheets used:
 %   [1] Bosch Sensortec, "BMI088 Data Sheet", Rev. 1.9, 2024.
-%       Used for gyroscope parameters.
+%       Used for gyroscope and accelerometer parameters. Table values were
+%       checked against Rev. 1.3 (BST-BMI088-DS001-13), Tables 4 and 5.
 %
 %   [2] Analog Devices, "ADXL375: 3-Axis, +/-200 g Digital MEMS
 %       Accelerometer Data Sheet".
-%       Used for high-dynamic accelerometer parameters.
+%       No longer modeled: the BMI088 accelerometer flies (review item SEN-14).
 %
 %   [3] STMicroelectronics, "LIS3MDL: Digital Output Magnetic Sensor
 %       Datasheet", 2023.
@@ -18,15 +19,17 @@
 %       Used for barometer parameters.
 %
 % Notes:
-%   - No random parameters are used in this script.
-%   - Biases are deterministic worst-case values with fixed signs.
-%   - Misalignment matrices are deterministic first-order (small-angle)
-%     approximations; MisalignmentAngle is the actual rotation they apply.
+%   - No random parameters are used in this script. Monte Carlo disperses the
+%     systematic errors around these values (rocketMonteCarloSample).
+%   - Systematic errors come from SensorErrorProfile (below), with fixed signs.
+%   - Geometry: OR = (I + N)*R (sensorBuildErrors), a symmetric
+%     non-orthogonality N times an exact mounting rotation R. MisalignmentAngle
+%     is the rotation angle |MountingRotation|.
 %   - Brown and pink noise terms are arbitrary when not available from datasheets.
-%   - Each IMU/baro block chain is: OR*u -> Delay -> u + SF*u + (NL*u).^2 +
-%     |Assymetry*u| -> + bias + Brown + white + pink -> sample (Ts) ->
-%     quantize -> saturate. Truth is point-sampled at Ts: no internal sensor
-%     rate, anti-alias filter or decimation is modeled (review item SEN-16).
+%   - Each IMU/baro block chain is: OR*u -> Delay -> u + SF.*u + (NL*u).^2 +
+%     |Assymetry*u| -> + bias + Brown + white + pink (+ G*f for the gyro) ->
+%     sample (Ts) -> quantize -> saturate. Truth is point-sampled at Ts: no
+%     internal sensor rate, anti-alias filter or decimation is modeled (SEN-16).
 %   - Latency: DelayTime is in seconds; Delay is the derived Delay-block
 %     length in samples. Sensor.GPS.Delay is in seconds (receiver queue).
 %   - For a higher-fidelity model, replace the deterministic values with
@@ -39,6 +42,41 @@ end
 
 gauss_to_T = 1e-4;   % [T/gauss]
 
+%% Error profile and scenario selectors
+% SensorErrorProfile chooses the deterministic systematic errors (biases,
+% scale factors, non-orthogonality, mounting rotations, magnetometer iron):
+%   'stressed'   (default) uncalibrated, datasheet-level values with fixed
+%                signs; documented assumptions where a datasheet is silent.
+%   'calibrated' placeholder residuals after a multi-position IMU calibration
+%                and a magnetometer ellipsoid fit; replace them with real
+%                calibration results (review item VAL-01).
+% SensorScenario chooses optional sensor event scenarios:
+%   'nominal'             (default) no extra events.
+%   'gnss-dynamics-limit' enforces the GNSS receiver's operational limits
+%                         (4 g, 500 m/s, 80 km): fixes are invalid while exceeded.
+% Like RocketParameterSet, both are read from the calling workspace when they
+% exist, so clear them to return to the defaults. The active values are
+% stored in Sensor.ErrorProfile and Sensor.Scenario and printed.
+if exist('SensorErrorProfile','var')
+    Sensor.ErrorProfile = char(SensorErrorProfile);
+else
+    Sensor.ErrorProfile = 'stressed';
+end
+if exist('SensorScenario','var')
+    Sensor.Scenario = char(SensorScenario);
+else
+    Sensor.Scenario = 'nominal';
+end
+assert(any(strcmp(Sensor.ErrorProfile,{'stressed','calibrated'})), ...
+    'SensorSettings:ErrorProfile', ...
+    'SensorErrorProfile must be ''stressed'' or ''calibrated''.');
+assert(any(strcmp(Sensor.Scenario,{'nominal','gnss-dynamics-limit'})), ...
+    'SensorSettings:Scenario', ...
+    'SensorScenario must be ''nominal'' or ''gnss-dynamics-limit''.');
+fprintf('Sensor settings: error profile ''%s'', scenario ''%s''.\n', ...
+    Sensor.ErrorProfile,Sensor.Scenario);
+sensorCalibrated = strcmp(Sensor.ErrorProfile,'calibrated');
+
 %% General
 Sensor.Ts = 1/50;    % [s] 50 Hz common sensor sampling frequency
 % Fixed, distinct seeds make every sensor/axis/noise stream reproducible.
@@ -46,17 +84,20 @@ Sensor.Ts = 1/50;    % [s] 50 Hz common sensor sampling frequency
 % Brown increments are accumulated once per sample, with no extra Ts factor.
 sec_per_hour = 3600;
 sec_per_year = 365.25*24*3600;
-%% Deterministic error configuration
-% Fixed sign pattern deterministic bias assignment.
-sgn3 = [1; -1; 0.5];
 
-% Generic small-angle cross-axis pattern: E_cross = skew([-1; -1; -1]).
-% OR = I + eps*E_cross is a first-order rotation by sqrt(3)*eps about
-% -[1; 1; 1]/sqrt(3), with a scale distortion det(OR) - 1 = 3*eps^2.
-E_cross = [ ...
-     0   1  -1; ...
-    -1   0   1; ...
-     1  -1   0  ];
+%% Deterministic error configuration
+% Fixed sign and direction patterns of the deterministic profiles.
+sgn3 = [1; -1; 0.5];        % per-axis pattern for biases and scale factors
+sgnNonOrth = [1; -1; 1];    % signs of the [xy; xz; yz] non-orthogonality terms
+unitAxis = @(v) v/norm(v);
+% The gyroscope and accelerometer share the BMI088 package, so they share the
+% board mounting rotation; each triad adds its own package rotation.
+if sensorCalibrated
+    Sensor.ImuBoardRotation = zeros(3,1);   % [rad] common part removed by calibration
+else
+    % Assumption: 1 deg board/airframe mounting error (no drawing tolerance yet).
+    Sensor.ImuBoardRotation = deg2rad(1.0)*unitAxis([1; -1; 0.5]);   % [rad]
+end
 
 %% Finite-band colored-noise normalization
 % Pink.Sigma specifies the requested steady-state OUTPUT RMS, in sensor units.
@@ -78,22 +119,23 @@ pinkFilterVarianceGain = sum(pinkFilterImpulse.^2);
 clear pinkFilterImpulse;
 
 %% Gyroscope
-% Datasheet used:
-%   Bosch Sensortec BMI088 Data Sheet, Rev. 1.9.
-%
-% Selected configuration:
-%   - Full-scale range: +/- 2000 deg/s
-%   - Digital resolution: 16-bit
-%   - Noise density: 0.014 deg/s/sqrt(Hz)
-%   - Zero-rate offset: approximately +/- 1 deg/s
-%   - Sensitivity tolerance: approximately +/- 1%
-%   - Sensitivity at +/-2000 deg/s: 16.384 LSB/(deg/s)
+% Datasheet: Bosch Sensortec BMI088 [1], gyroscope (Rev. 1.3 Table 5).
+%   - Full-scale range +/-2000 deg/s, 16-bit, 16.384 LSB/(deg/s)
+%   - Noise density 0.014 deg/s/sqrt(Hz)
+%   - Zero-rate offset +/-1 deg/s, TCO +/-0.015 deg/s/K
+%   - Sensitivity tolerance +/-1 %, cross-axis sensitivity +/-1 %
+%   - Nonlinearity +/-0.05 %FS (best-fit straight line)
+%   - g-sensitivity 0.1 deg/s/g (max)
+%   - No bias-stability or rate-random-walk figure is given.
 
 Sensor.Gyro.Ts = Sensor.Ts;
 
 % Stochastic noise
+% Rate random walk: no datasheet figure. Interim assumption 3e-6 rad/s/sqrt(s)
+% (about 37 deg/h/sqrt(h)) until an Allan-variance fit exists (VAL-01).
+% MEKF.sigma_bg in mekfSettings.m is set to the same value.
 Sensor.Gyro.Noise.Brown.Mean = zeros(3,1);
-Sensor.Gyro.Noise.Brown.Sigma = 1e-3*ones(3,1);  % [rad/s/sqrt(s)]
+Sensor.Gyro.Noise.Brown.Sigma = 3e-6*ones(3,1);  % [rad/s/sqrt(s)]
 Sensor.Gyro.Noise.Brown.Variance = (Sensor.Gyro.Noise.Brown.Sigma).^2 * Sensor.Gyro.Ts;
 Sensor.Gyro.Noise.Brown.Seed = [1101;1102;1103];
 
@@ -107,11 +149,31 @@ Sensor.Gyro.Noise.Pink.Sigma = deg2rad(2/3600)*ones(3,1);     % [rad/s], 2 deg/h
 Sensor.Gyro.Noise.Pink.Variance = Sensor.Gyro.Noise.Pink.Sigma.^2 / pinkFilterVarianceGain;
 Sensor.Gyro.Noise.Pink.Seed = [1301;1302;1303];
 
-% Systematic errors
-Sensor.Gyro.Bias = deg2rad(0.1)*sgn3;    % fixed bias [rad/s]
+% Systematic errors (SensorErrorProfile)
+if sensorCalibrated
+    Sensor.Gyro.Error.Bias = deg2rad(0.1)*sgn3;              % [rad/s] residual
+    Sensor.Gyro.Error.ScaleFactor = 0.1/100*sgn3;            % [-] placeholder
+    Sensor.Gyro.Error.NonOrthogonality = 0.1/100*sgnNonOrth; % [-] placeholder
+    Sensor.Gyro.Error.PackageRotation = ...
+        deg2rad(0.2)*unitAxis([1; 1; -0.5]);                 % [rad] placeholder
+else
+    % The +/-1 deg/s datasheet offset is estimated on the pad by Navigation;
+    % the stressed value stays at the previous 0.1 deg/s.
+    Sensor.Gyro.Error.Bias = deg2rad(0.1)*sgn3;              % [rad/s]
+    Sensor.Gyro.Error.ScaleFactor = 1/100*sgn3;              % [-] +/-1 % tolerance
+    Sensor.Gyro.Error.NonOrthogonality = 1/100*sgnNonOrth;   % [-] +/-1 % cross-axis
+    Sensor.Gyro.Error.PackageRotation = zeros(3,1);          % [rad] not specified
+end
+Sensor.Gyro.Error.MountingRotation = ...
+    Sensor.ImuBoardRotation + Sensor.Gyro.Error.PackageRotation;   % [rad]
+% g-sensitivity: false rate G*f from the specific force f [m/s^2] at the
+% IMU. Each row has the datasheet maximum 0.1 deg/s/g. A 1 g calibration does
+% not remove it, so both profiles keep it.
+Sensor.Gyro.Error.GSensitivity = deg2rad(0.1)/g0/sqrt(3)* ...
+    [1 -1 1; 1 1 -1; -1 1 1];                                % [rad/s per m/s^2]
+Sensor.Gyro = sensorBuildErrors(Sensor.Gyro);  % Bias, ScaleFactor, OR, GSensitivity
 Sensor.Gyro.DelayTime = 0;               % [s] output latency
 Sensor.Gyro.Delay = round(Sensor.Gyro.DelayTime/Sensor.Gyro.Ts); % [samples]
-Sensor.Gyro.ScaleFactor = 1.0/100;       % 1% scale-factor error
 Sensor.Gyro.NonLinearity = 0.05/100;     % 0.05% FS, best-fit straight line
 Sensor.Gyro.Assymetry = 0;
 
@@ -130,27 +192,21 @@ Sensor.Gyro.ADC_Bits = 16;
 Sensor.Gyro.Sensitivity = 16.384/deg2rad(1);      % [LSB/(rad/s)]
 Sensor.Gyro.Quant = 1/Sensor.Gyro.Sensitivity;    % [rad/s/LSB]
 
-% Non-orthogonality / alignment error (see E_cross above)
-eps_g = deg2rad(1.0);                             % [rad] per-axis coefficient
-Sensor.Gyro.MisalignmentAngle = sqrt(3)*eps_g;    % [rad] actual rotation, 1.73 deg
-
-Sensor.Gyro.OR = eye(3) + eps_g*E_cross;
-
 %% Accelerometer
-% Datasheet used:
-%   Analog Devices ADXL375 Data Sheet.
-%
-% Selected configuration:
-%   - Full-scale range: +/- 200 g
-%   - Digital output: 16-bit two's complement
-%   - Sensitivity: approximately 20.5 LSB/g
-%   - Noise density: approximately 5 mg/sqrt(Hz)
-%   - Zero-g offset: approximately +/- 400 mg
-%   - Nonlinearity: approximately +/- 0.25% FS
+% Datasheet: Bosch Sensortec BMI088 [1], accelerometer (Rev. 1.3 Table 4).
+%   - Range +/-24 g, 16-bit, 1365 LSB/g
+%   - Noise density 160 ug/sqrt(Hz) (X, Y) and 190 ug/sqrt(Hz) (Z), at +/-3 g
+%   - Zero-g offset 20 mg (typ), TCO < 0.2 mg/K
+%   - Nonlinearity 0.5 %FS (best-fit straight line, specified at +/-3 g)
+%   - Cross-axis sensitivity 0.5 %, alignment error 0.5 deg to the package
+%   - No sensitivity-tolerance figure is given.
+% The IREC peak specific force is about 19 g, so +/-24 g leaves about 25 %
+% margin; parachute-opening and landing shocks can clip (review item SEN-27).
 
 Sensor.Acc.Ts = Sensor.Ts;
 
 % Stochastic noise
+% Brown: arbitrary 5 mg/sqrt(h); MEKF.sigma_ba is matched to it.
 Sensor.Acc.Noise.Brown.Mean = zeros(3,1);
 Sensor.Acc.Noise.Brown.Sigma = ...
     (5e-3*g0/sqrt(sec_per_hour))*ones(3,1);        % [m/s^2/sqrt(s)], 5 mg/sqrt(h)
@@ -159,29 +215,47 @@ Sensor.Acc.Noise.Brown.Variance = ...
 Sensor.Acc.Noise.Brown.Seed = [2101;2102;2103];
 
 Sensor.Acc.Noise.White.Mean = zeros(3,1);
-Sensor.Acc.Noise.White.PSD = 5e-3*g0;     % [m/s^2/sqrt(Hz)] 5 mg/sqrt(Hz)
+Sensor.Acc.Noise.White.PSD = [160; 160; 190]*1e-6*g0;   % [m/s^2/sqrt(Hz)]
 Sensor.Acc.Noise.White.Variance = ...
-    (Sensor.Acc.Noise.White.PSD)^2 * 1/(2*Sensor.Acc.Ts);
+    (Sensor.Acc.Noise.White.PSD).^2 * 1/(2*Sensor.Acc.Ts);
 Sensor.Acc.Noise.White.Seed = [2201;2202;2203];
 
+% Pink: no datasheet figure. 0.1 mg is an assumption sized for this part (the
+% previous 10 mg suited the ADXL375); replace it with an Allan fit (VAL-01).
 Sensor.Acc.Noise.Pink.Mean = zeros(3,1);
 Sensor.Acc.Noise.Pink.Sigma = ...
-    10e-3*g0*ones(3,1);   % [m/s^2], 10 mg
+    0.1e-3*g0*ones(3,1);  % [m/s^2], 0.1 mg
 Sensor.Acc.Noise.Pink.Variance = ...
     Sensor.Acc.Noise.Pink.Sigma.^2 / pinkFilterVarianceGain;
 Sensor.Acc.Noise.Pink.Seed = [2301;2302;2303];
 
-% Systematic errors
-Sensor.Acc.Bias = 0.001*sgn3;       % fixed bias [m/s^2], +/-400 mg
+% Systematic errors (SensorErrorProfile)
+if sensorCalibrated
+    % 2 mg: the TCO (< 0.2 mg/K) over about 10 K after calibration.
+    Sensor.Acc.Error.Bias = 2e-3*g0*sgn3;                    % [m/s^2]
+    Sensor.Acc.Error.ScaleFactor = 0.3/100*sgn3;             % [-] placeholder
+    Sensor.Acc.Error.NonOrthogonality = 0.1/100*sgnNonOrth;  % [-] placeholder
+    Sensor.Acc.Error.PackageRotation = ...
+        deg2rad(0.2)*unitAxis([0.5; 1; -1]);                 % [rad] placeholder
+else
+    Sensor.Acc.Error.Bias = 20e-3*g0*sgn3;                   % [m/s^2] 20 mg offset
+    % Assumption: the datasheet gives no tolerance; 1 % as for the gyroscope.
+    Sensor.Acc.Error.ScaleFactor = 1/100*sgn3;               % [-]
+    Sensor.Acc.Error.NonOrthogonality = 0.5/100*sgnNonOrth;  % [-] 0.5 % cross-axis
+    Sensor.Acc.Error.PackageRotation = ...
+        deg2rad(0.5)*unitAxis([0.5; 1; -1]);                 % [rad] 0.5 deg alignment
+end
+Sensor.Acc.Error.MountingRotation = ...
+    Sensor.ImuBoardRotation + Sensor.Acc.Error.PackageRotation;    % [rad]
+Sensor.Acc = sensorBuildErrors(Sensor.Acc);   % Bias, ScaleFactor, OR
 Sensor.Acc.DelayTime = 0;            % [s] output latency
 Sensor.Acc.Delay = round(Sensor.Acc.DelayTime/Sensor.Acc.Ts); % [samples]
-Sensor.Acc.ScaleFactor = 5/49;       % sensitivity spread approximation
-Sensor.Acc.NonLinearity = 0.25/100;  % 0.25% FS nonlinearity
+Sensor.Acc.NonLinearity = 0.5/100;   % 0.5% FS, best-fit straight line
 Sensor.Acc.Assymetry = 0;
 
 % Saturation
-Sensor.Acc.UpperLim = 200*g0;        % [m/s^2]
-Sensor.Acc.LowerLim = -200*g0;       % [m/s^2]
+Sensor.Acc.UpperLim = 24*g0;         % [m/s^2]
+Sensor.Acc.LowerLim = -24*g0;        % [m/s^2]
 
 % Nonlinearity gain, same convention as the gyroscope.
 Sensor.Acc.NLScaleFactor = ...
@@ -189,14 +263,8 @@ Sensor.Acc.NLScaleFactor = ...
 
 % Sensitivity / quantization
 Sensor.Acc.ADC_Bits = 16;
-Sensor.Acc.Sensitivity = 20.5/g0;             % [LSB/(m/s^2)]
+Sensor.Acc.Sensitivity = 1365/g0;             % [LSB/(m/s^2)]
 Sensor.Acc.Quant = 1/Sensor.Acc.Sensitivity;  % [m/s^2/LSB]
-
-% Non-orthogonality / alignment error (see E_cross above)
-eps_a = deg2rad(2.5);                         % [rad] per-axis coefficient
-Sensor.Acc.MisalignmentAngle = sqrt(3)*eps_a; % [rad] actual rotation, 4.33 deg
-
-Sensor.Acc.OR = eye(3) + eps_a*E_cross;
 
 %% Magnetometer
 % Datasheet used:
@@ -234,11 +302,30 @@ Sensor.Mag.Noise.Pink.Variance = ...
     Sensor.Mag.Noise.Pink.Sigma.^2 / pinkFilterVarianceGain;
 Sensor.Mag.Noise.Pink.Seed = [3301;3302;3303];
 
-% Systematic errors
-Sensor.Mag.Bias = 0.01*gauss_to_T*sgn3;   % fixed bias [T], +/-0.01 gauss
+% Systematic errors (SensorErrorProfile). Hard iron (a constant field offset)
+% enters as Bias; soft iron as the per-axis ScaleFactor plus the symmetric
+% NonOrthogonality coupling; the chip mounting as MountingRotation. These are
+% installation-specific assumptions, not datasheet values: replace them with an
+% ellipsoid fit of in-situ rotations (review item SEN-22). Each 1 uT of
+% uncompensated hard iron is about 2.4 deg of heading at the IREC site.
+if sensorCalibrated
+    Sensor.Mag.Error.Bias = 0.2e-6*sgn3;                     % [T] residual
+    Sensor.Mag.Error.ScaleFactor = 0.2/100*sgn3;             % [-] residual
+    Sensor.Mag.Error.NonOrthogonality = 0.2/100*sgnNonOrth;  % [-] residual
+    Sensor.Mag.Error.PackageRotation = ...
+        deg2rad(0.2)*unitAxis([-1; 0.5; 1]);                 % [rad] residual
+else
+    Sensor.Mag.Error.Bias = 1e-6*sgn3;                       % [T] 0.01 gauss, as before
+    Sensor.Mag.Error.ScaleFactor = 1/100*sgn3;               % [-] soft iron
+    Sensor.Mag.Error.NonOrthogonality = 1/100*sgnNonOrth;    % [-] soft iron
+    Sensor.Mag.Error.PackageRotation = ...
+        deg2rad(2.0)*unitAxis([-1; 0.5; 1]);                 % [rad] chip mounting
+end
+% Separate chip: no shared IMU board rotation.
+Sensor.Mag.Error.MountingRotation = Sensor.Mag.Error.PackageRotation;   % [rad]
+Sensor.Mag = sensorBuildErrors(Sensor.Mag);   % Bias, ScaleFactor, OR
 Sensor.Mag.DelayTime = 0;                % [s] output latency
 Sensor.Mag.Delay = round(Sensor.Mag.DelayTime/Sensor.Mag.Ts); % [samples]
-Sensor.Mag.ScaleFactor = 0;
 Sensor.Mag.NonLinearity = 0.12/100;      % 0.12% FS nonlinearity
 Sensor.Mag.Assymetry = 0;
 
@@ -254,12 +341,7 @@ Sensor.Mag.NLScaleFactor = ...
 Sensor.Mag.ADC_Bits = 16;
 Sensor.Mag.Sensitivity = 1711/gauss_to_T;     % [LSB/T]
 Sensor.Mag.Quant = 1/Sensor.Mag.Sensitivity;  % [T/LSB]
-
-% Non-orthogonality / alignment error (see E_cross above)
-eps_m = deg2rad(2.0);                         % [rad] per-axis coefficient
-Sensor.Mag.MisalignmentAngle = sqrt(3)*eps_m; % [rad] actual rotation, 3.46 deg
-
-Sensor.Mag.OR = eye(3) + eps_m*E_cross;
+clear sensorCalibrated unitAxis
 
 %% Barometer
 % Datasheet used:
@@ -474,7 +556,7 @@ Sensor.GPS.Seed = [5101;5102;5103;5201;5202;5203;5301;5302;5303;5401];
 Sensor.GPS.Position.QuantLLA = [1e-7;1e-7;1e-3]; % [deg; deg; m], UBX units
 % Acquisition-aligned nominal replay; use 0.10 s for the latency stress case.
 % The bounded kinematic compensation is not fixed-lag replay and performs
-% poorly through high-jerk events with the current stressed IMU configuration.
+% poorly through high-jerk events with the former (ADXL375) stressed IMU.
 Sensor.GPS.Delay = 0; % [s], configurable acquisition-to-delivery latency
 Sensor.GPS.MaxAge = 0.30; % [s], bounded kinematic latency compensation
 Sensor.GPS.StartupTime = 0; % [s], pre-acquired fix; cold/hot start configurable
@@ -483,13 +565,16 @@ Sensor.GPS.PacketLossProbability = 0; % Optional receiver/transport loss
 Sensor.GPS.OutageWindows = [inf inf]; % Rows: [start_s end_s], disabled
 Sensor.GPS.QualityWindows = [inf inf 1]; % Rows: [start_s end_s sigma_scale]
 Sensor.GPS.OutlierWindows = [inf inf 0 0 0]; % [start end N E D] in s/m
-Sensor.GPS.EnforceDynamicsLimits = false; % Conservative validity scenario
+% Operational limits (MaxAcceleration/MaxVelocity/MaxAltitude) invalidate the
+% fix only in the 'gnss-dynamics-limit' scenario (review item SEN-05). The
+% receiver checks kinematic acceleration from 10 Hz velocity differences.
+Sensor.GPS.EnforceDynamicsLimits = strcmp(Sensor.Scenario,'gnss-dynamics-limit');
 % RocketPy exports z using its documented sea-level elevation convention.
 % Select false only for a source explicitly supplied as ellipsoid height.
 Sensor.GPS.SourceAltitudeIsMSL = true;
 Sensor.GPS.GeoidSeparation = NaN; % [m], configured after LLA0 is imported
 % A finite innovation gate requires consistent IMU/filter covariance and a
-% recovery policy. The current stressed IMU makes a strict nominal gate lose
+% recovery policy. The former (ADXL375) stressed IMU made a strict nominal gate lose
 % GNSS aiding after launch, so enable it explicitly in an outlier scenario.
 Sensor.GPS.Navigation.NISLimit = inf; % Optional gate; e.g. 25 in stress tests
 Sensor.GPS.Navigation.LatencyAccelerationSigma = 10; % [m/s^2]

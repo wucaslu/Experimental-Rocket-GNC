@@ -6,8 +6,11 @@ function [vars,sample] = rocketMonteCarloSample(nominal,options,runId)
 % MATLAB's global rng. No persistent state or saved-model changes are used.
 % Airbrake/CdLookup/MEKF calibration remain nominal. AxialDragScale represents
 % unknown axial Cd*A error while ReferenceArea remains geometric; fin/body
-% surface geometry is rebuilt separately. Sensor calibration/noise amplitudes
-% remain fixed; only existing random seeds are optionally renewed.
+% surface geometry is rebuilt separately. Sensor noise amplitudes remain
+% fixed and their seeds are optionally renewed. Sensor systematic errors
+% (bias, scale factor, non-orthogonality, mounting rotation, gyro
+% g-sensitivity, barometer bias) are drawn around the active
+% SensorErrorProfile when u.SensorSystematicRelative > 0.
 stream=RandStream('Threefry','Seed',options.Seed);
 stream.Substream=runId;
 u=options.Uncertainty;
@@ -141,6 +144,39 @@ if options.RandomizeNoiseSeeds
     vars.Sensor.GPS.Seed=seeds(31:40);
 else
     sample.NoiseSeeds=zeros(0,1);
+end
+% Sensor systematic errors (review item SEN-18, phase 1): zero-mean draws
+% whose standard deviation is the profile's deterministic magnitude times
+% u.SensorSystematicRelative. They come last in the stream, so every earlier
+% draw is unchanged. Gyroscope and accelerometer share one board-rotation draw
+% (one BMI088 package); the magnetometer is mounted separately.
+sample.SensorErrors=struct();
+if isfield(u,'SensorSystematicRelative') && u.SensorSystematicRelative>0 && ...
+        isfield(nominal.Sensor,'ImuBoardRotation')
+    scale=u.SensorSystematicRelative;
+    draw=@(value) normal(stream,scale*abs(value),distribution);
+    board=draw(nominal.Sensor.ImuBoardRotation);
+    sensorNames={'Gyro','Acc','Mag'};
+    for k=1:numel(sensorNames)
+        e=nominal.Sensor.(sensorNames{k}).Error;
+        e.Bias=draw(e.Bias);
+        e.ScaleFactor=draw(e.ScaleFactor);
+        e.NonOrthogonality=draw(e.NonOrthogonality);
+        e.PackageRotation=draw(e.PackageRotation);
+        if strcmp(sensorNames{k},'Mag')
+            e.MountingRotation=e.PackageRotation;
+        else
+            e.MountingRotation=board+e.PackageRotation;
+        end
+        if isfield(e,'GSensitivity'),e.GSensitivity=draw(e.GSensitivity);end
+        vars.Sensor.(sensorNames{k}).Error=e;
+        vars.Sensor.(sensorNames{k})=sensorBuildErrors(vars.Sensor.(sensorNames{k}));
+        sample.SensorErrors.(sensorNames{k})=e;
+    end
+    vars.Sensor.ImuBoardRotation=board;
+    sample.SensorErrors.ImuBoardRotation=board;
+    vars.Sensor.Baro.Bias=draw(nominal.Sensor.Baro.Bias);
+    sample.SensorErrors.BaroBias=vars.Sensor.Baro.Bias;
 end
 vars.GNSSConfig=vars.Sensor.GPS;
 vars.GNSSInitialState=gnssPositionInitialize(vars.LLA0,vars.GNSSConfig);

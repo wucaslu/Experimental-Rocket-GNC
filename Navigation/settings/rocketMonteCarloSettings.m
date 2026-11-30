@@ -21,7 +21,7 @@ options.SaveSimulations=false; % full SimulationOutput is large; manifest always
 options.MakePlots=true;
 options.FigureVisible='on'; % analysis wrapper: visible charts or 'off' for batch export
 options.SimulationMode='accelerator'; % use 'normal' to debug; fast restart stays off
-options.RandomizeNoiseSeeds=true; % existing noise levels/calibration stay fixed
+options.RandomizeNoiseSeeds=true; % noise levels stay fixed; see u.SensorSystematicRelative
 options.TargetToleranceM=10;
 options.ControlEnabled=[]; % [] retains nominal initialization setting
 options.TargetApogeeAGL=[];
@@ -74,5 +74,9 @@ u.NavVelocityNEDMps=[.1;.1;.1];
 u.NavAttitudeRad=deg2rad([1;1;2]);
 u.NavGyroBiasRadps=.005*ones(3,1);
 u.NavAccelBiasMps2=.05*ones(3,1);
+% Sensor systematic errors: each bias, scale factor, non-orthogonality,
+% mounting rotation and g-sensitivity term is drawn with sigma = this factor
+% times its SensorErrorProfile magnitude (0 keeps the deterministic profile).
+u.SensorSystematicRelative=1;
 options.Uncertainty=u;
 end

@@ -7,6 +7,7 @@ Backlog from the gated subsystem review of `Navigation/RocketPlant/NavigationRoc
 - Reference: RocketPy 1.13.0 (installed in `.rp-env`).
 - The review itself changed nothing. A fix phase started 2026-11-30, one subsystem at a time, each change approved first. Fixed items say so in the overview and in their section.
 - Fix phase, Sensors batch A (2026-11-30): SEN-01, SEN-07, SEN-08 (relabel), SEN-09, SEN-10 (units), SEN-11 (documented), SEN-13. Models after it: NavigationRocketPlant ModelVersion 1.489, SHA-256 `657d033089b3c4df402153642690a09a4952c5c11e6b6c2c472b91a234f73959`; Navigation.slx 1.408, SHA-256 `ca4ddbb8744f1b28079d1f70a767e09717db2d1875664792e1911783ade26b47`.
+- Fix phase, Sensors batch B (2026-11-30): SEN-02, SEN-03, SEN-04, SEN-05, SEN-14 (BMI088 accelerometer), SEN-15, SEN-18 phase 1, SEN-20 (also completes SEN-08), SEN-22 settings part. Models after it: NavigationRocketPlant 1.490, SHA-256 `5e71505d7e81697cdbd585ed5ae70de91b856b07ee5a0f8961fbefa9918e8188`; Navigation.slx 1.409, SHA-256 `ca6fa2b9fcd40a50eb60330dd468f889e35fbd2860b198028e4c1d343114ef7a`. **All earlier Navigation/Control numbers in this file were produced with the ADXL375 stressed IMU and are superseded for the default configuration.**
 
 | Subsystem | Review status |
 |---|---|
@@ -38,27 +39,27 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | ENV-11 | Low | Cleanup | Duplicated plant code in blocks; dead and commented-out blocks; unconnected inputs not reported | Enviroment |
 | ENV-12 | Low | Gap | Descent, recovery and landing not verified | Integration |
 | SEN-01 | Medium | Defect | IMU nonlinearity term `(k·u)²` is dimensionally inconsistent — **fixed 2026-11-30** | Sensors |
-| SEN-02 | Medium | Provenance | Gyro rate random walk 1e-3 rad/s/√s is orders of magnitude above typical MEMS | Sensors |
-| SEN-03 | Medium | Provenance | Accel bias value (0.1 mg) contradicts its comment (±400 mg) | Sensors |
-| SEN-04 | Medium | Decision | "Stressed" uncalibrated IMU errors: 10.2% accel scale factor, multi-degree misalignment | Sensors / Navigation |
-| SEN-05 | Medium | Suspected | GNSS dynamics limit (4 g) not enforced; fix stays valid through the ≈17 g boost | Sensors |
+| SEN-02 | Medium | Provenance | Gyro rate random walk 1e-3 rad/s/√s is orders of magnitude above typical MEMS — **interim 3e-6 set 2026-11-30**; Allan data open (VAL-01) | Sensors |
+| SEN-03 | Medium | Provenance | Accel bias value (0.1 mg) contradicts its comment (±400 mg) — **fixed 2026-11-30** (per profile: 20 mg / 2 mg, BMI088) | Sensors |
+| SEN-04 | Medium | Decision | "Stressed" uncalibrated IMU errors: 10.2% accel scale factor, multi-degree misalignment — **fixed 2026-11-30** (`SensorErrorProfile`, default stressed) | Sensors / Navigation |
+| SEN-05 | Medium | Suspected | GNSS dynamics limit (4 g) not enforced; fix stays valid through the ≈17 g boost — **scenario added 2026-11-30**; nominal unchanged by decision | Sensors |
 | SEN-06 | Medium | Gap | Barometer sees ideal static pressure at O: no port position, dynamic, transonic or thermal effects | Sensors |
 | SEN-07 | Low | Defect | Barometer saturation block is commented through (no 10–1200 mbar clamp) — **fixed 2026-11-30** | Sensors |
-| SEN-08 | Low | Defect (doc) | Misalignment angles mislabelled: real rotation is √3 × the setting, plus a first-order scale distortion — **labels fixed 2026-11-30**; geometry model open (SEN-20) | Sensors |
+| SEN-08 | Low | Defect (doc) | Misalignment angles mislabelled: real rotation is √3 × the setting, plus a first-order scale distortion — **labels fixed, then geometry replaced by SEN-20, 2026-11-30** | Sensors |
 | SEN-09 | Low | Approx | Baro LSB 0.007 Pa vs MS5611 output resolution 1 Pa — **fixed 2026-11-30** | Sensors |
 | SEN-10 | Low | Gap | No dropout, invalid flag or timestamp for IMU, baro or mag; `Delay` units differ (samples vs seconds) — **units fixed 2026-11-30**; dropout open (NAV-24) | Sensors |
 | SEN-11 | Low | Approx | IMU point-samples truth (no anti-alias averaging); mag/baro white noise fixed per sample; pink noise flat below 0.05 Hz — **documented 2026-11-30**; modeling open (SEN-16, SEN-18) | Sensors |
 | SEN-12 | Low | Approx | Gyro truth has no Earth rate; IMU at O (no lever arm) | Sensors |
 | SEN-13 | Medium | Gap | No tracked or local checks cover Sensors/GNSS; `gnssPositionStep.m` duplicates block code (without geoid) — **fixed 2026-11-30** (`tests/checkSensors.m`) | Sensors |
-| SEN-14 | Low | Question | Accelerometer choice ADXL375 (49 mg/LSB) vs BMI088's ±24 g accelerometer | Sensors / design |
-| SEN-15 | High* | Enhancement | Gyro sensitivity to acceleration (g-sensitivity) not modeled (*pending datasheet value) | Sensors |
+| SEN-14 | Low | Question | Accelerometer choice ADXL375 (49 mg/LSB) vs BMI088's ±24 g accelerometer — **answered 2026-11-30: BMI088 only; model switched** | Sensors / design |
+| SEN-15 | High | Enhancement | Gyro sensitivity to acceleration (g-sensitivity) not modeled — **implemented 2026-11-30** (0.1 °/s/g max, BMI088 rev 1.3) | Sensors |
 | SEN-16 | Medium | Enhancement | IMU sampling chain: internal rate, digital filter delay, aliasing; output angle/velocity increments | Sensors |
 | SEN-17 | Medium | Enhancement | No motor-vibration environment (accel vibration offset, gyro/accel vibration noise) | Enviroment / Sensors |
-| SEN-18 | Medium | Enhancement | Split bias into per-run turn-on draw + Allan-fitted in-run instability | Sensors / Monte Carlo |
+| SEN-18 | Medium | Enhancement | Split bias into per-run turn-on draw + Allan-fitted in-run instability — **phase 1 (per-run draws) done 2026-11-30**; phase 2 (Gauss–Markov) open | Sensors / Monte Carlo |
 | SEN-19 | Medium | Enhancement | Barometer pneumatic lag (port tube/cavity time constant) | Sensors |
-| SEN-20 | Low | Enhancement | Full IMU geometry calibration model (per-axis SF, non-orthogonality, orthonormal mounting) | Sensors |
+| SEN-20 | Low | Enhancement | Full IMU geometry calibration model (per-axis SF, non-orthogonality, orthonormal mounting) — **implemented 2026-11-30**; tumble-calibration recovery test open | Sensors |
 | SEN-21 | Low | Enhancement | Temperature effects on IMU bias/scale factor and baro compensation residuals | Sensors |
-| SEN-22 | Low | Enhancement | Magnetometer hard iron, soft iron and current-induced fields | Sensors |
+| SEN-22 | Low | Enhancement | Magnetometer hard iron, soft iron and current-induced fields — **hard/soft iron per profile 2026-11-30**; current-induced fields open | Sensors |
 | SEN-23 | Low | Enhancement | GNSS flight dynamics: tracking-loop lag, roll/attitude-driven fades, antenna lever arm | Sensors |
 | SEN-24 | Low | Enhancement | Timing: sample jitter, inter-sensor timestamp skew | Sensors |
 | SEN-25 | Low | Enhancement | Quantize raw ADC counts before calibration, not after | Sensors |
@@ -129,6 +130,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | INT-04 | Medium | Enhancement | Subsystem architecture: interface bus objects, data dictionary with units, per-subsystem harnesses | Integration |
 | INT-05 | Medium | Enhancement | Continuous integration: tracked checks plus golden full-flight references with hashes | Integration |
 | INT-06 | Medium | Enhancement | Processor-in-the-loop for Navigation + Control on the target (float32, timing) | Integration |
+| INT-07 | Medium | Defect (test) | `checkRocketMonteCarlo` golden nominal apogee fails: 1.9e-5 m off before this fix phase; +4.49 m after Sensors batch B | Monte Carlo / tests |
 
 ---
 
@@ -288,6 +290,8 @@ Interpretation: the Navigation baro model is pad-zeroed, so h0 only shapes the p
 
 Verification for every Sensors fix: tracked check `Navigation/tests/checkSensors.m` (65 PASS, 0 FAIL, 7 INFO after batch A; before it, the same check failed S5, S10, S11, S12, S15, S18, S21). Full-flight effect of batch A (IREC, to 100 s): attitude error at burnout 9.13° → 9.21°, burnout velocity error 5.20 → 5.16 m/s, boost velocity RMS 14.20 → 14.11 m/s, apogee altitude error +3.00 → +3.00 m. Raw-signal changes: accelerometer 1-LSB flips on the axial axis only (mean −0.06 m/s² in the boost), gyro 1-LSB flips, barometer 0.29 Pa RMS (new 1 Pa step).
 
+After batch B: `checkSensors` 78 PASS, 0 FAIL, 7 INFO (about 2 min; adds profile P1–P5, geometry S23–S24 and GNSS dynamics-limit F11–F14 checks). Full-flight effect of batch B is in the SEN-04 and SEN-05 status lines.
+
 ### SEN-01 (Medium): IMU nonlinearity term is dimensionally inconsistent
 
 - **Where:** `Sensors/{Gyroscope,Accelerometer,Magnetometer,Barometer}`: `SF2` gain → `Square` → `Add1`. Settings `NLScaleFactor` at `settings/sensorSettings.m:105`, `:162`, `:217`.
@@ -308,12 +312,14 @@ Verification for every Sensors fix: tracked check `Navigation/tests/checkSensors
 - **Evidence (N11, N14):** increment variance matches the setting (ratio 0.997–1.000). Bias after 2000 s: 1.1–2.0e4 °/h in one realization; 1σ is 1.0 °/s after 300 s.
 - **Proposed action:** derive from Allan-variance data of the actual unit, or a justified datasheet value.
 - **Verify:** check N11 plus Allan deviation at long τ.
+- **Status: interim value set 2026-11-30 (your decision).** `Sensor.Gyro.Noise.Brown.Sigma = 3e-6` rad/s/√s (≈37 °/h/√h), labelled as an assumption; `MEKF.sigma_bg` set to the same value (Navigation tuning edit, authorized). The BMI088 datasheet (rev 1.3) gives no bias-stability or random-walk figure, so the 2 °/h pink value is not datasheet-sourced either. Evidence: `checkSensors` N11 (increment variance) and N14 (drift after 2000 s ≈ 33–60 °/h vs 1σ 28 °/h). Open: an Allan fit from bench data (VAL-01).
 
 ### SEN-03 (Medium): accelerometer bias value contradicts its comment
 
 - **Where:** `settings/sensorSettings.m:159` (`Sensor.Acc.Bias = 0.001*sgn3`, i.e. 0.1 mg, with comment "±400 mg").
 - **What:** the comment matches ADXL375's zero-g offset; the value is 4000× smaller. Navigation's initial accel bias σ is 3 m/s² (`rocketPlantMain.m:73`), consistent with the comment, not the value.
 - **Proposed action:** decide the intended post-calibration bias and fix the value or the comment.
+- **Status: fixed 2026-11-30 (your decision: per profile).** Because the accelerometer is now the BMI088 (SEN-14), the rule "stressed = datasheet offset, calibrated = small residual" gives 20 mg (BMI088 zero-g offset, typ) and 2 mg (TCO < 0.2 mg/K over about 10 K) instead of the ADXL375's 400 mg / 49 mg. Evidence: `checkSensors` P2, S17.
 
 ### SEN-04 (Medium): "stressed" uncalibrated IMU configuration
 
@@ -326,6 +332,21 @@ Verification for every Sensors fix: tracked check `Navigation/tests/checkSensors
   - The GNSS comments call this the "current stressed IMU configuration".
 - **Proposed action:** decide whether the nominal case represents a calibrated or uncalibrated IMU; add calibrated and stressed presets, and Monte Carlo dispersion if wanted.
 - **Needs:** your decision (calibration area).
+- **Status: fixed 2026-11-30 (your decision: both profiles, default stressed).** Selector `SensorErrorProfile = 'stressed' | 'calibrated'` read from the calling workspace like `RocketParameterSet` (same ENV-04 caveat: clear it to return to the default); the active value is stored in `Sensor.ErrorProfile` and printed at every initialization. Systematic errors are defined as physical error sets (`Sensor.X.Error`) and turned into block parameters by `settings/sensorBuildErrors.m` (it lives in `settings/` because the models' PostLoadFcn runs `sensorSettings.m` with only `settings/` on the path).
+
+  | Term | Stressed | Calibrated (placeholder) | Source |
+  |---|---|---|---|
+  | Gyro scale factor | ±1 % (per-axis signs) | 0.1 % | BMI088 tolerance ±1 % |
+  | Gyro non-orthogonality | 1 % | 0.1 % | BMI088 cross-axis ±1 % |
+  | Gyro bias | 0.1 °/s (unchanged) | 0.1 °/s | datasheet ±1 °/s is pad-estimated |
+  | Accel scale factor | 1 % | 0.3 % | assumption (no BMI088 figure) |
+  | Accel non-orthogonality | 0.5 % | 0.1 % | BMI088 cross-axis 0.5 % |
+  | Accel bias | 20 mg | 2 mg | SEN-03 |
+  | IMU board rotation (shared) | 1.0° | 0 | assumption |
+  | Package rotation | accel 0.5°, gyro 0 | 0.2° each | BMI088 alignment 0.5° |
+  | Mag hard iron / soft iron / mounting | 1 µT / 1 % / 2.0° | 0.2 µT / 0.2 % / 0.2° | assumptions (SEN-22) |
+
+  Full-flight effect (IREC to 100 s, stressed default, batch A → batch B): attitude error at burnout 9.21° → 2.92°, at apogee 14.48° → 2.96°; burnout velocity error 5.16 → 0.95 m/s; boost velocity RMS 14.11 → 5.30 m/s; apogee altitude error +3.00 → +3.05 m. Calibrated profile: 2.95° / 3.87°, 0.54 m/s, 5.35 m/s, +3.22 m. The MEKF noise (`sigma_a`, `sigma_g`) is still sized for the old ADXL375 errors and is now conservative (NAV follow-up). Evidence: `checkSensors` P1–P5, S18, S24.
 
 ### SEN-05 (Medium): GNSS dynamics limit not enforced
 
@@ -333,6 +354,7 @@ Verification for every Sensors fix: tracked check `Navigation/tests/checkSensors
 - **What:** the MAX-M10S operational limit is ≤4 g, but IREC boost specific force reaches about 17 g. The simulated fix stays valid and fresh throughout the boost, which flatters Navigation during the most dynamic phase. The code comment says a strict gate made Navigation lose GNSS aiding.
 - **Proposed action:** run an enforced-limit scenario as a required case, or document why the nominal case keeps the fix.
 - **Verify:** reason bit 4 is set during the boost; Navigation still behaves.
+- **Status: scenario added 2026-11-30 (your decision: nominal unchanged).** `SensorScenario = 'gnss-dynamics-limit'` sets `Sensor.GPS.EnforceDynamicsLimits = true`; `'nominal'` (default) keeps it false. `checkSensors` F11–F14: no trip at 3 g, every fix invalid with bit 4 at 5 g, first valid fix at window end + Ts + ReacquisitionTime (53.1 s), never tripped in the nominal scenario. Full-flight run (stressed profile): GNSS invalid 50.70–54.18 s (3.5 s), burnout velocity error 23.2 m/s (vs 0.95), maximum position error during the outage 56 m, apogee altitude error unchanged (+3.05 m) because the fix returns before apogee.
 
 ### SEN-06 (Medium): barometer measures ideal static pressure at O
 
@@ -354,6 +376,7 @@ Verification for every Sensors fix: tracked check `Navigation/tests/checkSensors
 - **What:** `OR = I + ε·E_cross`, where `E_cross` is skew([-1,-1,-1]). The actual rotation is ε√3: 4.33° for accel (labelled 2.5°), 1.73° for gyro (1°), 3.46° for mag (2°). The first-order matrix also adds a scale distortion (det−1 = 0.57% for accel).
 - **Proposed action:** normalize the axis (ε/√3) or relabel; use an orthonormal rotation plus a separate non-orthogonality term.
 - **Status: labels fixed 2026-11-30 (option "relabel"; matrices bit-identical, no result change).** The per-axis coefficient is now `eps_*` and `MisalignmentAngle = √3·eps_*` (1.73°, 4.33°, 3.46°); the `E_cross` convention and det−1 = 3ε² are documented. Evidence: `checkSensors` S18. Open: the rotation magnitude itself (SEN-04) and a proper geometry model (SEN-20).
+- **Status update 2026-11-30 (batch B):** superseded by SEN-20. `OR` is now an exact rotation times a symmetric non-orthogonality, and `MisalignmentAngle` is the rotation angle by construction (S18 checks it through the polar decomposition).
 
 ### SEN-09 (Low): barometer quantization
 
@@ -390,6 +413,7 @@ Verification for every Sensors fix: tracked check `Navigation/tests/checkSensors
 ### SEN-14 (Low): accelerometer selection (question)
 
 - **What:** the ADXL375 (±200 g, 48.8 mg/LSB, 5 mg/√Hz) is modeled, but IREC peak specific force is about 17 g, within BMI088's own accelerometer range (±24 g, roughly 0.7 mg/LSB). Confirm which accelerometer flies.
+- **Status: answered and implemented 2026-11-30: the BMI088 accelerometer flies.** Values from BMI088 rev 1.3 Table 4: ±24 g, 1365 LSB/g (0.73 mg/LSB), 160/160/190 µg/√Hz, 0.5 %FS nonlinearity (specified at ±3 g, applied to ±24 g: conservative), 0.5 % cross-axis, 0.5° alignment, 20 mg offset. Pink noise reduced from the ADXL375-era 10 mg to an assumed 0.1 mg; Brown kept at 5 mg/√h because `MEKF.sigma_ba` matches it. Peak specific force in the flight is 17.6 g (25 % margin to ±24 g). Evidence: `checkSensors` S8, S14, N1, N3. Open: parachute/landing shock clipping (SEN-27).
 
 ### SEN-15 to SEN-25: sensor modeling enhancements (theory)
 
@@ -399,6 +423,7 @@ Added 2026-11-30 at your request. These are missing modeling effects, not defect
   - *What:* MEMS gyros output a false rate proportional to specific force. If BMI088's figure is about 0.1 °/s/g (to confirm), the ≈17 g boost adds about 1.7 °/s, likely the largest gyro error in the burn.
   - *Where:* a 3×3 gain from `f_real` into the gyro chain in `Sensors/Gyroscope` (needs a new input from the accelerometer path).
   - *Verify:* constant-acceleration input in the harness; output offset = G·f.
+  - **Status: implemented 2026-11-30.** BMI088 rev 1.3 confirms 0.1 °/s/g (max). Both models: `Sensors/f_real` now also feeds a new `Gyroscope/f_real` inport → Delay (same `Sensor.Gyro.Delay`) → `Sensor.Gyro.GSensitivity·f` → the gyro noise sum (`Add` now four inputs). The 3×3 matrix has each row at the datasheet maximum, same in both profiles. Evidence: `checkSensors` S1 (block law with G·f) and S23 (row norms 0.1 °/s/g); XML diff limited to the new blocks and lines.
 - **SEN-16 (Medium): IMU sampling chain.**
   - *What:* real sensors sample internally at 400–2000 Hz, low-pass filter, then output at 50 Hz. The model point-samples truth every 0.02 s, so it has no filter group delay (a few ms), no aliasing of vibration, and no coning/sculling effects from integrating sampled rates while rolling and wobbling.
   - *Proposed:* run the sensor front end at the internal rate with the datasheet filter, and output angle and velocity increments over each 0.02 s step.
@@ -412,16 +437,19 @@ Added 2026-11-30 at your request. These are missing modeling effects, not defect
   - *What:* a turn-on bias drawn randomly per run (repeatability), plus an in-run instability fitted from Allan variance, using Gauss–Markov processes with physical corner frequencies instead of the fixed-coefficient "pink" filter that goes flat below 0.05 Hz.
   - *Benefit:* replaces the fixed worst-case signs, gives SEN-02 a traceable source, and lets Monte Carlo disperse sensor errors.
   - *Verify:* Allan deviation of simulated static output matches the fitted curve over 0.1–1000 s.
+  - **Status: phase 1 done 2026-11-30.** `rocketMonteCarloSample.m` draws every systematic term (bias, scale factor, non-orthogonality, package and shared board rotation, gyro g-sensitivity, barometer bias) as a zero-mean draw with σ = `u.SensorSystematicRelative` (default 1) × the active profile's magnitude, using the campaign's distribution family. The draws are appended after all existing draws, so earlier samples are unchanged; 0 keeps the deterministic profile. `checkRocketMonteCarlo` asserts dispersion and consistent rebuilding (passes; its later golden-apogee assertion fails for the separate reason in INT-07), and dispersed coupled flights complete without warnings. Open: phase 2 (Gauss–Markov in-run instability from Allan data).
 - **SEN-19 (Medium): barometer pneumatic lag.**
   - *What:* air in the port tube and cavity responds with a time constant τ. Altitude error ≈ vertical speed × τ; at about 300 m/s, τ = 50 ms already gives about 15 m. This adds to the port/transonic error in SEN-06.
   - *Proposed:* first-order (or Helmholtz second-order) filter on pressure, with τ from the port geometry.
   - *Verify:* step and ramp response in the harness.
 - **SEN-20 (Low): full IMU geometry calibration model.** Separate scale factor per axis, a 3-parameter non-orthogonality term, and a separate orthonormal mounting rotation (e.g. from a rotation vector). Replaces `I + ε·E_cross` and fixes SEN-08 properly. *Verify:* recover the injected parameters with a simulated tumble calibration.
+  - **Status: implemented 2026-11-30 (settings only).** `OR = (I + N)·expm(skew(θ))` with symmetric zero-diagonal N, per-axis `ScaleFactor` vectors, `MisalignmentAngle = |θ|`; `E_cross`/`eps_*` removed. Evidence: `checkSensors` S18 and S24 (polar factors equal I + N and the exact rotation to 1e-12). Open: the tumble-calibration recovery test.
 - **SEN-21 (Low): temperature effects.** Bias and scale-factor drift with temperature (electronics self-heating, ascent cooling); MS5611 second-order compensation residuals. *Needs:* a temperature profile and thermal coefficients.
 - **SEN-22 (Low): magnetometer hard and soft iron.**
   - *What:* a constant hard-iron offset, a 3×3 soft-iron matrix, and avionics/pyro current fields.
   - *Size:* the site's horizontal field is about 23.6 µT, so each 1 µT of uncompensated offset is about 2.4° of heading. The current 1 µT bias already gives that.
   - *Verify:* ellipsoid-fit calibration on simulated rotations recovers the injected parameters.
+  - **Status: hard and soft iron added per profile 2026-11-30 (settings only).** Hard iron = `Mag.Error.Bias`; soft iron = per-axis `ScaleFactor` plus symmetric `NonOrthogonality`; chip mounting = its own rotation (not the IMU board's). Values are installation-specific assumptions (see the SEN-04 table). Open: current-induced fields and the ellipsoid-fit recovery test.
 - **SEN-23 (Low): GNSS flight dynamics.**
   - *What:* tracking-loop lag that grows with acceleration and jerk; fades as the rolling rocket points its antenna away (outages tied to roll and attitude); antenna offset from the IMU (at 2 rad/s and 0.5 m: about 1 m/s apparent velocity, 0.5 m position).
   - *Where:* `Sensors/GNSS/GNSS Receiver`, which already supports outage and quality windows; these would become state-driven.
@@ -851,6 +879,12 @@ Requested after the integration review. These are not repeats of the items above
 - **INT-03 (Medium): step-size convergence.** Halve `Rocket.MaxStep` and the fundamental step and confirm apogee, rail exit and Navigation metrics change by less than an agreed tolerance.
 - **INT-04 (Medium): interfaces.** Bus objects and a data dictionary with units and frames on every subsystem boundary; subsystem references with test harnesses, which make per-subsystem checks easier.
 - **INT-05 (Medium): continuous integration.** Run the tracked checks plus the golden RocketPy comparisons (references stored with hashes) on every commit.
+- **INT-07 (Medium): stale Monte Carlo golden value (found 2026-11-30).**
+  - *What:* `tests/checkRocketMonteCarlo.m:52` asserts the zero-uncertainty Calisto nominal apogee equals 3504.80886738915 m within 1e-5 m.
+  - *Evidence:* clean worktrees of `0eef666` (before the fix phase) and `4b06fe2` (Sensors batch A) both give 3504.80888609 m, so the check already failed by 1.9e-5 m and batch A changed nothing. With Sensors batch B the value is 3509.2996326895 m (+4.49 m): the Calisto airbrake loop runs on Navigation estimates, which now see the BMI088 sensors.
+  - *Also:* in a fresh MATLAB the check needs `rocketPlantMain.m` run first (it calls `rocketMotorPrepare` from `functions/aux_Motor`, which it does not add to the path).
+  - *Proposed action:* preferred: make the check fly the plain nominal model itself and require the zero-uncertainty Monte Carlo run to match it (tests the wrapper's equivalence without a hard-coded number; about 40 s more). Alternative: update the golden value to the batch B result with a looser tolerance (e.g. 1 mm). Keep a separate provenance-tracked regression baseline for unintended model changes (PA-11, INT-05).
+  - *Status:* deferred 2026-11-30 at your request; the check still fails at line 52. The later stages of the check were verified separately with a scratch copy that only reports the golden value: two dispersed campaigns (apogees 3471.7 and 3685.4 m), the pre-apogee censoring case and a full recovery flight (landing range 710.2 m), all with zero warnings or failures; the nominal value 3509.2996326895 m reproduces exactly.
 - **INT-06 (Medium): processor-in-the-loop.** Navigation + Control on the ESP32 with recorded sensor streams, for float32 and timing verification.
 
 ---
@@ -870,7 +904,7 @@ Requested after the integration review. These are not repeats of the items above
 1. **Momentum model** for GNC truth (ENV-01).
 2. **Test fixture edit** (ENV-02).
 3. **Where to persist** evidence and scripts in the repo (ENV-03). SEN-13 resolved 2026-11-30: Sensors checks live in `Navigation/tests/checkSensors.m`.
-4. **Sensor error intent:** calibrated vs stressed IMU (SEN-04); intended accel bias (SEN-03); gyro random walk source (SEN-02); GNSS dynamics gate (SEN-05).
+4. ~~**Sensor error intent:** calibrated vs stressed IMU (SEN-04); intended accel bias (SEN-03); gyro random walk source (SEN-02); GNSS dynamics gate (SEN-05).~~ Decided and implemented 2026-11-30 (Sensors batch B). Still open: real calibration and Allan data (VAL-01).
 5. ~~**Authorization** to correct the nonlinearity law (SEN-01) and the barometer saturation (SEN-07).~~ Granted and done 2026-11-30 (Sensors batch A).
 6. **Which enhancements to pursue** (SEN-15 to SEN-25, ENV-13 to ENV-16), and whether real sensor logs can be recorded (VAL-01).
 7. **Navigation consistency strategy:** add error states (accelerometer scale factor/misalignment, magnetometer bias, GNSS Gauss–Markov) or inflate noise; launch detection instead of the truth ignition time; intent of the accelerometer-tilt branch; barometer noise retuning (NAV-07 to NAV-11).

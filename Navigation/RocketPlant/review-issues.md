@@ -9,9 +9,14 @@ Backlog from the gated subsystem review of `Navigation/RocketPlant/NavigationRoc
 
 | Subsystem | Review status |
 |---|---|
-| Enviroment | Manually approved 2026-11-29; issues below remain open |
-| Sensors | Report delivered 2026-11-29; manual gate pending |
-| Navigation, Control, Actuator, ISA Pressure to Altitude2, Performance Analysis | Not inspected |
+| Enviroment | Manually approved 2026-11-29; issues remain open |
+| Sensors | Manually approved 2026-11-30; issues remain open |
+| Navigation | Manually approved 2026-11-30; issues remain open |
+| Control | Manually approved 2026-11-30; issues remain open |
+| Actuator | Manually approved 2026-11-30; issues remain open |
+| ISA Pressure to Altitude2 | Reallocated to Enviroment and reviewed as an addendum (2026-11-30; ENV-24, ENV-25); the Enviroment manual approval predates this addendum |
+| Performance Analysis | Manually approved 2026-11-30; issues remain open |
+| Final integration review | Delivered 2026-11-30 (section F) |
 
 Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet confirmed; **Gap** = missing evidence, data or requirement; **Approx** = known modeling approximation, quantified; **Provenance** = parameter not traceable to its stated source; **Cleanup** = maintainability. Every acceptance threshold here is a *proposal*; no requirements document exists in the repository.
 
@@ -45,17 +50,84 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | SEN-12 | Low | Approx | Gyro truth has no Earth rate; IMU at O (no lever arm) | Sensors |
 | SEN-13 | Medium | Gap | No tracked or local checks cover Sensors/GNSS; `gnssPositionStep.m` duplicates block code (without geoid) | Sensors |
 | SEN-14 | Low | Question | Accelerometer choice ADXL375 (49 mg/LSB) vs BMI088's ±24 g accelerometer | Sensors / design |
-| NAV-01 | — | Carry-over | Quaternion and datum conventions at the Navigation input | Navigation |
-| NAV-02 | — | Carry-over | Truth atmosphere (RocketPy's coarse ISA) vs onboard `ISA_model` | Navigation |
-| NAV-03 | — | Carry-over | IGRF degree 3 onboard vs 13 truth | Navigation |
+| SEN-15 | High* | Enhancement | Gyro sensitivity to acceleration (g-sensitivity) not modeled (*pending datasheet value) | Sensors |
+| SEN-16 | Medium | Enhancement | IMU sampling chain: internal rate, digital filter delay, aliasing; output angle/velocity increments | Sensors |
+| SEN-17 | Medium | Enhancement | No motor-vibration environment (accel vibration offset, gyro/accel vibration noise) | Enviroment / Sensors |
+| SEN-18 | Medium | Enhancement | Split bias into per-run turn-on draw + Allan-fitted in-run instability | Sensors / Monte Carlo |
+| SEN-19 | Medium | Enhancement | Barometer pneumatic lag (port tube/cavity time constant) | Sensors |
+| SEN-20 | Low | Enhancement | Full IMU geometry calibration model (per-axis SF, non-orthogonality, orthonormal mounting) | Sensors |
+| SEN-21 | Low | Enhancement | Temperature effects on IMU bias/scale factor and baro compensation residuals | Sensors |
+| SEN-22 | Low | Enhancement | Magnetometer hard iron, soft iron and current-induced fields | Sensors |
+| SEN-23 | Low | Enhancement | GNSS flight dynamics: tracking-loop lag, roll/attitude-driven fades, antenna lever arm | Sensors |
+| SEN-24 | Low | Enhancement | Timing: sample jitter, inter-sensor timestamp skew | Sensors |
+| SEN-25 | Low | Enhancement | Quantize raw ADC counts before calibration, not after | Sensors |
+| VAL-01 | Medium | Gap | No real sensor logs; adopt Allan/PSD from static logs, tumble calibration, filter error-model table | Sensors / Navigation |
+| ENV-13 | Low | Enhancement | Stochastic altitude-dependent turbulence (Dryden or von Kármán) | Enviroment |
+| ENV-14 | Low | Enhancement | Rail-button tip-off at rail exit | Enviroment |
+| ENV-15 | Low | Enhancement | Thrust misalignment/offset with Monte Carlo dispersion | Enviroment / Monte Carlo |
+| ENV-16 | Low | Enhancement | Pitch damping and nonlinear body lift at high angle of attack | Enviroment |
+| NAV-01 | — | Closed | Quaternion and datum conventions consistent with truth (checks C1–C4) | — |
+| NAV-02 | Low | Approx | Baro profile model vs truth atmosphere: ≤6.6 m at s=1; the scale state absorbs it (0.9 m residual) | Navigation |
+| NAV-03 | Medium | Approx | Onboard IGRF degree 3 vs truth degree 13: 2.4° reference-direction error | Navigation |
 | NAV-04 | — | Closed | LLA mapping round trip | — |
-| NAV-05 | — | Carry-over | GNSS R matrix vs reported sigma (ground multipath) | Navigation |
-| NAV-06 | — | Carry-over | Geoid separation removal and use of fix validity/fresh flags | Navigation |
-| CTL-01 | — | Carry-over | Actuator position has no effect on the IREC plant | Control / Actuator |
-| CTL-02 | — | Carry-over | Control consumes raw `f_meas` (10% scale factor, 49 mg LSB) | Control |
-| PA-01 | — | Carry-over | Truth/estimate port order differs between pairs | Performance Analysis |
-| PA-02 | — | Carry-over | "True bias" outputs exclude scale factor, misalignment, nonlinearity, pink noise | Performance Analysis |
-| INT-01 | — | Deferred | Full-flight RocketPy comparison (both momentum modes) | Integration |
+| NAV-05 | — | Closed | GNSS R uses the per-fix reported sigma (incl. multipath) plus a latency term | — |
+| NAV-06 | — | Closed | Geoid separation removed in `LLA to NED`; fresh/valid/age flags honoured | — |
+| NAV-07 | High | Consistency | Attitude error 3–14° with NEES/3 ≈ 1.5–5 (filter overconfident) | Navigation |
+| NAV-08 | High | Consistency | Boost velocity/position overconfident (velocity NEES/3 = 58; ≈15 m/s, ≈16 m peaks) | Navigation / Sensors |
+| NAV-09 | Medium | Separation | Mode switch and initial attitude come from truth (ignition time, `RocketInitialState`) | Navigation / init |
+| NAV-10 | Medium | Defect (dead code) | Accelerometer-tilt update can never execute | Navigation |
+| NAV-11 | Medium | Tuning | Baro NIS 0.035: pressure variance overstated ≈30× | Navigation |
+| NAV-12 | Low | Consistency | GNSS correlated errors fused as white; position NEES/3 ≈ 6 in coast | Navigation |
+| NAV-13 | Low | Approx | First-order Phi and strapdown (end-of-interval DCM, no coning/sculling) | Navigation |
+| NAV-14 | Low | Approx | Constant g0 (0.0153 m/s² off) and no Coriolis/Earth rate in the filter | Navigation |
+| NAV-15 | Low | Approx | Gyro bias frozen in flight (≈1.5 °/s error at landing with current random walk) | Navigation / Sensors |
+| NAV-16 | Low | Gap | No touchdown or stationary re-detection after landing | Navigation |
+| NAV-17 | Medium | Gap | No tracked Navigation checks; `checkBaroScaleIntegration` needs arguments | Navigation |
+| NAV-18 | High | Enhancement | Pre-flight accelerometer calibration (6-position/tumble, temperature) applied before the filter | Sensors / Navigation |
+| NAV-19 | High | Enhancement | Accelerometer scale-factor and misalignment filter states (or consider parameters) | Navigation |
+| NAV-20 | Medium | Enhancement | GNSS Doppler velocity measurement and update | Sensors / Navigation |
+| NAV-21 | Medium | Enhancement | Resolve pad tilt-vs-bias ambiguity: rail attitude measurement, calibrated bias prior | Navigation / init |
+| NAV-22 | Medium | Enhancement | Accelerometer process noise scaled with specific force during the burn | Navigation |
+| NAV-23 | Low | Enhancement | Local (Somigliana) gravity in the stationary accelerometer update | Navigation |
+| ENV-17 | Low | Approx | Ground impact resets velocity with no specific-force impulse, so the IMU never sees touchdown | Enviroment / integration |
+| CTL-01 | High | Gap | IREC has no airbrake drag data: controller disabled and plant ignores deployment, so the active closed loop is untestable | Control / Actuator / Enviroment |
+| CTL-02 | — | Closed | Raw `f_meas` only drives burnout inference; thresholds have wide margin (checks F1–F6) | — |
+| CTL-03 | Low | Approx | Navigation errors dominate apogee prediction early in coast (up to 22 m vs 5.5 m from the model) | Control / Navigation |
+| CTL-04 | Medium | Design | 200 m/s deployment gate makes the 3000 m target unreachable in the Calisto airbrake case; MPC degenerates to full-open (+50.65 m) | Control |
+| CTL-05 | Low | Approx | Guidance prediction is 1-D vertical (no horizontal velocity in drag or Mach) | Control |
+| CTL-06 | Low | Behaviour | Mode 1 (RocketPy law) redeploys and stays fully open during descent | Control |
+| CTL-07 | Medium | Gap | MPC QP path not exercised in closed loop; target-processor timing unverified | Control |
+| CTL-08 | Low | Doc / Cleanup | Comment/code mismatches; unused onboard Cd estimate; one-sample input delay undocumented | Control |
+| CTL-09 | Medium | Gap | No tracked Control checks; integrated airbrake check is local-only and needs the model loaded | Control |
+| ACT-01 | Medium | Gap | Ideal actuator identical to Control's own model: no lag, backlash, load-dependent rate or quantization; robustness to mismatch untested | Actuator / Control |
+| ACT-02 | Medium | Gap | No failure modes (stuck, slow, partial, power loss); a non-finite command stops the simulation instead of a fail-safe | Actuator |
+| ACT-03 | Low | Behaviour | Mode 1 applies 0.02 steps and the below-1500 m reset instantaneously (RocketPy semantics, not physical) | Actuator |
+| ACT-04 | Low | Doc | Block comment says only modes 0/2 are rate-limited; modes 3/4 are too | Actuator |
+| ACT-05 | High | Enhancement | Separate truth-actuator settings from Control's assumptions (mismatch currently blocked by an assertion) | Actuator / Control |
+| ACT-06 | Medium | Enhancement | Servo dynamics: lag/bandwidth, transport delay, resolution, backlash | Actuator |
+| ACT-07 | Medium | Enhancement | Aerodynamic hinge-moment load: torque-speed slowdown and stall | Actuator / Enviroment |
+| ACT-08 | Medium | Enhancement | Position sensor model and use of measured position in Control | Actuator / Control |
+| ACT-09 | Medium | Enhancement | Failure injection (stuck, slow, runaway, brownout, asymmetric flap) and fail-safe policy | Actuator / Enviroment / Control |
+| ACT-10 | Low | Enhancement | Explicit level → servo angle → flap angle → Cd mapping | Actuator / Enviroment |
+| ACT-11 | Medium | Enhancement | Actuator robustness Monte Carlo against an apogee requirement | Integration |
+| ACT-12 | Low | Enhancement | Control-side counterparts: plan from measured position, model delay, avoid infeasible plans, health monitoring | Control |
+| ACT-13 | Low | Enhancement | Restrict mode 1 to comparison runs, or route it through the physical actuator model | Actuator / Control |
+| ENV-24 | Low | Cleanup | `ISA Pressure to Altitude2` (now Enviroment scope) is a closed round trip: it rebuilds the surveyed 1400 m from a pressure computed from it | Enviroment |
+| ENV-25 | Low | Robustness | `ISA Pressure to Altitude2` has no input validation (p ≤ 0, NaN) and is troposphere-only | Enviroment |
+| PA-01 | Medium | Defect | Error sign convention differs: truth − estimate for q/v/p, estimate − truth for biases | Performance Analysis |
+| PA-02 | Medium | Defect (misleading) | Bias errors use the additive bias as reference; accelerometer ranking inverted vs the effective error | Performance Analysis |
+| PA-03 | Medium | Defect (misleading) | `q_error` is a component-wise quaternion difference (≈ half the angle in radians, no physical frame, sign-ambiguous) | Performance Analysis |
+| PA-04 | Medium | Gap | No consistency metrics (±σ, NEES/NIS); covariance is not routed to PA or the Monte Carlo metrics | Performance Analysis |
+| PA-05 | Low | Gap | No phase/event windows in PA; scope outputs include post-landing artifacts | Performance Analysis |
+| PA-06 | Low | Gap | Error outputs feed scopes only (no named log with units); quantitative results depend on external scripts | Performance Analysis |
+| PA-07 | Low | Cleanup | Redundant ZOHs; NEU errors vs NED covariance; units not labelled | Performance Analysis |
+| PA-08 | Low | Suspected | Position truth is the body origin O while Navigation estimates the IMU position; equal only while `IMUOffset = 0` | Performance Analysis / integration |
+| INT-01 | — | Done | Full-flight RocketPy comparisons (IREC both momentum modes, calm and 8 m/s wind; Calisto with and without airbrakes) | Section F |
+| INT-02 | Medium | Separation | Parachute deployment is triggered from truth apogee/height inside Enviroment, not by onboard logic | Integration |
+| INT-03 | Medium | Gap | No step-size convergence study (Ts 0.02 s, RK4 MaxStep 2 ms) for truth or closed loop | Integration |
+| INT-04 | Medium | Enhancement | Subsystem architecture: interface bus objects, data dictionary with units, per-subsystem harnesses | Integration |
+| INT-05 | Medium | Enhancement | Continuous integration: tracked checks plus golden full-flight references with hashes | Integration |
+| INT-06 | Medium | Enhancement | Processor-in-the-loop for Navigation + Control on the target (float32, timing) | Integration |
 
 ---
 
@@ -74,6 +146,10 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 - **Tradeoff:** the burn phase no longer matches RocketPy exactly.
 - **Verify:** rerun the derivative comparison and `checkRocketCenterOfMass`; then compare full flights in both modes (INT-01).
 - **Needs:** your decision.
+- **Integration evidence (section F):**
+  - Calm air: mode 1 matches RocketPy apogee to −0.15 m; mode 0 differs by +0.31 m, with 0.37° maximum nose-direction difference.
+  - 8 m/s wind toward East: mode 1 matches RocketPy to −0.03 m apogee and 0.02°; mode 0 gives +24.7 m apogee, 150 m less upwind weathercock drift at apogee (549 vs 699 m), and up to 6.2° attitude difference (3.6° in the burn).
+  - Severity stays High: the choice matters in wind, which is exactly where GNC is exercised.
 
 ### ENV-02 (Medium): tracked `checkRocketCdControl` fails on a stale fixture
 
@@ -152,9 +228,62 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 
 - **What:** the recovery model differs from RocketPy (documented). Descent, recovery and landing were not exercised. Treat in INT-01.
 
+### ENV-13 to ENV-16 (Low): optional plant enhancements
+
+These are modeling additions, not defects. None of them changes the RocketPy-matching baseline unless enabled.
+
+- **ENV-13, turbulence:** replace or supplement the deterministic gusts (`functions/aux_Rocket/rocketWeatherGust.m`) with stochastic, altitude-dependent turbulence (Dryden or von Kármán, MIL-HDBK-1797 scale lengths and intensities). *Verify:* PSD and variance of the generated wind against the target spectrum.
+- **ENV-14, rail tip-off:** the rail is currently a single axial constraint on travel (`rocketPlantStep.m:42-55`). Modeling the upper and lower buttons separately would let the rocket pitch about the lower button as the upper one leaves the rail. *Verify:* tip-off rate vs closed-form pivot estimate; RocketPy has no equivalent, so this is a deliberate departure.
+- **ENV-15, thrust misalignment:** angular and lateral thrust offsets (RocketPy has `thrust_eccentricity`), dispersed in Monte Carlo. *Verify:* induced moment = offset × thrust; dispersion in landing point and attitude.
+- **ENV-16, high-AoA aerodynamics:** pitch-damping (Cmq) terms beyond the implicit local-velocity damping, and nonlinear body lift (∝ α²) for large angles of attack (e.g. after main deployment or in strong wind). *Verify:* against a reference aero code or wind-tunnel data, which are not available today.
+
 ---
 
-## B. Sensors issues (current subsystem; gate pending)
+### ENV-17 (Low): touchdown has no specific-force impulse
+
+- **Where:** ground contact in `functions/aux_Rocket/rocketPlantStep.m:73-81` and the `Rocket_step` block.
+- **What:** at ground contact the plant sets velocity to zero within one substep. The accelerometer truth (`f_B`) never sees the corresponding deceleration impulse, so Navigation cannot sense touchdown. The full-flight run shows an ≈8 m/s Down velocity error spike at 275 s and attitude drift afterwards (see NAV-16).
+- **Proposed action:** a finite-duration impact model (spring-damper or prescribed deceleration pulse), or exclude the post-landing interval from Navigation metrics.
+
+### Addendum (2026-11-30): `ISA Pressure to Altitude2` reallocated to Enviroment
+
+Originally a separate top-level block that was skipped. At your request it is now treated as part of Enviroment and analysed. The Enviroment manual approval (2026-11-29) predates this addendum.
+
+**Scope and interface:**
+- `NavigationRocketPlant/ISA Pressure to Altitude2`: MATLAB Function `ISA_pressure_to_altitude(p)`, inherited sample time (runs every 0.02 s).
+- Input: `Constant8` = `pressure0` (constant, Ts = inf), set at `rocketPlantMain.m:79` as `ISA_model(0, LLA0(3))`.
+- Output: `h` → `Navigation` inport 8 `h0_m`, used by the MEKF's ISA and baro-scale models.
+- Formula: h = (T0/L)·(1 − (p/p0)^(R·L/g0)), with T0 = 288.15 K, L = 0.0065 K/m, R = 287.05, g0 = 9.80665, p0 = 101325 Pa. This is the exact inverse of `functions/ISA_model.m`, with the same constants.
+- It carries no truth signal; its output is an onboard configuration constant (the surveyed launch altitude).
+
+**Evidence (`isa_block_check.m`, extracted block code, read-only):**
+
+| Check | Result |
+|---|---|
+| Output for the configured input | h0 = 1400.000000000 m = `LLA0(3)` (difference 1.1e-12 m) |
+| Round trip h → `ISA_model` → block, −500 to 15000 m | max error 3.1e-12 m |
+| Pad pressure: truth (RocketPy table) / exact geopotential ISA / `ISA_model` | 85596.73 / 85602.00 / 85598.63 Pa |
+| Block altitude from truth pad pressure / with +50 Pa barometer bias / from exact ISA | 1400.18 / 1395.41 / 1399.68 m |
+| Navigation baro-altitude error from an h0 error (pad-zeroed, s = 1), ±10 m | ∓0.12 / ∓0.35 / ∓0.58 / ∓0.82 m at 500 / 1500 / 2500 / 3500 m AGL |
+| Same, ±50 m | ∓0.58 / ∓1.75 / ∓2.91 / ∓4.08 m |
+| Invalid inputs | p = 0 → 44331 m; p < 0 → complex result; NaN → NaN; Inf → −Inf; p > p0 → negative (valid below sea level) |
+
+Interpretation: the Navigation baro model is pad-zeroed, so h0 only shapes the profile. Realistic h0 errors (a few metres) cost well under 1 m at apogee, and the baro scale state absorbs more in flight. The previously unverified Navigation input `h0_m` is now verified (exactly 1400 m).
+
+### ENV-24 (Low): round-trip block adds no information
+
+- **Where:** `NavigationRocketPlant/ISA Pressure to Altitude2`, `Constant8`, `rocketPlantMain.m:79`.
+- **What:** it converts the surveyed altitude to pressure and back, so its output is always `LLA0(3)`. The "2" suffix suggests a leftover copy; it is also evaluated every 0.02 s for a constant.
+- **Proposed action:** feed `LLA0(3)` (or `Airbrake.LaunchAltitudeMSL`) directly to `h0_m`, or make the intent explicit if a pressure-derived pad altitude is wanted, e.g. from the measured pad-average pressure. In that case document that the +50 Pa barometer bias would move h0 by −4.6 m (negligible per the sensitivity table).
+- **Verify:** the Navigation outputs are unchanged (h0 identical).
+
+### ENV-25 (Low): no input validation
+
+- **What:** p ≤ 0 or non-finite p gives meaningless, complex or infinite altitudes with no error. The formula is troposphere-only (< 11 km).
+- **Impact:** only reachable through misconfiguration, since the input is a constant from initialization.
+- **Proposed action:** assert 0 < p and finite p, and document the range. This disappears if ENV-24 removes the block.
+
+## B. Sensors issues (subsystem approved; issues open)
 
 ### SEN-01 (Medium): IMU nonlinearity term is dimensionally inconsistent
 
@@ -252,20 +381,478 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 
 - **What:** the ADXL375 (±200 g, 48.8 mg/LSB, 5 mg/√Hz) is modeled, but IREC peak specific force is about 17 g, within BMI088's own accelerometer range (±24 g, roughly 0.7 mg/LSB). Confirm which accelerometer flies.
 
+### SEN-15 to SEN-25: sensor modeling enhancements (theory)
+
+Added 2026-11-30 at your request. These are missing modeling effects, not defects in the current implementation. Datasheet values marked "to confirm" are recalled, not checked.
+
+- **SEN-15 (High, pending datasheet): gyro g-sensitivity.**
+  - *What:* MEMS gyros output a false rate proportional to specific force. If BMI088's figure is about 0.1 °/s/g (to confirm), the ≈17 g boost adds about 1.7 °/s, likely the largest gyro error in the burn.
+  - *Where:* a 3×3 gain from `f_real` into the gyro chain in `Sensors/Gyroscope` (needs a new input from the accelerometer path).
+  - *Verify:* constant-acceleration input in the harness; output offset = G·f.
+- **SEN-16 (Medium): IMU sampling chain.**
+  - *What:* real sensors sample internally at 400–2000 Hz, low-pass filter, then output at 50 Hz. The model point-samples truth every 0.02 s, so it has no filter group delay (a few ms), no aliasing of vibration, and no coning/sculling effects from integrating sampled rates while rolling and wobbling.
+  - *Proposed:* run the sensor front end at the internal rate with the datasheet filter, and output angle and velocity increments over each 0.02 s step.
+  - *Tradeoff:* needs a faster plant output rate or sub-step truth; Navigation must accept increments.
+  - *Verify:* coning test (circular wobble) against the analytic coning rate; delay from a step input.
+- **SEN-17 (Medium): motor vibration.**
+  - *What:* combustion and structural vibration during the burn cause a steady accelerometer offset (vibration rectification) and extra gyro/accel noise. The plant has no vibration environment.
+  - *Where:* a burn-phase vibration source in Enviroment (or at the Sensors input) with a specified PSD, plus a rectification coefficient in the accelerometer.
+  - *Needs:* a vibration PSD (motor test data or literature).
+- **SEN-18 (Medium): two-part bias model.**
+  - *What:* a turn-on bias drawn randomly per run (repeatability), plus an in-run instability fitted from Allan variance, using Gauss–Markov processes with physical corner frequencies instead of the fixed-coefficient "pink" filter that goes flat below 0.05 Hz.
+  - *Benefit:* replaces the fixed worst-case signs, gives SEN-02 a traceable source, and lets Monte Carlo disperse sensor errors.
+  - *Verify:* Allan deviation of simulated static output matches the fitted curve over 0.1–1000 s.
+- **SEN-19 (Medium): barometer pneumatic lag.**
+  - *What:* air in the port tube and cavity responds with a time constant τ. Altitude error ≈ vertical speed × τ; at about 300 m/s, τ = 50 ms already gives about 15 m. This adds to the port/transonic error in SEN-06.
+  - *Proposed:* first-order (or Helmholtz second-order) filter on pressure, with τ from the port geometry.
+  - *Verify:* step and ramp response in the harness.
+- **SEN-20 (Low): full IMU geometry calibration model.** Separate scale factor per axis, a 3-parameter non-orthogonality term, and a separate orthonormal mounting rotation (e.g. from a rotation vector). Replaces `I + ε·E_cross` and fixes SEN-08 properly. *Verify:* recover the injected parameters with a simulated tumble calibration.
+- **SEN-21 (Low): temperature effects.** Bias and scale-factor drift with temperature (electronics self-heating, ascent cooling); MS5611 second-order compensation residuals. *Needs:* a temperature profile and thermal coefficients.
+- **SEN-22 (Low): magnetometer hard and soft iron.**
+  - *What:* a constant hard-iron offset, a 3×3 soft-iron matrix, and avionics/pyro current fields.
+  - *Size:* the site's horizontal field is about 23.6 µT, so each 1 µT of uncompensated offset is about 2.4° of heading. The current 1 µT bias already gives that.
+  - *Verify:* ellipsoid-fit calibration on simulated rotations recovers the injected parameters.
+- **SEN-23 (Low): GNSS flight dynamics.**
+  - *What:* tracking-loop lag that grows with acceleration and jerk; fades as the rolling rocket points its antenna away (outages tied to roll and attitude); antenna offset from the IMU (at 2 rad/s and 0.5 m: about 1 m/s apparent velocity, 0.5 m position).
+  - *Where:* `Sensors/GNSS/GNSS Receiver`, which already supports outage and quality windows; these would become state-driven.
+- **SEN-24 (Low): timing.** Sample-time jitter and fixed timestamp skew between IMU, baro and GNSS. At 17 g, a few milliseconds of skew is visible in Navigation. *Verify:* a skew-injection scenario.
+- **SEN-25 (Low): quantization order.** A real sensor rounds raw ADC counts first and applies scale/bias calibration in software afterwards. The model applies the errors first and rounds the corrected value. This matters for the coarse ADXL375 (48.8 mg/LSB).
+
+### VAL-01 (Medium): validation evidence for sensor parameters
+
+- **What:** the repository has no raw sensor logs. `Navigation/flight_data_corrected.csv` is a RocketPy trajectory export (position, velocity, attitude, pressure as truth), not sensor data.
+- **Proposed:**
+  1. Record static bench data and the pad period of a real flight from the actual avionics; fit Allan deviation and PSD per axis (feeds SEN-02, SEN-18).
+  2. Do a multi-orientation tumble calibration to get the realistic residual scale factor and misalignment (feeds SEN-04, SEN-20).
+  3. Write a table of which sensor errors the navigation filter models and which it deliberately ignores (for the Navigation review).
+
+---
+
+## B3. Navigation issues (current subsystem; gate pending)
+
+Evidence comes from isolated checks of the model's embedded filter code (`nav_isolated.m`) and one full-flight whole-model run (`nav_fullsim.m`: default IREC configuration, fixed seeds, a single noise realization). Statistical conclusions from one realization are indicative, not proof.
+
+### NAV-07 (High): attitude estimate inaccurate and overconfident
+
+- **Where:** `Navigation/State Estimation/MEKF` (magnetometer and ZUPT updates); `settings/mekfSettings.m:12`, `:22`.
+- **Evidence:**
+  - Attitude RMS error: 3.4° on the pad, 7.9° boost, 11.2° coast, 7.2–7.6° under parachute.
+  - Error at the end of pad alignment 4.06°; at apogee 14.4°.
+  - Mean attitude NEES/3: 1.45 (pad), 3.7 (boost), 4.7–5.0 (coast and descent). The covariance understates the error by a factor of about 2.2 in σ.
+- **Likely contributors (quantified separately):**
+  - Accelerometer misalignment of 4.33° that a single pad pose cannot separate from tilt (SEN-08).
+  - IGRF degree 3 vs 13 reference: 2.4° (NAV-03).
+  - 1 µT magnetometer bias ≈ 2.4° of heading; magnetometer misalignment 3.46°.
+  - Gyro bias frozen in flight while truth drifts (NAV-15); 1% gyro scale factor at high roll rate.
+  - None of these correlated errors is modeled; magnetometer updates at 50 Hz treat them as white.
+- **Proposed action:** decide the IMU calibration intent first (SEN-04). Then add states or consider-covariance for magnetometer bias/misalignment and the reference-model error, lower the magnetometer update rate or decorrelate its noise, and tune Q/R against NEES across a Monte Carlo set.
+- **Verify:** mean NEES/3 within the χ² band across ≥ 50 Monte Carlo runs; attitude RMS against a requirement still to be defined.
+
+### NAV-08 (High): boost-phase velocity and position overconfident
+
+- **Where:** `mekfSettings.m:13` (`sigma_a`), `:64` (`acc_bias_flight_enabled = false`); MEKF propagation.
+- **Evidence:** during the 50–54 s boost, velocity RMS error is 14.2 m/s (≈15 m/s peak) and position RMS 10.9 m (≈16 m peak). Mean NEES/3 is 58 (velocity) and 49 (position). GNSS NIS spikes to ≈30. GNSS recovers the errors within ≈10 s of burnout.
+- **Root cause:** the 10.2% accelerometer scale factor and misalignment produce errors proportional to specific force (≈17 m/s² at 17 g). The pad-estimated `ba` only absorbs their 1 g value and is frozen in flight; `sigma_a = 1 (m/s)/√s` cannot represent errors of that size.
+- **Proposed action:** after SEN-04, either add accelerometer scale-factor/misalignment states or inflate Q in proportion to |f| during the burn.
+- **Verify:** boost NEES within the band; velocity error at burnout against a requirement.
+
+### NAV-09 (Medium): truth leaks into mode switching and initialization
+
+- **Where:**
+  - `Navigation/State Estimation/Compare To Constant` (clock < `stationaryTime`) drives `zeroUpdate`, `estimate_bias` and `use_acc_tilt`.
+  - `rocketPlantMain.m:57` sets `stationaryTime = Rocket.IgnitionTime` (truth).
+  - `rocketPlantMain.m:61` sets `q0 = RocketInitialState(7:10)` (the true initial attitude).
+- **What:** the filter stops its zero-velocity/position updates exactly at the true ignition time (truth liftoff is 50.34 s). If ignition happened earlier than configured, the zero-position update would fight real motion. A real system needs launch detection from sensors. Starting from the true attitude hides initial-alignment errors, although the 50 s pad alignment then moves the estimate anyway (4.06° at t = 50 s).
+- **Proposed action:** detect launch from measured specific force; initialize attitude from accelerometer/magnetometer leveling or a perturbed truth.
+- **Verify:** scenarios with ignition-time offsets of ±1 s and perturbed initial attitude.
+
+### NAV-10 (Medium): accelerometer-tilt update can never execute
+
+- **Where:** MEKF code (`if use_acc_tilt && ~zeroUpdate ...`); both inputs are wired from the same `Compare To Constant` output (t < `stationaryTime`).
+- **What:** the condition is never true, so `MEKF.sigma_acc_tilt` and `MEKF.acc_gate` have no effect. Under parachute in steady descent, specific force ≈ −gravity, so a gated tilt update could help attitude.
+- **Proposed action:** decide whether a flight-phase tilt update is wanted (with a proper gate), or remove the branch and its settings.
+
+### NAV-11 (Medium): barometer measurement variance overstated
+
+- **Where:** `mekfSettings.m:23`, `:58` (σ_baro_p = 10 Pa plus `baro_scale_pressure_model_sigma` = 30 Pa, i.e. 31.6 Pa).
+- **Evidence:** mean pressure NIS in flight is 0.035 (expected ≈1 if consistent): the variance is ≈30× larger than the actual innovations. The barometer therefore contributes little, and the vertical channel leans on GNSS.
+- **Risk:** during a GNSS outage (not exercised in the run) the vertical channel would be weakly constrained.
+- **Proposed action:** retune using an outage scenario; consider a correlated-error state for the profile mismatch instead of large white noise.
+
+### NAV-12 (Low): GNSS correlated error fused as white
+
+- **What:** the receiver's slow error (τ = 60 s) is fused at 10 Hz as independent. Coast position NEES/3 is 6.0. Mean GNSS NIS in flight is 2.06 (expected 3); 5.1% of fixes exceed the 95% bound. Pad NIS (≈7) is raised by the simultaneous 1 cm zero-position update and one realization of the slow error.
+- **Proposed action:** a first-order Gauss–Markov GNSS error state, or a decimated GNSS update rate.
+
+### NAV-13 (Low): first-order discretization
+
+- **Evidence (P1–P3, S1–S3):**
+  - `Phi = I + F·dt`: the velocity←attitude block is 6.0% off at boost (|f| = 150 m/s², |ω| = 3 rad/s); position←attitude (0.03 m/rad) and position←accel-bias terms are missing.
+  - The strapdown step uses the end-of-interval rotation with point samples: 0.25 m/s and 0.53 m error after 4 s at constant rates, 0.99 m/s and 1.96 m under 2 Hz coning.
+- **Proposed action:** second-order Phi or Van Loan; midpoint/trapezoidal rotation; coning/sculling with increment sensors (SEN-16).
+
+### NAV-14 (Low): simplified gravity and Earth rotation
+
+- **What:** the filter uses g0 = 9.80665 m/s², while truth at the pad is 9.79133 m/s² (0.0153 m/s² difference, ≈0.77 m over 10 s unaided; partly absorbed by `ba` on the pad). Coriolis is ignored by the filter but included in truth (≈0.04 m/s² at 300 m/s).
+- **Proposed action:** Somigliana gravity at the estimated altitude; optional Coriolis term.
+
+### NAV-15 (Low): gyro bias frozen in flight
+
+- **What:** `estimate_bias` is false after `stationaryTime`. With the current truth gyro random walk (SEN-02), the bias error at landing is ≈[−1.5, 0.8, −1.4] °/s. The covariance grows with `sigma_bg`, so this is partly accounted for. The impact shrinks if SEN-02 is corrected.
+
+### NAV-16 (Low): no post-landing handling
+
+- **What:** the filter stays in flight mode after touchdown. Together with ENV-17 this gives an ≈8 m/s velocity error spike and attitude drift after 275 s. Treat the landed phase as out of scope for metrics, or add stationary re-detection.
+
+### NAV-17 (Medium): Navigation test coverage
+
+- **What:** no tracked check covers Navigation. Local-only checks: `checkBaroScaleEstimator` passes 7 of 7 cases; `checkBaroScaleIntegration` passes but needs arguments (the embedded source file, `MEKF`, `GNSSConfig` and an output folder), so it can't be called directly.
+- **Proposed action:** turn `nav_isolated.m` (conventions, Jacobians by finite differences, Phi, strapdown) and a NEES Monte Carlo into tracked checks, plus a no-argument wrapper for `checkBaroScaleIntegration`.
+
+### NAV-18 to NAV-23: accelerometer bias estimation
+
+Added 2026-11-30 at your request, from `acc_bias_study.m`.
+
+**What the estimate absorbs (deterministic error budget from `sensorSettings.m`, m/s²):**
+
+| Flight condition | Additive bias | Scale factor (10.2%) | Misalignment (4.33°) | Total error |
+|---|---|---|---|---|
+| Pad (1 g) | 0.001 | 1.00 axial | 0.45 / 0.40 lateral | [−0.44, 0.38, 1.05] |
+| Boost (≈17 g) | 0.001 | 17.3 | 7.4 / 7.4 | [−8.2, 8.2, 17.5] |
+| Coast (−1.7 g drag) | 0.001 | −1.7 | 0.74 | [0.82, −0.82, −1.73] |
+
+**Evidence:**
+- **Pad estimate at t = 50 s:** [0.049, 0.425, 1.015] vs effective error [−0.441, 0.307, 1.127]. The axial component is captured (scale factor × 1 g plus 0.015 m/s² from using g0). The x-axis 0.49 m/s² went into attitude, because 1 m/s² of horizontal bias equals 5.8° of tilt on a single pose. This explains much of the ≈4° alignment error (NAV-07).
+- **After freezing:** 19.8 m/s² of error is left unmodeled during boost (NAV-08).
+- **Existing in-flight learning experiment** (`MEKF.acc_bias_flight_enabled = true` via a temporary InitFcn override): coast velocity RMS 1.94 → 1.91 m/s, boost velocity NEES/3 58 → 57, coast RMS of |ba − effective error| 1.60 → 1.59 m/s². No meaningful benefit: the error follows specific force, and learning is gated off above 2 g and rate-limited to 0.1 m/s² per second.
+
+**Items:**
+
+- **NAV-18 (High): pre-flight calibration.** A 6-position or tumble calibration of the actual IMU (ideally at several temperatures); correct scale factor, misalignment and bias before the filter, leaving the bias state only the residual. This is the largest single improvement: with a residual scale factor of 0.1–0.5% instead of 10.2%, the boost error drops roughly 20–100×. *Linked:* SEN-04, SEN-20, VAL-01. *Verify:* boost NEES and burnout velocity error with calibrated sensor settings.
+- **NAV-19 (High): scale-factor/misalignment states.**
+  - *What:* add 3 accelerometer scale-factor states, plus 3–6 misalignment states, with priors from datasheet or calibration. Velocity error dynamics gain `−C·diag(f)·δSF` and the misalignment terms.
+  - *Observability:* the boost's specific-force swing (1 g → 17 g → −1.7 g) with GNSS and barometer makes the axial scale factor observable. If observability is weak, carry them as consider (Schmidt–Kalman) parameters instead, which keeps the covariance consistent.
+  - *Verify:* observability Gramian or covariance reduction over the boost; NEES over a Monte Carlo set.
+- **NAV-20 (Medium): GNSS Doppler velocity.** The MAX-M10S provides velocity (about 0.05 m/s), but the Sensors model does not output it (`sensorSettings.m` keeps velocity settings as legacy). A velocity update sees accelerometer errors after one integration instead of two, so bias/scale learning is much faster. Requires a Sensors output plus an MEKF update; check the receiver's dynamics limits (SEN-05).
+- **NAV-21 (Medium): pad tilt-vs-bias ambiguity.**
+  - Use the surveyed rail elevation and heading as an attitude measurement on the pad, which makes horizontal bias observable.
+  - Replace the 3 m/s² initial bias σ (`rocketPlantMain.m:73`) with a calibration-based value (e.g. ≈0.05 m/s² after calibration).
+  - *Verify:* alignment error at t = 50 s and bias estimate vs effective error.
+- **NAV-22 (Medium): honest covariance with unmodeled errors.** Scale accelerometer process noise with |f| during the burn, e.g. σ² ∝ (k·|f|)², with k equal to the residual scale-factor uncertainty. This fixes the overconfident boost NEES even when errors are not estimated. *Where:* MEKF `Qc(4:6,4:6)`; settings `sigma_a`. *Verify:* boost NEES within the χ² band.
+- **NAV-23 (Low): local gravity in the stationary update.** Use Somigliana gravity at the pad instead of g0 = 9.80665 in `ZeroUpdateKalmanFilter`, removing the 0.015 m/s² absorbed into the vertical bias. Together with NAV-14.
+- **Also relevant:** bias process modeling (per-run turn-on draw, Allan-fitted Gauss–Markov instability, temperature) in SEN-18/SEN-21; the evaluation reference in PA-02.
+
+---
+
+## B4. Control issues (current subsystem; gate pending)
+
+Evidence comes from isolated checks of the model's embedded Control code (`ctl_isolated.m`) and closed-loop whole-model runs (`ctl_closedloop.m`: active IREC default; Calisto `rocketpy-airbrakes` with brakes disabled, mode 4 MPC, and mode 1 RocketPy law; 120 s each; fixed seeds).
+
+### CTL-01 (High): no airbrake authority in the active IREC configuration
+
+- **Where:**
+  - `settings/airbrakeSettings.m:24` (`Airbrake.Enabled=0` for IREC).
+  - `settings/rocketCdLookupSettings.m:127-142` (`irec-nominal`: a level-independent Cd table, and `Rocket.UseCdLookup=0`).
+  - `rocketPlantAerodynamics.m:29-31` (the plant ignores Cd commands when `UseCdLookup=0`).
+- **Evidence:**
+  - IREC default run: command and actuator are 0 throughout; apogee 3487.96 m AGL (the 3000 m target is not pursued).
+  - Isolated check M8: the IREC table gives identical minimum and maximum reachable apogees (2984 m from the test state), so the MPC has no authority and would only saturate.
+- **Proposed action:** obtain IREC airbrake drag data (CFD, wind tunnel or flight), add an IREC incremental Cd table, then enable and tune. Until then the IREC closed loop cannot be verified.
+
+### CTL-03 (Low): Navigation errors dominate apogee prediction early in coast
+
+- **Evidence (check P1–P3, IREC truth apogee 3487.96 m):**
+
+  | t [s] | flight-path angle | 1-D onboard model, truth input | same, Navigation input | 2-D model, truth input |
+  |---|---|---|---|---|
+  | 55 | 83.8° | +5.5 m | +10.3 m | −3.2 m |
+  | 58 | 83.1° | +2.6 m | −22.1 m | −2.8 m |
+  | 66 | 78.5° | −0.2 m | −14.9 m | −1.6 m |
+  | 74 | 49.1° | −0.3 m | −0.2 m | −0.4 m |
+
+  In the Calisto closed loop, the minimum-peak prediction at gate opening was 3043.3 m vs 3050.65 m realized (−7.4 m).
+- **Linked:** NAV-08 (boost/early-coast velocity error).
+
+### CTL-04 (Medium): deployment gate makes the target unreachable
+
+- **Where:** `Control/Flight_enable` (gate requires `v_up < Airbrake.MaxUpVelocity` for every mode except 1); `settings/airbrakeSettings.m:34` (200 m/s; the comment says "modes 0/2/3" but the gate also applies to mode 4).
+- **Evidence (Calisto `rocketpy-airbrakes`, target 3000 m AGL):**
+
+  | Variant | Apogee AGL | Error | First deployment |
+  |---|---|---|---|
+  | Brakes disabled | 3305.04 m | +305.04 m | — |
+  | Mode 4 MPC (scenario default) | 3050.65 m | +50.65 m | 58.10 s (v_up = 200 m/s, 1652 m AGL) |
+  | Mode 1 RocketPy law | 2999.69 m | −0.31 m | 57.40 s (1500 m AGL, v ≈ 212 m/s) |
+
+  All 154 MPC updates returned status 3 ("target below envelope → open at the maximum rate"); no QP was solved in flight. Mode 1 is not target-seeking, so its near-zero error is coincidental for this vehicle.
+- **Proposed action:** confirm whether 200 m/s is a real structural/aerodynamic limit. If it is, set the target to what is reachable (≥ ≈3050 m for Calisto) or include the gate in the MPC's reachability. If not, lower or remove the gate for mode 4. Fix the settings comment either way.
+- **Verify:** closed-loop apogee error and the MPC status histogram (status 1 should appear).
+
+### CTL-05 (Low): 1-D vertical guidance model
+
+- **Where:** `Airbrake_guidance` (`coastAcceleration`, `mpcAcceleration`, `mpcCd`): drag ∝ v_up·|v_up| and Mach = |v_up|/a, with no horizontal velocity.
+- **Evidence:** ≤ 5.5 m apogee error with truth inputs on the IREC coast (CTL-03 table). A 2-D model with the same parameters gives ≤ 3.2 m. The float32 MPC prediction matches a double-precision ODE of the same model to 0.004 m (M9).
+- **Proposed action:** include horizontal speed (or the flight-path angle) in drag and Mach; small cost.
+
+### CTL-06 (Low): mode 1 stays deployed during descent
+
+- **What:** the RocketPy law (`0.1·v + 0.01·v_prev²`) has no post-apogee stop. In the model it retracts briefly at apogee and then reopens fully for the rest of the descent (55 s at full deployment). RocketPy's example terminates at apogee, so it never shows this.
+- **Proposed action:** if mode 1 is kept for comparison only, document this; for flight use, add the stop latch the other modes have.
+
+### CTL-07 (Medium): MPC solver path and timing not verified in flight conditions
+
+- **Evidence:**
+  - Grid check (36 coast states, Calisto table): commands within [0, 1]; |Δ| ≤ 0.02 per 0.1 s; exit flag 1 on every solve; ≤ 8 QP iterations (budget 80); KKT ≤ 5.9e-5; violation ≤ 2.4e-6.
+  - Only 2 of 36 states used the QP (status 1); the rest were saturated (16 deploy, 18 retract).
+  - MATLAB call time: median 5.7 ms, maximum 250 ms (includes first-call overhead). Timing on the ESP32-S3 target is not verified.
+- **Proposed action:** a reachable-target scenario that exercises status 1 in closed loop; processor-in-the-loop timing.
+
+### CTL-08 (Low): documentation and cleanup
+
+- **What:**
+  - The `MaxUpVelocity` comment says modes 0/2/3 but the gate also applies to mode 4 (CTL-04).
+  - The `inlineMPC` header says it uses "the code-generating MPC Toolbox solver", but the code uses its own active-set QP (`mpcActiveSetQP`).
+  - `Control/Cd LookUp Table` output is terminated (`Onboard_Cd_estimate`), so its result is unused.
+  - All Control inputs pass through one-sample Unit Delays (0.02 s), adding latency on top of the 10 Hz update; this isn't documented.
+
+### CTL-09 (Medium): Control test coverage
+
+- **What:** no tracked check covers Control logic.
+  - Local-only results this session: `checkAirbrakeLQR`, `checkAirbrakeMPCState`, `checkRocketAirbrake`, `checkRocketAirbrakesCd`, `checkRocketPyAirbrake`, `checkRocketPyExactAirbrake` and `checkCanarioCd` PASS.
+  - `checkRocketAirbrakeSimulation` refuses to run unless the model is already loaded. Run that way, it FAILS: "Cd table must be selected on every sample" (`checkRocketAirbrakeSimulation.m:108-110`). The check runs the current default configuration (IREC), where `Rocket.UseCdLookup=0`, so the plant's table-active flag (`cdInfo(3)`) is 0. The check predates the IREC default, as with ENV-02; it should select the Calisto airbrake configuration explicitly.
+- **Proposed action:** make `ctl_isolated.m` (RocketPy-law equivalence, gate sequence, MPC constraints) a tracked check.
+
+---
+
+## B5. Actuator issues (current subsystem; gate pending)
+
+The Actuator is one MATLAB Function (`Actuator/Airbrake_deployment`) with a Unit Delay (`Actuator_deployment_state`, X0 = `AirbrakeInitialState(1)` = 0, retracted), at `Airbrake.Ts` = 0.02 s.
+- Mode 1: position = clamp(command, 0, 1).
+- All other modes: position moves toward the command at `MaxLevelRate` (0.2 /s for IREC and the Calisto airbrake scenario, i.e. 0.004 per tick), clamped to [0, 1].
+
+Evidence comes from `act_checks.m` (isolated block code plus the closed-loop logs from the Control review): 14 PASS.
+- 0→1 takes exactly 5 s.
+- Mode 1 position equals the command exactly.
+- In the mode-4 run, the logged position equals the rate-limit law applied to the logged command (difference 0).
+- The IREC actuator is identically zero.
+- RocketPy's `AirBrakes.deployment_level` setter (`air_brakes.py:121-137`) also clamps to [0, 1] instantaneously, so mode 1 matches RocketPy's semantics.
+- Control's `Guidance_enabled/desired` output resets to 0 when the gate closes, so the brakes retract after the descent stop.
+
+### ACT-01 (Medium): ideal actuator, identical to Control's own model
+
+- **Where:** `Actuator/Airbrake_deployment`; `Control/Control Law/Guidance_diagnostics` (proxy law); both use `Airbrake.MaxLevelRate` and `Airbrake.Ts`.
+- **What:** the truth actuator is a pure rate limit with the same rate and initial value as the controller's internal proxy, so the proxy equals the true position exactly. There is no servo lag or bandwidth, deadband/backlash, position quantization (servo steps), aerodynamic hinge-moment dependence of speed, or position feedback. Controller robustness to any actuator mismatch is therefore untested. Mean |command − position| in the mode-4 run was 0.021.
+- **Proposed action:** give the truth actuator its own parameters (rate, first-order lag, backlash, load-dependent rate), separate from Control's assumptions; run mismatch cases (e.g. ±30% rate, 50 ms lag).
+- **Verify:** apogee error and MPC status with mismatched actuators.
+
+### ACT-02 (Medium): no failure behaviour
+
+- **What:** no stuck-at, slow-slew, partial-deployment or power-loss modes. A non-finite command triggers `assert` and stops the simulation (check A6) instead of a fail-safe (hold or retract).
+- **Proposed action:** failure-injection parameters (stuck at level x after time t; rate scale) and a defined fail-safe for invalid commands.
+- **Verify:** closed-loop runs with each failure; apogee and recovery safety.
+
+### ACT-03 (Low): mode 1 is instantaneous
+
+- **What:** mode 1 jumps 0.02 at each 10 Hz update and resets to zero instantly below 1500 m AGL. This matches RocketPy's direct deployment semantics and is fine for comparison, but it is not physically realizable.
+
+### ACT-04 (Low): comment mismatch
+
+- **What:** the block header says only "retained modes 0/2" use the slew; modes 3 and 4 also take that branch.
+
+### ACT-05 to ACT-13: actuator modeling enhancements
+
+Added 2026-11-30 at your request. These are enhancements, not defects. Suggested order: ACT-05 → ACT-06 (with ACT-10) → ACT-08 → ACT-09 → ACT-07 (once hinge-moment data exists) → ACT-11.
+
+- **ACT-05 (High): separate truth-actuator settings.**
+  - *What:* `Actuator/Airbrake_deployment` and Control's proxy both use `Airbrake.MaxLevelRate`. `Control/Control Law/Guidance_diagnostics` asserts the rate equals the MPC rate (`Airbrake:InconsistentActuatorSettings`), so a mismatched actuator can't be configured without editing the model.
+  - *Proposed:* a separate `Actuator` settings struct (rate, lag, backlash, failure parameters) read only by the Actuator block; `Airbrake.*` remains the controller's nominal assumption.
+  - *Verify:* a mismatched run completes without tripping the assertion.
+- **ACT-06 (Medium): servo dynamics.**
+  - *What:* speed limit plus first- or second-order response (bandwidth, damping) identified from bench step tests; command transport delay (servo PWM refresh ≈ 50 Hz plus bus latency); position resolution (PWM or encoder steps); linkage backlash/deadband.
+  - *Verify:* step and ramp responses vs bench data; closed-loop apogee sensitivity.
+- **ACT-07 (Medium): aerodynamic load, slowdown and stall.**
+  - *What:* deployment happens near maximum dynamic pressure (≈25–30 kPa after the gate opens). Hinge moment ≈ q × flap area × chord × C_h(deflection, Mach). Use the servo torque-speed curve: speed ≈ no-load speed × (1 − load/stall torque), with stall when load exceeds stall torque. A servo that can't open early in coast gives a higher real apogee than simulated.
+  - *Needs:* hinge-moment coefficients (CFD or wind tunnel) and the servo datasheet.
+- **ACT-08 (Medium): position sensing and feedback.**
+  - *What:* model a position sensor (potentiometer or encoder, with noise and resolution). Control uses the measured position, or compares it with its proxy and flags divergence as a fault.
+  - *Benefit:* stall and failure detection; the MPC plans from the true starting position.
+- **ACT-09 (Medium): failure injection and fail-safe.**
+  - *Failures:* stuck at a level from time t; slow (rate scaled); runaway to full open; brownout or reset (position unknown, possibly back-driven closed by aero load); one of several flaps failing (asymmetric). The asymmetric case also needs an Enviroment pitch/yaw moment from airbrake forces, which is currently axial drag only.
+  - *Fail-safe:* defined policy (retract or hold on invalid command, watchdog, loss of Navigation), replacing the `assert` with that behaviour plus a fault flag.
+  - *Verify:* one closed-loop run per failure; apogee and recovery safety (e.g. brakes jammed open under parachute).
+- **ACT-10 (Low): explicit deployment mapping.** Make level → servo angle → flap angle → Cd table explicit, so linkage nonlinearity, resolution and backlash enter where they physically occur.
+- **ACT-11 (Medium): robustness Monte Carlo.** Disperse actuator rate ±30%, lag 0–100 ms, backlash 0–2%, stall threshold and failure timing, together with Sensors and Navigation dispersions. Report the apogee error distribution against a requirement still to be defined (e.g. |error| ≤ 25 m at 95%).
+- **ACT-12 (Low): Control-side counterparts.** Plan from the measured position and include a known actuator delay in the MPC prediction; prevent the optimizer from planning moves the actuator can't make when saturated or stalled; monitor actuator health (commanded vs measured). Treat with the Control backlog (CTL-04, CTL-07).
+- **ACT-13 (Low): mode 1 labelling.** Mode 1's instant jumps are correct for RocketPy comparison but non-physical. Restrict it to comparison runs, or route it through the physical actuator model when used as a candidate flight law.
+
+---
+
+## B6. Performance Analysis issues (current subsystem; gate pending)
+
+`Performance Analysis` has no MATLAB Function blocks: five `Sum` blocks, three ZOHs (truth q/v/p), and a Mux/Demux that writes `AirbrakeControl` (12 columns: Control diagnostics 1–10, actuator position 11, Cd-active flag 12; consistent with `rocketMonteCarloMetrics.m:53` and the example scripts). The five error outputs feed top-level scopes only. The quantitative pipeline is external: `rocketMonteCarloMetrics.m` turns on scope logging (`MC_Attitude` etc.) through `SimulationInput` and computes its own metrics.
+
+Evidence from `pa_check.m` (whole-model default run, 350 s, temporary logging only): 13 checks; outputs equal the stated subtractions exactly and truth/estimate samples share identical time vectors.
+
+### PA-01 (Medium): inconsistent sign convention
+
+- **Where:** `Performance Analysis/Subtract`, `Subtract1`, `Subtract2` (truth − estimate) vs `Subtract3`, `Subtract4` (estimate − truth); top-level wiring ports 1/2, 3/4, 5/6 vs 7/8, 9/10.
+- **Evidence:** E1–E5, all differences exactly 0.
+- **Proposed action:** one convention (e.g. estimate − truth everywhere), stated in output names and units.
+
+### PA-02 (Medium): bias errors use an incomplete reference
+
+- **Where:** `Subtract3`/`Subtract4` with Sensors `gyro_bias`/`acc_bias` (constant bias plus random walk only).
+- **Evidence:** at t = 50 s, `ba_error` = [0.047, 0.415, 1.002] m/s². Against the effective accelerometer error (measured − true specific force, 1 s mean), the estimate is off by [0.467, 0.134, 0.007] m/s², so the ranking across axes is inverted. Coast RMS: 1.09 (PA) vs 1.61 m/s² (effective).
+- **Proposed action:** compare the bias estimate with the effective error (or with total error states once NAV-19 exists); keep the additive-bias plot only as a labelled diagnostic.
+
+### PA-03 (Medium): attitude error is not an angle
+
+- **Where:** `Subtract` (q_truth − q_nav, component-wise).
+- **Evidence:**
+  - |q_error| / true error angle (rad) = 0.4999 (A3); maximum flight error angle 22.6° vs max |q_error| 0.197.
+  - The components are not in body or NED axes.
+  - A sign flip of either quaternion would show |q_error| ≈ 2 at zero error. It didn't occur in this run (min q·q = 0.98), but nothing prevents it.
+  - The external Monte Carlo metric (`rocketMonteCarloMetrics.m:152-153`) uses the sign-invariant angle correctly.
+- **Proposed action:** δθ = 2·vec(q_nav⁻¹ ⊗ q_true), sign-aligned, in degrees and body axes (the filter's error definition), plus its magnitude.
+
+### PA-04 (Medium): no consistency metrics
+
+- **What:** the MEKF covariance is logged (`MekfCovariance`) but not used by PA or the Monte Carlo metrics. There are no ±σ bounds, NEES or NIS anywhere in the standard pipeline; the Navigation review had to compute them separately (`nav_fullsim.m`).
+- **Proposed action:** NEES per block and phase, GNSS/baro NIS, and ±3σ bounds in the summary and the Monte Carlo row.
+
+### PA-05 (Low): no phase windows
+
+- **What:** PA outputs cover the whole run, including the pad and post-landing artifacts (ENV-17/NAV-16). The Monte Carlo metrics use ignition → first landing, with no per-phase breakdown.
+- **Proposed action:** phase-segmented metrics (pad, boost, coast, drogue, main) from `RocketPlantState(14)`.
+
+### PA-06 (Low): outputs not logged
+
+- **What:** the error outputs feed only scopes; any quantitative use requires enabling scope logging externally.
+- **Proposed action:** named logged outputs with units, plus a summary function (like `summarizeRocketPlant`) that writes the metrics.
+
+### PA-07 (Low): cleanup
+
+- **What:** ZOHs on truth are redundant (all at 0.02 s). The v/p errors are in NEU while the filter covariance is NED, so ±σ overlays need the Down sign flip. Units are not labelled (q unitless, bg rad/s, ba m/s²).
+
+### PA-08 (Low, suspected): position reference point
+
+- **What:** truth `p_NEU` is the body origin O (dry CM); Navigation propagates the IMU's position. They coincide only while `IMUOffset = [0;0;0]` (SEN-12). With a real IMU station, `p_error`/`v_error` would include lever-arm terms.
+- **Proposed action:** compare at the same point (truth transported to the IMU), or include the lever arm in Navigation.
+
+---
+
+## F. Final integration review (2026-11-30)
+
+RocketPy 1.13.0 objects were built from the repository parameters (`rp_ref\rp_full_flights.py`, `rp_ref\rp_irec_wind.py`). Simulink runs use the unmodified model with temporary InitFcn overrides (`int_compare.m`, `int_wind.m`). Times are seconds since ignition. RocketPy parachute noise was disabled for determinism.
+
+**IREC/Mandioca, standard atmosphere, no wind:**
+
+| Quantity | RocketPy | Sim mode 1 (default) | Sim mode 0 |
+|---|---|---|---|
+| Rail exit time / speed | 0.8913 s / 24.4767 m/s | 0.8912 / 24.4714 | 0.8908 / 24.4714 |
+| Altitude / speed at burnout (3.99 s) | 665.87 m / 304.280 m/s | 665.91 / 304.266 | 666.07 / 304.245 |
+| Max speed | 312.011 m/s | 311.991 | 311.956 |
+| Apogee / time | 3488.12 m / 26.3532 s | 3487.96 / 26.3525 | 3488.43 / 26.3539 |
+| Max \|altitude diff\| on ascent | — | 0.153 m | 0.310 m |
+| Max \|speed diff\| on ascent | — | 0.036 m/s | 0.187 m/s |
+| Max nose-direction diff (burn / ascent) | — | 0.002° / 0.015° | 0.135° / 0.370° |
+| Drogue trigger / main trigger | 26.36 / 173.3 s | 26.35 / 173.13 | 26.35 / 173.15 |
+| Landing time | 222.16 s | 225.02 | 225.04 |
+| Landing N, E | 657.2, −6.0 m | 662.2, −6.1 | 656.2, −6.5 |
+
+Ascent agreement in mode 1 is at the level of integration tolerances. Descent differs by +2.86 s to landing and 5 m horizontally, consistent with the documented recovery-model differences (6-DOF additive canopies with 0.8 s / 2 s inflation vs RocketPy's 3-DOF parachute phase; ENV-12).
+
+**IREC with 8 m/s wind toward East:** see ENV-01 (mode 1 −0.03 m; mode 0 +24.7 m and 150 m drift difference).
+
+**Calisto airbrake-example configuration** (1400 m, 0.5° cant, standard atmosphere):
+
+| Case | RocketPy apogee / time | Simulink apogee / time | Difference |
+|---|---|---|---|
+| No brakes | 3305.48 m / 25.886 s | 3305.04 m / 25.880 s | −0.44 m |
+| RocketPy airbrake law (Simulink mode 1 with Navigation feedback and IMU burnout inference) | 3000.42 m / 23.360 s | 2999.69 m / 23.360 s | −0.73 m |
+
+First deployment occurs at 7.40 s in both. In this case Navigation feedback adds less than 1 m of apogee difference.
+
+**Interfaces confirmed across the chain:**
+- Enviroment → Sensors: specific force (+g on the pad), body rate relative to NED, static pressure at O, field in body axes; all at the same tick.
+- Sensors → Navigation: noise scaling; GNSS geoid offset and LLA round trip (4e-10 m); fix flags honoured.
+- Navigation → Control: NEU position with absolute MSL height; NEU velocity; one-sample delay.
+- Control → Actuator → Enviroment: command → rate limit → physical Cd lookup.
+- Performance Analysis: time-aligned. No algebraic loops and 0 warnings in all runs.
+- **Loop latency:** sensors at t_k → Navigation at t_k → Control uses t_(k−1) and updates at 10 Hz → Actuator at t_k → plant step to t_(k+1). Worst case from measurement to commanded deployment ≈ 0.12 s, plus actuator slew.
+
+---
+
+## G. Additional improvements by section (2026-11-30)
+
+Requested after the integration review. These are not repeats of the items above.
+
+### Enviroment
+
+- **ENV-18 (Medium): wind scenario library.** IREC runs with zero wind. Add standard mean-wind and shear profiles (e.g. 0/5/10 m/s surface wind with a power-law profile) and archived soundings as named scenarios. The ENV-01 result shows wind is where models diverge.
+- **ENV-19 (Low): nozzle pressure-thrust correction.** Static-fire thrust is measured at ground pressure; at altitude thrust rises by (p_ground − p)·A_exit. With A_exit = π·0.0325² m² and burnout near 670 m AGL this is ≈25 N (≈0.5% of mean thrust). RocketPy supports it through `reference_pressure`.
+- **ENV-20 (Medium): distinct power-on drag.** IREC uses the same RASAero curve powered and coasting. The motor plume normally reduces base drag during the burn; RASAero can supply both.
+- **ENV-21 (Medium): roll dynamics check.** With a 0.5° fin cant, the matched-state checks gave roll accelerations of ≈125 rad/s² at late-burn dynamic pressure (`derivative_comparison.csv`, τ = 3.5 s). Check the predicted roll rate against flight data and look for roll–pitch resonance.
+- **ENV-22 (Low): parachute opening loads.** Model opening shock (and canopy dynamics if structural sizing needs it); it also stresses the accelerometers (SEN-27).
+- **ENV-23 (Low): rail friction and rail-button drag.** Currently omitted; small effect on rail-exit speed.
+
+### Sensors
+
+- **SEN-26 (Medium): pressure transients.** Ignition plume and ejection-charge pressure spikes in the avionics bay are known causes of false barometric apogee detection. Add them as scenarios.
+- **SEN-27 (Low): shock saturation and recovery.** Accelerometer clipping and recovery under parachute opening shocks and landing impact.
+- **SEN-28 (Low): sensor fusion across ranges.** Model a low-g / high-g accelerometer pair (BMI088 accelerometer plus ADXL375) with range switching (relates to SEN-14).
+- **SEN-29 (Low): clock drift.** MCU and sensor clock drift (ppm) and timestamp quantization, in addition to the jitter in SEN-24.
+
+### Navigation
+
+- **NAV-24 (Medium): fault detection and recovery.** The innovation gate is currently disabled (`NISLimit = inf`). Add gated updates with recovery for barometer spikes (SEN-26), magnetometer interference, GNSS outages and the boost, plus filter reset or reinitialization logic.
+- **NAV-25 (Medium): phase-scheduled noise.** Different process and measurement noise for pad, boost, coast and descent: e.g. a larger Q in the boost, a larger barometer R near Mach 1, and reduced magnetometer trust during the burn.
+- **NAV-26 (Medium): target numerics.** The MEKF runs in double in Simulink; on an ESP32 it may run in float32. Its covariance spans about 1e-12 to 1e2 (minimum eigenvalue 1.7e-7 in the run). Assess float32 behaviour, or use a square-root/UD form.
+- **NAV-27 (Low): observability by phase.** Compute the observability Gramian per phase to justify which states are estimated or frozen (biases, scale factor, barometric scale).
+- **NAV-28 (Low): true sensor rates.** Process the magnetometer, barometer and GNSS at their own rates with out-of-sequence handling, instead of everything at 50 Hz.
+- **NAV-29 (Low): post-flight smoother.** A forward–backward (Rauch–Tung–Striebel) smoother for flight-data reconstruction.
+
+### Control
+
+- **CTL-10 (Medium): wind and air data.** The guidance uses ground speed as airspeed (zero-wind assumption in `Cd Selection` and the prediction). Add a wind estimate (GNSS + barometer + attitude), or at least quantify the error in the wind scenarios (ENV-18).
+- **CTL-11 (Medium): in-flight drag calibration.** Estimate a drag scale factor online from the measured deceleration, to remove model bias (nominal dry mass, Cd table) before committing to deployment.
+- **CTL-12 (Medium): safety interlocks.** Inhibit deployment near Mach 1 (flutter) and above a dynamic-pressure limit; retract before drogue ejection; retract when Navigation is invalid.
+- **CTL-13 (Low): use the estimate's uncertainty.** Feed the Navigation covariance into guidance aggressiveness (e.g. a margin on the predicted apogee).
+- **CTL-14 (Low): code-generation equivalence.** Check that generated float32 code matches MATLAB for all modes (beyond CTL-07 timing).
+
+### Actuator
+
+- **ACT-14 (Low): power and thermal.** Servo current draw, battery voltage sag affecting speed and torque, and duty-cycle thermal limits.
+- **ACT-15 (Low): structural limits.** Flap flutter and vibration, and the asymmetry tolerance (links to ACT-07 and ACT-09).
+- **ACT-16 (Low): calibration and homing.** Zero/end-point calibration at power-up and the effect of a position offset.
+
+### Performance Analysis
+
+- **PA-09 (Medium): Monte Carlo statistics.** Distributions and percentiles of apogee error, landing dispersion ellipses and Navigation errors, with confidence intervals and a run-count adequacy check.
+- **PA-10 (Medium): requirements traceability.** Map each metric to a requirement and produce automatic pass/fail once requirements exist.
+- **PA-11 (Medium): golden regression baselines.** Store per-configuration metrics (IREC, Calisto) with tolerances and compare on every change; this would have caught ENV-02 and the stale `checkRocketAirbrakeSimulation`.
+- **PA-12 (Medium): separate Navigation-induced from control-law error.** An analysis-only truth-feedback ("oracle") run, to split apogee error into Navigation-induced and control-law parts.
+- **PA-13 (Low): control-effort metrics.** Total deployment travel, time saturated, actuator duty.
+- **PA-14 (Low): flight-data comparison.** Apply the same metrics to replayed flight data (`Navigation.slx` with `flight_data_corrected.csv`).
+
+### Integration and model level
+
+- **INT-02 (Medium): onboard recovery triggers.** Drogue and main deployment are decided from truth (apogee and height events inside `Rocket_step`). Real avionics trigger from the barometer or Navigation. Move the decision into an onboard recovery-logic block fed by Sensors/Navigation, with the plant only applying the canopy.
+- **INT-03 (Medium): step-size convergence.** Halve `Rocket.MaxStep` and the fundamental step and confirm apogee, rail exit and Navigation metrics change by less than an agreed tolerance.
+- **INT-04 (Medium): interfaces.** Bus objects and a data dictionary with units and frames on every subsystem boundary; subsystem references with test harnesses, which make per-subsystem checks easier.
+- **INT-05 (Medium): continuous integration.** Run the tracked checks plus the golden RocketPy comparisons (references stored with hashes) on every commit.
+- **INT-06 (Medium): processor-in-the-loop.** Navigation + Control on the ESP32 with recorded sensor streams, for float32 and timing verification.
+
 ---
 
 ## C. Carry-over concerns for later reviews (not investigated yet)
 
-- **NAV-01 (Navigation):** truth `q` is Hamilton, scalar-last `[x y z w]`, body→NED; `p_NEU(3)` is absolute MSL. Confirm consumers.
-- **NAV-02 (Navigation):** truth atmosphere replays RocketPy's coarse ISA (up to 9.43 Pa from exact ISA). Compare with the onboard `ISA_model` for barometric altitude bias. The Sensors baro adds a +50 Pa bias on top.
-- **NAV-03 (Navigation):** onboard IGRF degree 3 (`rocketPlantMain.m:54`) vs truth degree 13, same 2020.0 coefficients.
-- **NAV-04 (closed):** `gnssNeuToLla`/`gnssLlaToNed` match the truth mapping and round-trip to 4e-10 m (G10).
-- **NAV-05 (Navigation):** the receiver reports sigma including ground multipath (1.369 / 1.369 / 2.737 m at the pad; check G9), while `Sensor.GPS.Position.R = diag(TotalSigma²)` (1.274 / 1.274 / 2.548 m). Check which one the filter uses.
-- **NAV-06 (Navigation):** GNSS height = MSL + EGM96 N (N = −23.96 m at the site, G11). Navigation must subtract the same N and honour `fix_info` fresh/valid/age/reason flags.
-- **CTL-01 (Control/Actuator):** with `UseCdLookup=0`, `actuatorPosition` has no effect on the plant.
-- **CTL-02 (Control):** Control consumes raw `f_meas` (Sensors port 2), including the 10% scale factor, 48.8 mg quantization and nonlinearity. Check the burnout-inference thresholds.
-- **PA-01 (Performance Analysis):** input pairs are truth-first for q, v, p (ports 1/2, 3/4, 5/6) but estimate-first for the biases (7/8, 9/10). Check the error sign convention. The output→scope mapping (q, v, p, bg, ba) is consistent.
-- **PA-02 (Performance Analysis):** `gyro_bias`/`acc_bias` outputs equal the constant bias plus random walk only (checks N13, S16/S17). The filter's bias states will also absorb scale factor, misalignment, nonlinearity and pink noise, so bias-error plots use an incomplete reference.
+- **NAV-01 to NAV-06:** resolved or quantified in the Navigation review (section B3 and the overview table).
+- **CTL-01 to CTL-03:** resolved or quantified in the Control review (section B4).
+- **ACT-01:** resolved into Actuator findings ACT-01 to ACT-04 (section B5).
+- **PA-01, PA-02:** confirmed in the Performance Analysis review (section B6). Original notes follow.
+- **PA-01 (original note):** input pairs are truth-first for q, v, p (ports 1/2, 3/4, 5/6) but estimate-first for the biases (7/8, 9/10). The output→scope mapping (q, v, p, bg, ba) is consistent.
+- **PA-02 (original note):** `gyro_bias`/`acc_bias` outputs equal the constant bias plus random walk only (checks N13, S16/S17). The filter's bias states will also absorb scale factor, misalignment, nonlinearity and pink noise, so bias-error plots use an incomplete reference. For the accelerometer, the meaningful reference is the effective error (measured − true specific force, time-averaged); at t = 50 s that was [−0.441, 0.307, 1.127] m/s² vs an additive bias of ≈0.001 m/s² (NAV-18 to NAV-23).
 - **INT-01 (integration):** full-flight RocketPy comparison in both momentum modes; descent and recovery.
 
 ## D. Decisions and approvals pending
@@ -275,6 +862,12 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 3. **Where to persist** evidence and scripts in the repo (ENV-03, SEN-13).
 4. **Sensor error intent:** calibrated vs stressed IMU (SEN-04); intended accel bias (SEN-03); gyro random walk source (SEN-02); GNSS dynamics gate (SEN-05).
 5. **Authorization** to correct the nonlinearity law (SEN-01) and the barometer saturation (SEN-07).
+6. **Which enhancements to pursue** (SEN-15 to SEN-25, ENV-13 to ENV-16), and whether real sensor logs can be recorded (VAL-01).
+7. **Navigation consistency strategy:** add error states (accelerometer scale factor/misalignment, magnetometer bias, GNSS Gauss–Markov) or inflate noise; launch detection instead of the truth ignition time; intent of the accelerometer-tilt branch; barometer noise retuning (NAV-07 to NAV-11).
+8. **Accelerometer error handling:** pre-flight calibration (NAV-18) first, then whether to add scale-factor/misalignment states (NAV-19), GNSS Doppler velocity (NAV-20), a rail-attitude pad measurement (NAV-21) and |f|-scaled process noise (NAV-22).
+9. **Airbrake data and target** (CTL-01, CTL-04): source of IREC airbrake drag data; whether the 200 m/s deployment gate is a real limit; the apogee target per vehicle.
+10. **Actuator realism** (ACT-05 to ACT-13): which servo and linkage fly; bench identification data; hinge-moment data; fail-safe policy; apogee-error requirement for the robustness campaign.
+11. **Navigation accuracy requirements:** none exist. Proposed for discussion: apogee altitude error ≤ 10 m and apogee timing ≤ 0.1 s for airbrake control; attitude ≤ 5° (1σ) in coast; mean NEES/dof ≤ 2 per phase over a Monte Carlo set. The run gave 3.0 m, 8 ms, 11.2° RMS and NEES/dof up to 58.
 6. **Acceptance criteria** (proposed, not approved):
 
 | Comparison | Proposed tolerance | Observed |
@@ -311,3 +904,28 @@ The evidence currently lives in a temporary scratchpad and may be deleted:
 - `sens_followup.m`: commented-block scan; corrected baro pink-noise check (5.06 Pa vs 5 Pa, PASS).
 - `evidence\sensors_checks.txt`, `evidence\sensors_checks.mat`, `evidence\sensors_checks.png`, `evidence\sensors_gnss_stats.mat`.
 - Fixed seeds as configured in `sensorSettings.m` (IMU 1101–4301 by sensor/axis/kind; GNSS 5101–5401).
+
+**Navigation:**
+- `nav_isolated.m`: extracts the embedded MEKF, LLA/NED and magnetic block code into `blockcode_nav\` and runs convention, finite-difference Jacobian, Phi, strapdown and reference-model checks (results in `evidence\nav_isolated.mat`).
+- `nav_fullsim.m`: whole-model run, StopTime 350 s, via `SimulationInput` and `LoggingSpecification`; NEES/NIS by phase (results in `evidence\nav_fullsim.mat`, `evidence\nav_fullsim.png`).
+- `run_baro_integration.m`: runs the local-only `checkBaroScaleIntegration` on the embedded MEKF source.
+**Control:**
+- `ctl_isolated.m`: extracts the Control block code into `blockcode_ctl\`; RocketPy v1.13.0 law equivalence, apogee prediction vs truth, MPC grid, flight-enable sequence (results in `evidence\ctl_isolated.mat`).
+- `ctl_closedloop.m` and `ctl_analyze.m`: closed-loop runs via temporary InitFcn overrides (results in `evidence\ctl_*.mat`, `evidence\ctl_closedloop.png`).
+- `run_ctl_existing.m`, `run_ab_sim_check.m`: local-only Control checks.
+
+**Enviroment addendum (`ISA Pressure to Altitude2`):**
+- `isa_block_check.m`: extracts the block code into `blockcode_isa\`; round trip, truth pad pressure, h0 sensitivity and invalid-input checks (console log in `isa_out.txt`).
+
+**Integration:**
+- `rp_ref\rp_full_flights.py` (IREC full flight; Calisto with and without airbrakes, using the v1.13.0 docs controller) and `rp_ref\rp_irec_wind.py` (IREC, 8 m/s wind) → `rp_ref\rp_full_flights.json`, `rp_ref\rp_irec_wind.json`.
+- `int_compare.m`, `int_wind.m`: Simulink runs in momentum modes 1 and 0 and the comparisons (results in `evidence\int_compare.mat`, `evidence\int_compare.png`, `evidence\int_wind.mat`).
+
+**Performance Analysis:**
+- `pa_check.m`: whole-model run with temporary logging; checks output definitions, the attitude metric, the bias reference and time alignment (results in `evidence\pa_check.mat`).
+
+**Actuator:**
+- `act_checks.m`: extracts the Actuator block code into `blockcode_act\`; isolated step/clamp/non-finite tests and checks against the Control closed-loop logs (results in `evidence\act_checks.mat`).
+
+**Navigation (accelerometer study):**
+- `acc_bias_study.m` with `nav_variant.m`: accelerometer error budget, plus baseline vs in-flight-learning full-flight runs via a temporary InitFcn override (results in `evidence\acc_bias_study.png`, `evidence\nav_variant_baseline.mat`, `evidence\nav_variant_flightlearn.mat`).

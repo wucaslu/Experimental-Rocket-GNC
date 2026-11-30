@@ -176,7 +176,11 @@ Each test lists its objective, set-up, steps, data reduction and outputs. Accept
 - **Steps:** after warm-up, record **≥ 6 h** static (3 h minimum). The record should be several times the longest cluster time of interest. With the current model the gyro white-noise and random-walk lines cross at about 100 s; in the simulation a 6 h record gives the random-walk coefficient K to within about ±30 %.
 - **Reduction:** `runImuAllan(file, config)` (section 8.1) runs the record checks and these steps, and writes the plots and suggested settings: `imuAllanDeviation` (overlapping estimator, 1σ error bars from R12) → `imuAllanFit` (nonnegative least squares of the five IEEE terms on σ², iteratively reweighted with the fitted model so that points that scattered low do not bias K). Also inspect a PSD for spectral lines (fans, pumps, switching regulators).
 - **Outputs:** `Noise.White.PSD = √2·N`, `Noise.Brown.Sigma = K`, and B (compare with `Noise.Pink.Sigma`; the pink-noise filter is flat below about 0.5 Hz, so this match is only approximate, SEN-11). `MEKF.sigma_bg` and `MEKF.sigma_ba` are matched to the Brown values and must change together with them.
-- **Simulated reference (current `sensorSettings` noise):** gyro ARW 0.61 °/√h, BI 1.9 °/h, RRW 36 °/h/√h, Allan floor 5.0 °/h at 114 s. Accel VRW 0.069 m/s/√h, BI 0.07 mg, bias random walk 4.5 mg/√h, Allan floor 0.11 mg at 3 s. The accelerometer floor at 3 s comes from the arbitrary 5 mg/√h Brown term; T1 will replace it.
+- **Simulated reference (current `sensorSettings` noise, one 6 h realization, Figure 1):** gyro ARW 0.61 °/√h, BI 2.5 °/h, RRW 32 °/h/√h, Allan floor 5.0 °/h at 114 s. Accel VRW 0.069 m/s/√h, BI 0.08 mg, bias random walk 4.6 mg/√h, Allan floor 0.11 mg at 3 s. BI and RRW vary by about ±30 % between realizations. The accelerometer floor at 3 s comes from the arbitrary 5 mg/√h Brown term; T1 will replace it.
+
+![Allan deviation of the simulated gyroscope (left) and accelerometer (right), three axes with error bars and fitted model, against the datasheet white-noise line](figures/imu-cal-allan.png)
+
+*Figure 1. Allan deviation of a simulated 6 h static record (`runImuAllan('simulate')`). Points are the three axes with 1σ error bars, lines the fitted IEEE model, grey the datasheet white noise (slope −1/2). Read N on the −1/2 slope at τ = 1 s, the bias instability at the flat floor, and the random walk on the +1/2 slope. Beyond about a tenth of the record length the points scatter widely, so fit them with their error bars, not by eye.*
 
 ### T2 Accelerometer multi-position static test (multipoint tumble)
 
@@ -184,6 +188,10 @@ Each test lists its objective, set-up, steps, data reduction and outputs. Accept
 - **Set-up:** fixture on the surface plate; positions from `imuCalibrationDesign`:
   - `'six'` (minimum): +x, −x, +y, −y, +z, −z up.
   - `'twentysix'` (recommended): −z, +z, −y, +y, −x, +x, then the 12 edges (45°), then the 8 corners (54.7°), each followed by its opposite. Each axis then sees 0, ±0.577, ±0.707 and ±1 g, and the extra positions give redundancy for verification.
+
+  ![Left: the 26 up directions on a unit sphere, coloured by faces, edges and corners. Right: the input on the x, y and z axes along the 51-position sequence](figures/imu-cal-positions.png)
+
+  *Figure 2. Left: the 26 positions as up directions in the fixture frame, 6 faces (1 g on one axis), 12 edges (0.707 g on two) and 8 corners (0.577 g on three). Right: the input each accelerometer axis sees along the recommended forward + reverse sequence of 51 dwells. Every axis gets 0, ±0.58, ±0.71 and ±1 g, and the reverse pass mirrors the forward pass.*
 - **Steps:**
   1. Keep the warm-up tail (≥ 60 s static).
   2. Run the positions forward, then back in reverse order (A-B-B-A; the last position is not repeated). Opposite faces are measured consecutively, and the reverse pass cancels a linear bias drift.
@@ -199,6 +207,10 @@ Each test lists its objective, set-up, steps, data reduction and outputs. Accept
   | twentysix | 30 s | 5 µg | 0.0008 % | 1.3 °/h | 0.0006 °/s/g |
 
   Averaging longer than the Allan floor time (T1) does not help. In practice the bias random walk during the run and the Type B terms of section 9 dominate these numbers: in the full-noise simulation of the recommended sequence the accelerometer bias drifted 7.5 mg over 30 min.
+
+  ![Standard uncertainty of one dwell mean against dwell time for the accelerometer and gyroscope: white-noise prediction against the full noise model](figures/imu-cal-dwell.png)
+
+  *Figure 3. Standard uncertainty of a single dwell mean against dwell time (x axes). Blue is the white-noise model the table is built from; orange is the full noise model, i.e. the Allan deviation at τ = T. Past the floor (accelerometer 113 µg at 3 s, set by the assumed 5 mg/√h bias random walk; gyro 5.0 °/h at 114 s), a longer dwell makes the mean worse. That is why the sequence uses short dwells repeated forward and reverse rather than long ones.*
 - **Reduction:** `runImuCalibration(file, config)` (section 8.1) runs T2, T3 and T4b/T4c in one pass. The steps are `imuStaticSegments` → `imuAccelCalibrate` with `Method 'known'`, `Up` = the logged positions, `Gravity = imuLocalGravity(...)`, `Sigma = Std./sqrt(Count)`. Use the **linear** model: in a 1 g tumble the quadratic term is 0.2 mg at 1 g, below the bias random walk. In the full-noise simulation the quadratic fit returned K2 = [0.71, −0.17, 2.08] × truth. Take K2 from T5 instead.
 - **Outputs:** b_a, K_a, their covariance, residuals, χ²/dof.
 
@@ -242,6 +254,10 @@ For all three methods, keep the IMU near the rotation centre. Centripetal accele
 - **Reference:** f = ω²·r toward the spin axis, plus 1 g up. r is measured to the sensing element. Its uncertainty gives an SF uncertainty δr/r; use two radii if the element position in the package is uncertain (IEEE 836 practice). For 20 g at r = 0.25 m the rate is about 1600 °/s, which also exercises the gyro on the spin axis.
 - **Reduction:** `imuAccelCalibrate` with `SpecificForce` (3×P, m/s²) and `Model 'quadratic'`. In the simulation this gives K2 with a 0.02 % (1σ) uncertainty.
 - **If T5 is not possible:** keep K2 = 0 in the correction and carry the datasheet nonlinearity (up to about 60 mg at 17 g) in the navigation error budget (NAV-08, NAV-19).
+
+![Second-order accelerometer error against specific force from 0 to 24 g, 0.21 mg at 1 g and 60 mg at 17 g, with the tumble and boost ranges shaded](figures/imu-cal-nonlinearity.png)
+
+*Figure 4. Second-order error of the model's 0.5 %FS accelerometer nonlinearity (K2 = 2.1e-5 per m/s²): 0.21 mg at 1 g, 60 mg at 17 g. A gravity tumble only covers the narrow band on the left. In the simulation, the twenty-six-position tumble gives K2 with a 6 % standard uncertainty (white noise only), the 2–20 g spin arm with 0.02 %.*
 
 ### T6 Thermal test
 
@@ -318,6 +334,18 @@ noise = runImuAllan('logs/static_6h.csv',struct( ...
 | Outputs | `<Name>-report.json`, `<Name>-gyro.png`, `<Name>-acc.png` (Allan deviation with error bars, fitted model and the settings' white-noise line), `<Name>-suggested-settings.txt` (`Noise.White.PSD = √2·N`, `Noise.Brown.Sigma = K`, matched `MEKF.sigma_bg`/`sigma_ba`; **not applied**). |
 
 Simulated session results (defaults, 2026-11-30): `runImuCalibration` takes about 30 s including figures (most of it MATLAB's graphics start-up and the turn integration). It recovers every injected parameter within 2.4σ: accelerometer SF [1.01, −0.99, 0.50] % for a true [1, −1, 0.5] %, gyro board rotation [0.666, −0.661, 0.340]° for a true [0.667, −0.667, 0.333]°. The `stressed` profile puts every error at its datasheet limit, so its limit checks come out FLAG or FAIL by construction; the tool notes this. `runImuAllan` on 6 h takes about 15 s with figures and recovers N to 0.2 %.
+
+![Accelerometer and gyroscope time series of the simulated 30 min bench session, with the 51 detected static intervals shaded](figures/imu-cal-session.png)
+
+*Figure 5. The default simulated session that `runImuCalibration('simulate')` processes: 120 s warm-up, 26 positions forward and 25 back, 30 s dwells and 4 s turns, 30 min in total. The shaded bands are the 51 static intervals found by `imuStaticSegments`; the turns between them feed the gyro fit. A real log should look the same.*
+
+![Accelerometer and gyro static residuals per position and gyro turn residuals of the simulated session](figures/imu-cal-residuals.png)
+
+*Figure 6. Residuals of the same session. The accelerometer residuals (±2 mg) and gyro static residuals (up to 40 °/h) wander slowly with the injected bias random walk, far above the white-noise level of a 30 s mean (10 µg, 2.7 °/h). That is why the tool switches to the a-posteriori covariance when χ²/dof > 2. The turn residuals stay below 0.21°. A position that moved during its dwell, or carries the wrong label, stands out as a single jump against this slow pattern.*
+
+![Estimate minus injected value with expanded-uncertainty bars, for bias, scale factor, non-orthogonality and mounting rotation of both sensors](figures/imu-cal-errors.png)
+
+*Figure 7. Estimate minus injected value for every parameter of the simulated session, with the expanded uncertainty U = 2σ the tools report. 23 of the 24 intervals contain zero. The gyro y scale factor misses by 0.036 % against U = 0.030 % (2.4σ), which is about what 24 parameters at k = 2 should give: the reported uncertainties are realistic.*
 
 ### 8.2 Building blocks
 
@@ -427,6 +455,10 @@ Limits are checked with the guarded decision rule of R15, with U = 2σ (Type A, 
 
 A failed check stops the use of the calibration for flight until it is understood. Record the cause and the corrective action.
 
+![Acceptance checks of the simulated session as value over limit with expanded-uncertainty bars, coloured and labelled PASS, FLAG or FAIL](figures/imu-cal-decision.png)
+
+*Figure 8. The section 10 checks of the simulated session under the guarded rule, each value divided by its limit, with bars of ± U. The `stressed` profile places every error at its datasheet limit, so most checks are FLAG (inconclusive). The gyro scale factor, 1.036 ± 0.030 % against 1 %, is a FAIL because even value − U is beyond the limit.*
+
 ---
 
 ## 11. Outputs and how they are used
@@ -485,6 +517,8 @@ Store the record and raw logs under version control or the team's archive, not o
 | G | The tools. The simulated session recovers the injected errors within 2.4σ and writes all six outputs. The real-data path reproduces the in-memory result exactly: a CSV read back, and raw counts with renamed columns, µs time and a rotated chip agree to within 1e-12. A skipped position is assigned correctly from the labels and stops the tool without them. The hand-tumble design stays within 2.2σ. `runImuAllan` recovers N to 0.3 %, analyses the CSV identically, and uses the longest stretch around a 5 s gap. |
 
 The simulator draws noise from MATLAB's generator, not the Simulink seeds: the data is statistically equivalent to the model's output, not bit-identical. Real logs remain the open item of VAL-01.
+
+The figures of this procedure are generated by `docs/makeImuCalibrationFigures.m` from the same seeded simulations and tools (about 1.5 min). Rerun it after changing `sensorSettings.m` or the calibration tools, so the figures, captions and numbers stay consistent. Once real logs exist, replace Figures 1, 5 and 6 with the real T1 and T2 results.
 
 ---
 

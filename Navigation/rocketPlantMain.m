@@ -69,6 +69,13 @@ run(fullfile(rocketNavigationDir,'settings','gnssDatumSettings.m'));
 % Carlo draws the true matrix per run while this onboard copy stays nominal.
 % Replace with the matrix measured by calibration test T3 when available.
 MEKF.gyro_gsens_matrix = Sensor.Gyro.Error.GSensitivity;
+% Thrust-scaled accelerometer noise coefficients from the active sensor
+% profile (review item NAV-22): linear error per unit specific force (RSS of
+% scale factor, mounting rotation and non-orthogonality) and nonlinearity/FS.
+MEKF.acc_force_noise_k = sqrt(max(abs(Sensor.Acc.Error.ScaleFactor))^2 + ...
+    norm(Sensor.Acc.Error.MountingRotation)^2 + ...
+    max(abs(Sensor.Acc.Error.NonOrthogonality))^2);
+MEKF.acc_force_noise_nl = Sensor.Acc.NonLinearity/Sensor.Acc.UpperLim;
 % Onboard gravity uses the surveyed site latitude (review items NAV-14/23).
 MEKF.gravity_latitude_rad = LLA0(1);
 assert(isfinite(MEKF.gravity_latitude_rad) && abs(MEKF.gravity_latitude_rad) <= pi/2, ...

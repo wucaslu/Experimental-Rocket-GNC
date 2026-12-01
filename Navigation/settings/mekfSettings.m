@@ -10,6 +10,10 @@
 % Conservative process uncertainty for the uncalibrated gain/alignment and
 % colored-noise residuals; these margins are not identified sensor white PSDs.
 MEKF.sigma_g  = 2.0e-1;
+% sigma_a stays 1.0: with the thrust-scaled term (below) it no longer has to
+% cover the boost, but lowering it to 0.3/0.1 made coast position overconfident
+% (NEES/3 7.5 -> 12-18) because it currently also absorbs the correlated GNSS
+% error fused as white (review item NAV-12). Revisit after NAV-12.
 MEKF.sigma_a  = 1.0;
 % Match the sensor gyro Brown diffusion (no extra Ts attenuation). Interim
 % 3e-6 rad/s/sqrt(s) assumption in sensorSettings.m until Allan data exist.
@@ -38,6 +42,21 @@ MEKF.mag_min_horizontal = 0.1;    % Minimum normalized horizontal field [-].
 % the matrix measured by calibration test T3 (docs/imu-calibration-procedure.md).
 MEKF.gyro_gsens_compensation = true;
 MEKF.gyro_gsens_matrix = zeros(3);  % [rad/s per m/s^2], set by rocketPlantMain.m
+
+% Thrust-scaled accelerometer process noise (review items NAV-22/NAV-08).
+% When true, the accelerometer diffusion becomes
+%   sigma_a^2 + ((k*|f|)^2 + (c*|f|^2)^2)*tau,
+% so the systematic error that grows with specific force |f| (residual scale
+% factor, misalignment and non-orthogonality k; nonlinearity c) is covered in
+% the boost without inflating the coast. tau converts that slowly varying
+% error into white noise. false keeps the constant sigma_a.
+MEKF.acc_force_noise_enabled = true;
+% Tuned 2026-12-01 (sweep sigma_a 1.0/0.3/0.1, tau 1/3 s, both profiles): tau =
+% 1 s with sigma_a = 1.0 gives boost velocity NEES/3 0.73 (stressed) and 1.55
+% (calibrated), from 3.8 and 2.3 without the term.
+MEKF.acc_force_noise_tau = 1.0;     % [s]
+MEKF.acc_force_noise_k = 0;         % [-], set from the sensor profile by rocketPlantMain.m
+MEKF.acc_force_noise_nl = 0;        % [1/(m/s^2)], set by rocketPlantMain.m
 MEKF.sigma_baro_p   = 10.0;   % Pressure noise [Pa], after startup zeroing.
 MEKF.sigma_gps_p    = [1; 1; 5]; % Legacy position [m]; active R uses GNSS fix metadata.
 MEKF.acc_gate      = 0.25;    % Fractional gravity-norm gate.

@@ -143,6 +143,7 @@ qTrue = rocketPlantInitialize(Rocket); qTrue = qTrue(7:10);
 Cn = quatToDcm(qTrue);
 SM = MEKF; SM.sigma_g = 0; SM.sigma_a = 0; SM.sigma_bg = 0; SM.sigma_ba = 0;
 SM.gyro_gsens_compensation = false;   % ideal gyro inputs: no g-sensitivity
+SM.acc_force_noise_enabled = false;   % no process noise in these checks
 SM.baro_scale_enabled = false; SM.sigma_mag_heading = 1e-6;
 gravityVector = [0;0;mekfNormalGravity(MEKF.gravity_latitude_rad,LLA0(3))];
 magStep = @(qIn,mRef,mode) mekfMagStep(fn.mekf,qIn,Cn.'*mTrue,mRef,-Cn.'*gravityVector, ...
@@ -176,7 +177,7 @@ add('M3',sprintf('Heading change per 1 deg of tilt error (inclination %.1f deg) 
 fBoost = [0.5; -0.3; 150];
 G = MEKF.gyro_gsens_matrix;
 SK = MEKF; SK.sigma_g = 0; SK.sigma_a = 0; SK.sigma_bg = 0; SK.sigma_ba = 0;
-SK.baro_scale_enabled = false;
+SK.baro_scale_enabled = false; SK.acc_force_noise_enabled = false;
 drift = zeros(1,2); modes = [true false];
 for j=1:2
     SK.gyro_gsens_compensation = modes(j);
@@ -198,9 +199,44 @@ add('K2',sprintf('Onboard g-sensitivity matrix = %s profile matrix (compensation
     max(abs(G-Sensor.Gyro.Error.GSensitivity),[],'all'),0,'== 0', ...
     isequal(G,Sensor.Gyro.Error.GSensitivity),'rocketPlantMain');
 
+%% Q. Thrust-scaled accelerometer process noise (NAV-22)
+% One step from zero covariance: the velocity block must equal the
+% accelerometer diffusion times dt, isotropically.
+SQ = MEKF; SQ.sigma_g = 0; SQ.sigma_bg = 0; SQ.sigma_ba = 0; SQ.baro_scale_enabled = false;
+SQ.gyro_gsens_compensation = false;
+fn3 = norm(fBoost);
+expectedOn = MEKF.sigma_a^2 + ((MEKF.acc_force_noise_k*fn3)^2 + ...
+    (MEKF.acc_force_noise_nl*fn3^2)^2)*MEKF.acc_force_noise_tau;
+expectedOff = MEKF.sigma_a^2;
+velocityDiffusion = zeros(1,2); isotropy = zeros(1,2);
+for j=1:2
+    SQ.acc_force_noise_enabled = j==1;
+    a = {0.02,zeros(3,1),fBoost,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...
+        qTrue,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),zeros(16),false,false,false,false, ...
+        10,-1,false,false,SQ,[0;0],GNSSConfig,[1;-1]};
+    [~,~,~,~,~,Pq] = feval(fn.mekf,a{:});
+    Pv = Pq(4:6,4:6)/0.02;
+    velocityDiffusion(j) = trace(Pv)/3;
+    isotropy(j) = max(abs(Pv-velocityDiffusion(j)*eye(3)),[],'all');
+end
+add('Q1','Option on: velocity diffusion at |f| = 150 m/s^2 [(m/s)^2/s]',velocityDiffusion(1), ...
+    expectedOn,'rel 1e-9, isotropic',abs(velocityDiffusion(1)/expectedOn-1)<1e-9 && ...
+    isotropy(1)<1e-9*expectedOn,'MEKF.acc_force_noise_enabled');
+add('Q1','Option off: velocity diffusion = sigma_a^2 [(m/s)^2/s]',velocityDiffusion(2), ...
+    expectedOff,'rel 1e-9',abs(velocityDiffusion(2)/expectedOff-1)<1e-9,'constant sigma_a');
+e = Sensor.Acc.Error;
+kExpected = sqrt(max(abs(e.ScaleFactor))^2+norm(e.MountingRotation)^2+max(abs(e.NonOrthogonality))^2);
+add('Q2',sprintf('Coefficients from the %s profile: k [-], c [1/(m/s^2)]',Sensor.ErrorProfile), ...
+    [MEKF.acc_force_noise_k MEKF.acc_force_noise_nl], ...
+    [kExpected Sensor.Acc.NonLinearity/Sensor.Acc.UpperLim],'rel 1e-12', ...
+    abs(MEKF.acc_force_noise_k/kExpected-1)<1e-12 && ...
+    abs(MEKF.acc_force_noise_nl*Sensor.Acc.UpperLim/Sensor.Acc.NonLinearity-1)<1e-12, ...
+    'rocketPlantMain');
+
 %% P. Covariance transition of the code vs finite differences of its propagation
 S = MEKF; S.sigma_g = 0; S.sigma_a = 0; S.sigma_bg = 0; S.sigma_ba = 0;
 S.gyro_gsens_compensation = false;    % ideal gyro inputs: no g-sensitivity
+S.acc_force_noise_enabled = false;    % Phi is read from P after one step
 S.baro_scale_enabled = false;
 dt = 0.02; gyro = [0.2; -0.1; 3]; bg = [1e-3; -2e-3; 5e-4];
 args = @(qq,vv,ppp,bgg,baa,P) {dt,gyro,acc,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...

@@ -75,7 +75,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | NAV-05 | — | Closed | GNSS R uses the per-fix reported sigma (incl. multipath) plus a latency term | — |
 | NAV-06 | — | Closed | Geoid separation removed in `LLA to NED`; fresh/valid/age flags honoured | — |
 | NAV-07 | High | Consistency | Attitude error 3–14° with NEES/3 ≈ 1.5–5 (filter overconfident) — **re-measured 2026-12-01**: stressed pad 4.8° (NEES/3 2.5), calibrated 0.4–4.5° (NEES/3 ≈ 0.1); root cause is the full-vector magnetometer update (NAV-32) | Navigation |
-| NAV-08 | High | Consistency | Boost velocity/position overconfident (velocity NEES/3 = 58; ≈15 m/s, ≈16 m peaks) — **re-measured 2026-12-01**: 4.2 / 3.3 m/s, NEES/3 3.8 / 2.3 (stressed / calibrated); driven by pad tilt, not the accelerometer | Navigation / Sensors |
+| NAV-08 | High | Consistency | Boost velocity/position overconfident (velocity NEES/3 = 58; ≈15 m/s, ≈16 m peaks) — **re-measured 2026-12-01**: 4.2 / 3.3 m/s, NEES/3 3.8 / 2.3 (stressed / calibrated); driven by pad tilt, not the accelerometer — **boost velocity consistent after NAV-22 (2026-12-01)**: 3.75 / 3.19 m/s, NEES/3 0.73 / 1.55 | Navigation / Sensors |
 | NAV-09 | Medium | Separation | Mode switch and initial attitude come from truth (ignition time, `RocketInitialState`) | Navigation / init |
 | NAV-10 | Medium | Defect (dead code) | Accelerometer-tilt update can never execute | Navigation |
 | NAV-11 | Medium | Tuning | Baro NIS 0.035: pressure variance overstated ≈30× | Navigation |
@@ -89,7 +89,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | NAV-19 | High | Enhancement | Accelerometer scale-factor and misalignment filter states (or consider parameters) | Navigation |
 | NAV-20 | Medium | Enhancement | GNSS Doppler velocity measurement and update | Sensors / Navigation |
 | NAV-21 | Medium | Enhancement | Resolve pad tilt-vs-bias ambiguity: rail attitude measurement, calibrated bias prior — **bias prior from the sensor profile 2026-12-01**; rail attitude measurement open | Navigation / init |
-| NAV-22 | Medium | Enhancement | Accelerometer process noise scaled with specific force during the burn | Navigation |
+| NAV-22 | Medium | Enhancement | Accelerometer process noise scaled with specific force during the burn — **implemented 2026-12-01** (`MEKF.acc_force_noise_enabled`, default on); lowering `sigma_a` waits for NAV-12 | Navigation |
 | NAV-23 | Low | Enhancement | Local (Somigliana) gravity in the stationary accelerometer update — **fixed 2026-12-01** (with NAV-14) | Navigation |
 | NAV-30 | Medium | Gap | Gyro g-sensitivity (SEN-15) is not compensated: the pad bias absorbs its 1 g value (0.058 °/s); up to ≈1 °/s in the burn — **compensation added 2026-12-01** (`MEKF.gyro_gsens_compensation`, default on) | Navigation |
 | NAV-31 | Low | Decision | `Navigation.slx` carries an older, diverged MEKF (15 states, GNSS velocity input, no barometer scale) | Navigation / model level |
@@ -488,6 +488,22 @@ Added 2026-11-30 at your request. These are missing modeling effects, not defect
 - *Implemented:* the MEKF block subtracts `MEKF.gyro_gsens_matrix·(acc_b − ba)` from the measured rate once per step (`gyro_c`), so the propagation and the pad zero-rate update both use the compensated rate. Switch: `MEKF.gyro_gsens_compensation` in `mekfSettings.m` (default `true`); the block reads it directly, so an InitFcn override after `rocketPlantMain.m` also works. The matrix is set in `rocketPlantMain.m` from the active sensor profile (a stand-in for calibration test T3); in Monte Carlo the true matrix is drawn per run while the onboard copy stays nominal, so campaigns include the unit-to-unit residual.
 - *Checks:* `checkNavigation` 20 PASS, 0 FAIL, 13 INFO. K1: at 15 g with a gyro that reads only G·f, attitude drift in 2 s is 0 with compensation and 3.06° without (|G·f|·2 s = 3.06°). K2: onboard matrix = profile matrix. The ideal-sensor tests (M, P, S, G2) run with compensation off.
 - *Full flights:* with compensation off, both profiles are bit-identical to batch A. With it on, the pad gyro-bias estimate error drops from ≈0.06 °/s (the absorbed G·1 g) to 0.002 °/s, and 0.006 °/s at landing. Flight attitude barely changes: stressed burnout / apogee / coast RMS 3.06° / 2.06° / 5.15° → 3.10° / 2.14° / 5.06°; calibrated 1.13° / 0.92° / 4.48° → 1.13° / 1.29° / 4.35°; apogee altitude unchanged. The full-vector magnetometer already corrects the ≈1 °/s burn drift at 50 Hz, so the compensation is physically right but not a lever on attitude accuracy in this configuration.
+
+**NAV-22 (2026-12-01): thrust-scaled accelerometer process noise.** NavigationRocketPlant after it: SHA-256 `7e0e2b81770a27ccccb33fa9a2ff35212fc1ba555b3d0e124efc276c85d0aab8`.
+- *Implemented:* the accelerometer diffusion in the MEKF block is `sigma_a² + ((k·|f|)² + (c·|f|²)²)·tau` when `MEKF.acc_force_noise_enabled` (default `true`; the block reads it directly). `rocketPlantMain.m` sets k from the active profile (RSS of scale factor, mounting rotation and non-orthogonality: 0.0192 stressed, 0.0047 calibrated) and c = NonLinearity/FS (2.12e-5 per m/s²; ≈0.6 m/s² at 17 g, matching the measured calibrated axial boost error of 0.52 m/s²).
+- *Checks:* `checkNavigation` 23 PASS, 0 FAIL, 13 INFO. Q1: one step from zero covariance gives exactly the expected isotropic velocity diffusion with the option on (9.56 (m/s)²/s at 150 m/s², stressed) and σ_a² with it off. Q2: k and c equal the profile formulas. The ideal-sensor tests run with the option off.
+- *Tuning sweep* (both profiles; σ_a 1.0 / 0.3 / 0.1 with τ = 1 s, plus σ_a 0.1 with τ = 3 s; off = the NAV-30 runs):
+
+  | | Off | σ_a 1.0, τ 1 s (default) | σ_a 0.3, τ 1 s | σ_a 0.1, τ 1 s |
+  |---|---|---|---|---|
+  | Stressed boost velocity RMS / NEES/3 | 4.17 / 3.76 | 3.75 / 0.73 | 3.78 / 0.84 | 3.79 / 0.87 |
+  | Stressed boost position NEES/3 | 9.1 | 4.9 | 4.9 | 5.0 |
+  | Stressed coast position NEES/3; apogee attitude | 7.5; 2.1° | 7.4; 2.1° | 11.8; 3.9° | 16.4; 3.0° |
+  | Calibrated boost velocity RMS / NEES/3 | 3.26 / 2.27 | 3.19 / 1.55 | 3.04 / 2.81 | 3.04 / 3.59 |
+  | Calibrated coast position NEES/3; apogee attitude | 7.5; 1.3° | 7.5; 1.3° | 12.2; 5.2° | 18.4; 4.2° |
+
+  τ = 3 s with σ_a = 0.1 was no better (boost velocity NEES/3 0.44 / 1.63, coast position 15 / 18). Default kept: on, σ_a = 1.0, τ = 1 s; coast and apogee results are unchanged from NAV-30.
+- *Open:* coast velocity stays pessimistic (NEES/3 0.15). Lowering σ_a fixes that but makes coast position overconfident, because σ_a currently also absorbs the correlated GNSS error fused as white (NAV-12). Revisit σ_a after NAV-12.
 
 Evidence comes from isolated checks of the model's embedded filter code (`nav_isolated.m`) and one full-flight whole-model run (`nav_fullsim.m`: default IREC configuration, fixed seeds, a single noise realization). Statistical conclusions from one realization are indicative, not proof.
 

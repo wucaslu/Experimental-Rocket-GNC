@@ -8,3 +8,5 @@
 *.log
 *.pdf
 .rp-env/
+# Simulink build and cache folder (regenerated on every model update)
+slprj/

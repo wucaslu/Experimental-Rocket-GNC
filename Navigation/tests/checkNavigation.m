@@ -142,6 +142,7 @@ inclination = atand(mTrue(3)/hypot(mTrue(1),mTrue(2)));
 qTrue = rocketPlantInitialize(Rocket); qTrue = qTrue(7:10);
 Cn = quatToDcm(qTrue);
 SM = MEKF; SM.sigma_g = 0; SM.sigma_a = 0; SM.sigma_bg = 0; SM.sigma_ba = 0;
+SM.gyro_gsens_compensation = false;   % ideal gyro inputs: no g-sensitivity
 SM.baro_scale_enabled = false; SM.sigma_mag_heading = 1e-6;
 gravityVector = [0;0;mekfNormalGravity(MEKF.gravity_latitude_rad,LLA0(3))];
 magStep = @(qIn,mRef,mode) mekfMagStep(fn.mekf,qIn,Cn.'*mTrue,mRef,-Cn.'*gravityVector, ...
@@ -169,8 +170,37 @@ add('M3',sprintf('Heading change per 1 deg of tilt error (inclination %.1f deg) 
     inclination),rad2deg(abs(leak(3))),tand(inclination),'info',[], ...
     'tilt leak, deliberately not in H');
 
+%% K. Gyro g-sensitivity compensation (NAV-30)
+% No rotation; the gyro reads only the false rate G*f under a constant
+% specific force. With compensation the attitude must not move in 2 s.
+fBoost = [0.5; -0.3; 150];
+G = MEKF.gyro_gsens_matrix;
+SK = MEKF; SK.sigma_g = 0; SK.sigma_a = 0; SK.sigma_bg = 0; SK.sigma_ba = 0;
+SK.baro_scale_enabled = false;
+drift = zeros(1,2); modes = [true false];
+for j=1:2
+    SK.gyro_gsens_compensation = modes(j);
+    qe = qTrue; ve = zeros(3,1); pe = zeros(3,1);
+    for k=1:100
+        a = {0.02,G*fBoost,fBoost,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...
+            qe,ve,pe,zeros(3,1),zeros(3,1),zeros(16),false,false,false,false,10,-1, ...
+            false,false,SK,[0;0],GNSSConfig,[1;-1]};
+        [qe,ve,pe] = feval(fn.mekf,a{:});
+    end
+    drift(j) = rad2deg(norm(navRotation(qTrue,qe)));
+end
+add('K1','Compensation on: attitude drift in 2 s at 15 g with gyro = G*f [deg]',drift(1),0, ...
+    '< 1e-9',drift(1)<1e-9,'MEKF.gyro_gsens_compensation');
+add('K1','Compensation off: same case [deg]',drift(2),rad2deg(norm(G*fBoost))*2,'info',[], ...
+    'expected |G f| * 2 s');
+add('K2',sprintf('Onboard g-sensitivity matrix = %s profile matrix (compensation %s)', ...
+    Sensor.ErrorProfile,mat2str(MEKF.gyro_gsens_compensation)), ...
+    max(abs(G-Sensor.Gyro.Error.GSensitivity),[],'all'),0,'== 0', ...
+    isequal(G,Sensor.Gyro.Error.GSensitivity),'rocketPlantMain');
+
 %% P. Covariance transition of the code vs finite differences of its propagation
 S = MEKF; S.sigma_g = 0; S.sigma_a = 0; S.sigma_bg = 0; S.sigma_ba = 0;
+S.gyro_gsens_compensation = false;    % ideal gyro inputs: no g-sensitivity
 S.baro_scale_enabled = false;
 dt = 0.02; gyro = [0.2; -0.1; 3]; bg = [1e-3; -2e-3; 5e-4];
 args = @(qq,vv,ppp,bgg,baa,P) {dt,gyro,acc,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...

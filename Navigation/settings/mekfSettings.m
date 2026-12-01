@@ -29,6 +29,15 @@ MEKF.sigma_mag      = 3.0e-2; % Normalized magnetic direction uncertainty [-] (v
 MEKF.mag_heading_only   = false;
 MEKF.sigma_mag_heading  = 3.0e-2; % Heading measurement noise [rad] (heading mode).
 MEKF.mag_min_horizontal = 0.1;    % Minimum normalized horizontal field [-].
+
+% Gyro g-sensitivity compensation (review item NAV-30). When true, the MEKF
+% subtracts gyro_gsens_matrix*(acc_b - ba) from the measured rate before the
+% propagation and the stationary update. false keeps the raw rate (the pad
+% bias estimate then absorbs the 1 g value, and the burn adds up to ~1 deg/s).
+% rocketPlantMain.m sets the matrix from the sensor profile; replace it with
+% the matrix measured by calibration test T3 (docs/imu-calibration-procedure.md).
+MEKF.gyro_gsens_compensation = true;
+MEKF.gyro_gsens_matrix = zeros(3);  % [rad/s per m/s^2], set by rocketPlantMain.m
 MEKF.sigma_baro_p   = 10.0;   % Pressure noise [Pa], after startup zeroing.
 MEKF.sigma_gps_p    = [1; 1; 5]; % Legacy position [m]; active R uses GNSS fix metadata.
 MEKF.acc_gate      = 0.25;    % Fractional gravity-norm gate.

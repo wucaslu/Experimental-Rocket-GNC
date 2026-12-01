@@ -64,6 +64,11 @@ RocketInitialState = rocketPlantInitialize(Rocket);
 LLA0 = [Rocket.Latitude; Rocket.Longitude; Rocket.AltitudeMSL];
 q0 = RocketInitialState(7:10); % body -> NED, scalar-last
 run(fullfile(rocketNavigationDir,'settings','gnssDatumSettings.m'));
+% Onboard gyro g-sensitivity matrix (review item NAV-30). Stand-in for the
+% calibration result: the nominal matrix of the active sensor profile. Monte
+% Carlo draws the true matrix per run while this onboard copy stays nominal.
+% Replace with the matrix measured by calibration test T3 when available.
+MEKF.gyro_gsens_matrix = Sensor.Gyro.Error.GSensitivity;
 % Onboard gravity uses the surveyed site latitude (review items NAV-14/23).
 MEKF.gravity_latitude_rad = LLA0(1);
 assert(isfinite(MEKF.gravity_latitude_rad) && abs(MEKF.gravity_latitude_rad) <= pi/2, ...

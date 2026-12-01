@@ -23,8 +23,10 @@ MEKF.sigma_ba = 8.2e-4;
 
 MEKF.sigma_acc_tilt = 5.0e-2; % Normalized direction [-].
 % Magnetic weight retained after bounded trials on the current spinning case.
-% Correlated errors, the order-3 reference and first-order covariance
-% propagation still limit statistical accuracy; see mekf-tuning-v2 evidence.
+% The onboard field model is IGRF degree 13 since review item NAV-03.
+% Correlated magnetometer errors (hard and soft iron, mounting), fused here as
+% white, and first-order covariance propagation (NAV-13) still limit
+% statistical accuracy; see NAV-07 in RocketPlant/review-issues.md.
 MEKF.sigma_mag      = 3.0e-2; % Normalized magnetic direction uncertainty [-] (vector mode).
 % Magnetometer update (review item NAV-32). false (default): full-vector
 % update with sigma_mag, which corrects heading and tilt. true: heading-only
@@ -52,9 +54,11 @@ MEKF.gyro_gsens_matrix = zeros(3);  % [rad/s per m/s^2], set by rocketPlantMain.
 % the boost without inflating the coast. tau converts that slowly varying
 % error into white noise. false keeps the constant sigma_a.
 MEKF.acc_force_noise_enabled = true;
-% Tuned 2026-12-01 (sweep sigma_a 1.0/0.3/0.1, tau 1/3 s, both profiles): tau =
-% 1 s with sigma_a = 1.0 gives boost velocity NEES/3 0.73 (stressed) and 1.55
-% (calibrated), from 3.8 and 2.3 without the term.
+% Tuned 2026-12-01 (sweep sigma_a 1.0/0.3/0.1, tau 1/3 s, both profiles):
+% tau = 1 s. With sigma_a = 1.0 the term took single-seed boost velocity
+% NEES/3 from 3.8/2.3 to 0.73/1.55 (stressed/calibrated). With the current
+% sigma_a = 0.3 (NAV-12) and launch detection (NAV-09), a 10-run Monte Carlo
+% gives 0.40/1.15.
 MEKF.acc_force_noise_tau = 1.0;     % [s]
 MEKF.acc_force_noise_k = 0;         % [-], set from the sensor profile by rocketPlantMain.m
 MEKF.acc_force_noise_nl = 0;        % [1/(m/s^2)], set by rocketPlantMain.m

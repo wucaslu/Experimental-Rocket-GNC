@@ -1,5 +1,19 @@
+%% Initialization of Navigation.slx: LEGACY replay model (review item NAV-31)
+% Navigation.slx replays flight_data_corrected.csv (a RocketPy trajectory)
+% through its own copy of the Sensors subsystem and an OLDER 15-state MEKF
+% (GNSS velocity input, no barometric scale state). The Navigation review
+% fixes since 2026-12 (onboard IGRF degree, local gravity, gyro g-sensitivity
+% compensation, thrust-scaled accelerometer noise, correlated GNSS inflation,
+% launch detection, coarse alignment) exist only in
+% RocketPlant/NavigationRocketPlant.slx and are not ported here; use that
+% model for GNC analysis. This model still reads the shared settings
+% (sensorSettings.m through its PostLoadFcn, mekfSettings.m below), so their
+% retuned values (e.g. sigma_a, sigma_baro_p, sigma_bg) reach this older
+% filter too. Silence the notice with warning('off','Navigation:LegacyModel').
 clc
 close all
+warning('Navigation:LegacyModel', ['Navigation.slx is a legacy replay model ' ...
+    'with an older MEKF; review fixes live in RocketPlant/NavigationRocketPlant.slx.']);
 
 addpath("C:\Users\wujia\.matlab\agentic-toolkits\simulink")
 satk_initialize

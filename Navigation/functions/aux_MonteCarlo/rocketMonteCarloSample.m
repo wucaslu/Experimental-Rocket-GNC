@@ -110,7 +110,13 @@ vars.RocketInitialState=rocketPlantInitialize(vars.Rocket);
 vars.LLA0=[R.Latitude;R.Longitude;R.AltitudeMSL];
 % Rail uncertainty is true geometry; onboard initial attitude retains its
 % nominal surveyed value plus a separate initial-estimate error.
-vars.q0=attitudeError(nominal.q0,sample.NavAttitudeErrorRad);
+if norm(nominal.q0)<0.5
+    % Zero quaternion: the MEKF aligns from its own sensors (NAV-09), so
+    % there is no initial-estimate error to apply.
+    vars.q0=nominal.q0;
+else
+    vars.q0=attitudeError(nominal.q0,sample.NavAttitudeErrorRad);
+end
 vars.p0=nominal.p0+sample.NavPositionErrorNEDM;
 vars.v0=nominal.v0+sample.NavVelocityErrorNEDMps;
 vars.bg0=nominal.bg0+sample.NavGyroBiasErrorRadps;

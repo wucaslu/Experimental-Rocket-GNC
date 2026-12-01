@@ -42,11 +42,13 @@ Rocket = evalin('base','Rocket'); Weather = evalin('base','Weather');
 MEKF = evalin('base','MEKF'); GNSSConfig = evalin('base','GNSSConfig');
 LLA0 = evalin('base','LLA0'); Environment = evalin('base','Environment');
 Sensor = evalin('base','Sensor'); P0 = evalin('base','P0');
+q0Base = evalin('base','q0'); stationaryTime = evalin('base','stationaryTime');
 load_system(fullfile(navigationDirectory,'RocketPlant',[modelName '.slx']));
 blocks = struct('mekf','Navigation/State Estimation/MEKF', ...
     'lla2ned','Navigation/LLA to NED','ned2lla','Navigation/NED to LLA', ...
     'magnav','Navigation/Magnetic Field Model/Magnetic Field Model', ...
-    'magenv','Enviroment/Magnetic Field Model/Magnetic Field Model');
+    'magenv','Enviroment/Magnetic Field Model/Magnetic Field Model', ...
+    'launch','Navigation/State Estimation/Launch Detector');
 root = sfroot;
 names = fieldnames(blocks); fn = struct();
 for k=1:numel(names)
@@ -266,6 +268,60 @@ add('W2','Option on: applied GNSS R per NED axis [m^2]',appliedR(:,1).',expected
     'rel 1e-6',max(abs(appliedR(:,1)./expectedR-1))<1e-6,'MEKF.gnss_correlated_enabled');
 add('W2','Option off: applied GNSS R = reported variance [m^2]',appliedR(:,2).', ...
     (reported.^2).','rel 1e-6',max(abs(appliedR(:,2)./reported.^2-1))<1e-6,'white GNSS');
+
+%% L. Launch detection and coarse alignment (NAV-09)
+% L1: TRIAD recovers the attitude exactly from noise-free gravity and field.
+worst = 0; rng(11);
+for k=1:50
+    qk = randn(4,1); qk = qk/norm(qk);
+    Ck = quatToDcm(qk);
+    qa = mekfCoarseAlignment(-Ck.'*gravityVector,Ck.'*fieldPad,fieldPad);
+    worst = max(worst,rad2deg(norm(navRotation(qa,qk))));
+end
+add('L1','TRIAD alignment, 50 random attitudes, exact inputs: worst error [deg]',worst,0, ...
+    '< 1e-9',worst<1e-9,'mekfCoarseAlignment');
+% L2: a zero initial quaternion makes the MEKF align at its first step.
+SL = SM; SL.acc_force_noise_enabled = false;
+a = {1e-6,zeros(3,1),-Cn.'*gravityVector,85000,Cn.'*fieldPad,LLA0(3),zeros(3,1),zeros(8,1), ...
+    fieldPad,zeros(4,1),zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),zeros(16),false,false, ...
+    false,false,10,-1,false,false,SL,[0;0],GNSSConfig,[1;-1]};
+qAligned = feval(fn.mekf,a{:});
+alignError = rad2deg(norm(navRotation(qAligned,qTrue)));
+add('L2','MEKF first step from the zero quaternion: error to true attitude [deg]', ...
+    alignError,0,'< 1e-6',alignError<1e-6,'coarse alignment in MEKF');
+% L3: detector sequence: 1 g, a 3-sample spike at 6 s, an early spike at 2 s
+% (before the minimum time), then 3 g from 10 s; detection on the N-th step.
+tt = (0:0.02:12).';
+force = 9.80665*ones(numel(tt),1);
+force(tt>=2 & tt<2.2) = 40;                % 10 samples before min time: ignored
+force(tt>5.99 & tt<6.05) = 40;             % 3 samples (6.00, 6.02, 6.04) < N
+force(tt>9.99) = 30;                       % sustained from 10.00 s
+SD = MEKF; SD.launch_detect_enabled = true;
+stationaryOut = false(numel(tt),1); state = [0;0;-1];
+for k=1:numel(tt)
+    [stationaryOut(k),state] = feval(fn.launch,tt(k),[0;0;-force(k)],state,SD,stationaryTime);
+end
+expectedLaunch = 10+(MEKF.launch_detect_samples-1)*0.02;
+spike = tt>5.99 & tt<6.05;
+pauseOk = all(~stationaryOut(spike)) && all(stationaryOut(tt>=6.05 & tt<9.99)) && ...
+    all(stationaryOut(tt<5.99));
+add('L3','Launch latched at [s]; pad updates pause from the first step above threshold', ...
+    [tt(find(~stationaryOut & tt>9.99,1)) state(3)],[10 expectedLaunch],'1e-9', ...
+    abs(state(3)-expectedLaunch)<1e-9 && all(~stationaryOut(tt>9.99)) && pauseOk, ...
+    'Launch Detector');
+add('L3','3-sample spike at 6 s pauses then resumes the pad; spike before min time ignored', ...
+    double(pauseOk),1,'== 1',pauseOk,'Launch Detector');
+SD.launch_detect_enabled = false; legacyOk = true; state = [0;0;-1];
+for k=1:numel(tt)
+    [s1,state] = feval(fn.launch,tt(k),[0;0;-force(k)],state,SD,7.5);
+    legacyOk = legacyOk && (s1 == (tt(k) < 7.5));
+end
+add('L3','Detection disabled: stationary == t < stationaryTime (legacy)',double(legacyOk),1, ...
+    '== 1',legacyOk,'Launch Detector');
+add('L4',sprintf('Initial quaternion q0 with init_attitude_from_sensors = %d', ...
+    MEKF.init_attitude_from_sensors),q0Base.',NaN,'zero if from sensors', ...
+    (MEKF.init_attitude_from_sensors && all(q0Base==0)) || ...
+    (~MEKF.init_attitude_from_sensors && abs(norm(q0Base)-1)<1e-12),'rocketPlantMain');
 
 %% P. Covariance transition of the code vs finite differences of its propagation
 S = MEKF; S.sigma_g = 0; S.sigma_a = 0; S.sigma_bg = 0; S.sigma_ba = 0;

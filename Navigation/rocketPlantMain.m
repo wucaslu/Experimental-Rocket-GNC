@@ -62,7 +62,14 @@ stationaryTime = Rocket.IgnitionTime;
 marginTime = 5;
 RocketInitialState = rocketPlantInitialize(Rocket);
 LLA0 = [Rocket.Latitude; Rocket.Longitude; Rocket.AltitudeMSL];
-q0 = RocketInitialState(7:10); % body -> NED, scalar-last
+% Initial attitude for Navigation (review item NAV-09): the zero quaternion
+% asks the MEKF to align from its first accelerometer and magnetometer
+% samples; otherwise the true initial attitude is used (legacy).
+if MEKF.init_attitude_from_sensors
+    q0 = zeros(4,1);
+else
+    q0 = RocketInitialState(7:10); % body -> NED, scalar-last
+end
 run(fullfile(rocketNavigationDir,'settings','gnssDatumSettings.m'));
 % Onboard gyro g-sensitivity matrix (review item NAV-30). Stand-in for the
 % calibration result: the nominal matrix of the active sensor profile. Monte

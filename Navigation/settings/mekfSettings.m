@@ -72,6 +72,29 @@ MEKF.gnss_correlated_enabled = true;
 % 5.2 with white fusion; horizontal becomes pessimistic (0.38-0.42).
 MEKF.gnss_correlated_window = 3.0;          % [s]
 MEKF.gnss_correlated_inflation = 1;         % [-], set by rocketPlantMain.m
+
+% Launch detection (review item NAV-09). true: the pad phase (zero-velocity
+% and zero-position updates, bias learning) ends when the measured specific
+% force stays above launch_detect_threshold for launch_detect_samples
+% consecutive steps, after launch_detect_min_time. At rest the measured force
+% stays at 1 g until the vehicle moves, so the pad updates stay valid until
+% motion. false: legacy switch at the configured ignition time stationaryTime
+% (truth). Implemented by the Launch Detector block in Navigation.
+% The pad updates pause from the first step above the threshold (a short
+% excursion resumes them) and launch latches after launch_detect_samples steps.
+% 1.5 g (not 2 g): the measured force only exceeds 2 g about 0.1 s after the
+% vehicle starts moving, and a 2 g threshold left boost velocity NEES/3 at 5
+% (91 without the pause) against 1.05 with 1.5 g (IREC, 2026-12-01).
+MEKF.launch_detect_enabled = true;
+MEKF.launch_detect_threshold = 1.5*9.80665; % [m/s^2]
+MEKF.launch_detect_samples = 5;            % [-] consecutive steps (0.1 s at 50 Hz)
+MEKF.launch_detect_min_time = 5.0;         % [s] ignore start-up transients
+% Initial attitude (review item NAV-09). true: TRIAD coarse alignment from the
+% first accelerometer and magnetometer samples (gravity sets the tilt, the
+% field the heading); rocketPlantMain.m then sets q0 to the zero quaternion,
+% which asks the MEKF to align. false: the true initial attitude (legacy).
+% q0 is computed in rocketPlantMain.m, so change this here, not after it.
+MEKF.init_attitude_from_sensors = true;
 MEKF.gnss_correlated_fraction = zeros(3,1); % [-] per NED axis, set by rocketPlantMain.m
 % Barometer noise (review item NAV-11, 2026-12-01): 5 Pa is the sensor model's
 % per-sample noise (1.2 Pa white with 5 Pa pink) and 8 Pa below the profile

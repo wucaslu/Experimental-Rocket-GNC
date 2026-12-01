@@ -134,6 +134,41 @@ end
 add('J5','Attitude reset G = I - 0.5 skew(dtheta) (first order)',norm(Gfd-Gr),0, ...
     'O(|dth|^2) = 1e-3',norm(Gfd-Gr)<1e-3,'injectError');
 
+%% M. Magnetometer update (NAV-32): one MEKF step with only the magnetometer
+[~,fieldPad] = feval(fn.magenv,[Rocket.Latitude;Rocket.Longitude;LLA0(3)], ...
+    Environment.IGRF13.g,Environment.IGRF13.h,13,0,0,0);
+mTrue = fieldPad/norm(fieldPad);
+inclination = atand(mTrue(3)/hypot(mTrue(1),mTrue(2)));
+qTrue = rocketPlantInitialize(Rocket); qTrue = qTrue(7:10);
+Cn = quatToDcm(qTrue);
+SM = MEKF; SM.sigma_g = 0; SM.sigma_a = 0; SM.sigma_bg = 0; SM.sigma_ba = 0;
+SM.baro_scale_enabled = false; SM.sigma_mag_heading = 1e-6;
+gravityVector = [0;0;mekfNormalGravity(MEKF.gravity_latitude_rad,LLA0(3))];
+magStep = @(qIn,mRef,mode) mekfMagStep(fn.mekf,qIn,Cn.'*mTrue,mRef,-Cn.'*gravityVector, ...
+    LLA0(3),SM,mode,GNSSConfig);
+navRotation = @(qa,qb) vee(quatToDcm(qb)*quatToDcm(qa).');   % rotation from qa to qb, NED
+% M1: a 2 deg heading error with an exact measurement is removed.
+headingError = deg2rad(2);
+qHeading = quatNormalize(quatMultiply(qTrue,deltaQuat(-Cn.'*[0;0;headingError])));
+qOut = magStep(qHeading,mTrue,true);
+residual = navRotation(qOut,qTrue);
+add('M1','Heading-only update removes a 2 deg heading error: remaining error [deg]', ...
+    rad2deg(norm(residual)),0,'< 0.002',rad2deg(norm(residual))<0.002,'NAV-32 sign and H');
+% M2: a reference tilted by 2 deg about North must not tilt the attitude.
+tilted = [1 0 0; 0 cosd(2) -sind(2); 0 sind(2) cosd(2)]*mTrue;
+change = navRotation(qTrue,magStep(qTrue,tilted,true));
+add('M2','Heading-only: tilt change from a 2 deg tilted reference [deg]', ...
+    rad2deg(norm(change(1:2))),0,'< 1e-9',rad2deg(norm(change(1:2)))<1e-9,'NAV-32 tilt immunity');
+changeVector = navRotation(qTrue,magStep(qTrue,tilted,false));
+add('M2','Vector mode (legacy): tilt change from the same reference [deg]', ...
+    rad2deg(norm(changeVector(1:2))),NaN,'info',[],'why NAV-32 was needed');
+% M3: a 1 deg tilt error leaks into heading by about tan(inclination).
+qTilt = quatNormalize(quatMultiply(qTrue,deltaQuat(Cn.'*[deg2rad(1);0;0])));
+leak = navRotation(qTilt,magStep(qTilt,mTrue,true));
+add('M3',sprintf('Heading change per 1 deg of tilt error (inclination %.1f deg) [deg]', ...
+    inclination),rad2deg(abs(leak(3))),tand(inclination),'info',[], ...
+    'tilt leak, deliberately not in H');
+
 %% P. Covariance transition of the code vs finite differences of its propagation
 S = MEKF; S.sigma_g = 0; S.sigma_a = 0; S.sigma_bg = 0; S.sigma_ba = 0;
 S.baro_scale_enabled = false;
@@ -302,6 +337,22 @@ assert(report.Passed,'NavigationCheck:Failed','Navigation checks failed: %s.', .
         fprintf('%s %s %s: value %s, expected %s (%s)\n',result,id,name, ...
             mat2str(value,5),mat2str(expected,5),tolerance);
     end
+end
+
+function qOut = mekfMagStep(mekfName,qIn,magBody,magRef,accBody,h0,S,headingOnly,GNSSConfig)
+% One MEKF step (dt = 1 microsecond) with only the magnetometer update active,
+% an isotropic 10 deg attitude covariance and no other uncertainty.
+S.mag_heading_only = headingOnly;
+P = zeros(16); P(1:3,1:3) = deg2rad(10)^2*eye(3);
+a = {1e-6,zeros(3,1),accBody,85000,magBody,h0,zeros(3,1),zeros(8,1),magRef, ...
+    qIn,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),P,false,true,false,false,10,-1, ...
+    false,false,S,[0;0],GNSSConfig,[1;-1]};
+qOut = feval(mekfName,a{:});
+end
+
+function w = vee(R)
+% Small-angle rotation vector of R = I + skew(w).
+w = [R(3,2)-R(2,3); R(1,3)-R(3,1); R(2,1)-R(1,2)]/2;
 end
 
 function name = writeRenamed(script,newName,folder)

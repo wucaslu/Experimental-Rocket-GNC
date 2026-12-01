@@ -20,7 +20,15 @@ MEKF.sigma_acc_tilt = 5.0e-2; % Normalized direction [-].
 % Magnetic weight retained after bounded trials on the current spinning case.
 % Correlated errors, the order-3 reference and first-order covariance
 % propagation still limit statistical accuracy; see mekf-tuning-v2 evidence.
-MEKF.sigma_mag      = 3.0e-2; % Normalized magnetic direction uncertainty [-].
+MEKF.sigma_mag      = 3.0e-2; % Normalized magnetic direction uncertainty [-] (vector mode).
+% Magnetometer update (review item NAV-32). false (default): full-vector
+% update with sigma_mag, which corrects heading and tilt. true: heading-only
+% update, which cannot tilt the attitude but leaves tilt unreferenced after
+% liftoff (the accelerometer no longer sees gravity): full flights diverged to
+% 33-46 deg at apogee for sigma_mag_heading 0.03-0.10 rad, so it is not used.
+MEKF.mag_heading_only   = false;
+MEKF.sigma_mag_heading  = 3.0e-2; % Heading measurement noise [rad] (heading mode).
+MEKF.mag_min_horizontal = 0.1;    % Minimum normalized horizontal field [-].
 MEKF.sigma_baro_p   = 10.0;   % Pressure noise [Pa], after startup zeroing.
 MEKF.sigma_gps_p    = [1; 1; 5]; % Legacy position [m]; active R uses GNSS fix metadata.
 MEKF.acc_gate      = 0.25;    % Fractional gravity-norm gate.

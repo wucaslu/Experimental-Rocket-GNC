@@ -17,6 +17,7 @@ function report = checkNavigation(outputDirectory)
 %   L  launch detection and coarse alignment (NAV-09);
 %   I  initialization (accelerometer-bias prior from the sensor profile);
 %   A  accelerometer attitude information only on the pad (NAV-10);
+%   N  onboard calibration correction before the MEKF (NAV-18);
 %   B  the barometer-scale estimator and its integration in the MEKF.
 % report = checkNavigation(outputDirectory) also writes navigation-checks.json.
 %
@@ -79,6 +80,22 @@ mekfBlock = [modelName '/' blocks.mekf];
 mekfChart = root.find('-isa','Stateflow.EMChart','Path',mekfBlock);
 mekfInputs = mekfChart.find('-isa','Stateflow.Data','Scope','Input');
 hasTiltInput = any(strcmp({mekfInputs.Name},'use_acc_tilt'));
+% Onboard calibration correction (NAV-18): which block feeds the MEKF's gyro,
+% accelerometer and magnetometer inputs and the Launch Detector's force input.
+navCalibration = evalin('base','NavCalibration');
+correctionBlock = [modelName '/Navigation/State Estimation/Calibration Correction'];
+correctionChart = root.find('-isa','Stateflow.EMChart','Path',correctionBlock);
+correctionScript = '';
+if ~isempty(correctionChart), correctionScript = correctionChart.Script; end
+feeds = {mekfBlock,'gyro_b'; mekfBlock,'acc_b'; mekfBlock,'mag_b'; ...
+    [modelName '/' blocks.launch],'acc_b'};
+feedSource = cell(size(feeds,1),1);
+for k = 1:size(feeds,1)
+    chartK = root.find('-isa','Stateflow.EMChart','Path',feeds{k,1});
+    port = chartK.find('-isa','Stateflow.Data','Scope','Input','Name',feeds{k,2}).Port;
+    ph = get_param(feeds{k,1},'PortHandles');
+    feedSource{k} = get_param(get_param(get_param(ph.Inport(port),'Line'),'SrcBlockHandle'),'Name');
+end
 if ~modelWasLoaded, close_system(modelName,0); end
 addpath(workFolder);
 rehash;
@@ -497,6 +514,85 @@ add('A2','Flight mode: attitude change from an accelerometer reading tilted 10 d
 add('A3','Pad mode: attitude change toward the same reading [deg]',moved(2),10,'> 5', ...
     moved(2)>5,'stationary accelerometer update (zeroUpdate)');
 
+%% N. Onboard calibration correction (NAV-18)
+% N1: the correction inverts the calibration models exactly. Random
+% parameters (bias, 3x3 K, second-order term, g-sensitivity, magnetometer,
+% body rotation); body-frame truth -> calibration frame -> raw outputs.
+rng(18);
+Cn = navCalibrationIdentity(); Cn.Enabled = true;
+Cn.Acc.Bias = 0.2*randn(3,1); Cn.Acc.K = eye(3) + 0.02*randn(3); Cn.Acc.K2 = 1e-5*randn(3,1);
+Cn.Gyro.Bias = 0.01*randn(3,1); Cn.Gyro.K = eye(3) + 0.02*randn(3); Cn.Gyro.K2 = 1e-5*randn(3,1);
+Cn.Gyro.G = 1e-4*randn(3);
+Cn.Mag.Bias = 2e-6*randn(3,1); Cn.Mag.K = eye(3) + 0.02*randn(3);
+Cn.Rotation = quatToDcm(quatNormalize(randn(4,1)));
+forwardRaw = @(C,fB,wB,BB) deal( ...
+    C.Gyro.Bias + C.Gyro.K*(C.Rotation.'*wB) + C.Gyro.K2.*(C.Gyro.K*(C.Rotation.'*wB)).^2 + ...
+        C.Gyro.G*(C.Rotation.'*fB), ...
+    C.Acc.Bias + C.Acc.K*(C.Rotation.'*fB) + C.Acc.K2.*(C.Acc.K*(C.Rotation.'*fB)).^2, ...
+    C.Mag.Bias + C.Mag.K*(C.Rotation.'*BB));
+worstN1 = 0;
+for k = 1:200
+    fB = 150*randn(3,1); wB = 10*randn(3,1); BB = 50e-6*randn(3,1);
+    [yG,yA,yM] = forwardRaw(Cn,fB,wB,BB);
+    [wH,fH,BH] = navCalibrationCorrect(yG,yA,yM,Cn);
+    worstN1 = max([worstN1, norm(fH-fB)/norm(fB), norm(wH-wB)/norm(wB), norm(BH-BB)/norm(BB)]);
+end
+add('N1','Correction inverts the calibration models (200 random samples): max relative error', ...
+    worstN1,0,'< 1e-10',worstN1 < 1e-10,'navCalibrationCorrect');
+% N2: same result as the offline tool imuCalibrationApply (calibration frame).
+addpath(fullfile(navigationDirectory,'functions','aux_Calibration'));
+Cr = Cn; Cr.Rotation = eye(3);
+YA = zeros(3,50); YG = zeros(3,50); fOn = zeros(3,50); wOn = zeros(3,50);
+for k = 1:50
+    [YG(:,k),YA(:,k),~] = forwardRaw(Cr,150*randn(3,1),10*randn(3,1),zeros(3,1));
+    [wOn(:,k),fOn(:,k)] = navCalibrationCorrect(YG(:,k),YA(:,k),zeros(3,1),Cr);
+end
+calApply = struct('Acc',Cr.Acc,'Gyro',Cr.Gyro);
+[fOff,wOff] = imuCalibrationApply(calApply,YA,YG);
+differenceN2 = max([max(abs(fOn - fOff),[],'all')/max(abs(fOff),[],'all'), ...
+    max(abs(wOn - wOff),[],'all')/max(abs(wOff),[],'all')]);
+add('N2','Onboard correction vs imuCalibrationApply (50 samples): max relative difference', ...
+    differenceN2,0,'< 1e-12',differenceN2 < 1e-12,'same calibration law offline and on board');
+% N3: disabled (the default) passes the samples through bit-identically.
+yIn = {10*randn(3,1),150*randn(3,1),50e-6*randn(3,1)};
+[wP,fP,BP] = navCalibrationCorrect(yIn{:},navCalibrationIdentity());
+add('N3','Disabled correction returns the raw samples unchanged',double(isequal({wP,fP,BP},yIn)), ...
+    1,'== 1',isequal({wP,fP,BP},yIn),'navCalibrationIdentity');
+% N4: model wiring.
+wired = all(strcmp(feedSource,'Calibration Correction')) && ...
+    contains(correctionScript,'navCalibrationCorrect(gyro_raw, acc_raw, mag_raw, NavCalibration)');
+add('N4','MEKF gyro/acc/mag and Launch Detector acc are fed by the Calibration Correction block', ...
+    double(wired),1,'== 1',wired,strjoin(feedSource.',', '));
+% N5: default settings, and a calibration loaded from a file.
+defaultOk = ~navCalibration.Enabled && MEKF.gyro_gsens_compensation;
+add('N5','Default: correction disabled, MEKF g-sensitivity compensation on', ...
+    double(defaultOk),1,'== 1',defaultOk,'navCalibrationSettings ''none''');
+calibrationFile = fullfile(workFolder,'navcal-test.mat');
+Cf = Cn;                                   % with tiny bench uncertainties
+for name = {'Bias','ScaleFactor','NonOrthogonality','MountingRotation'}
+    Cf.Uncertainty.Acc.(name{1}) = 1e-9*ones(3,1);
+    Cf.Uncertainty.Gyro.(name{1}) = 1e-9*ones(3,1);
+end
+fileContent = struct('NavCalibration',Cf); save(calibrationFile,'-struct','fileContent');
+[navFromFile,mekfFromFile,P0FromFile] = initWithCalibrationFile(navigationDirectory,calibrationFile);
+fileOk = navFromFile.Enabled && isequal(navFromFile.Gyro.G,Cn.Gyro.G) && ...
+    isequal(navFromFile.Rotation,Cn.Rotation) && ~mekfFromFile.gyro_gsens_compensation;
+add('N5','File source: calibration loaded, MEKF g-sensitivity compensation switched off', ...
+    double(fileOk),1,'== 1',fileOk,'NavCalibrationSource ''file''; rocketPlantMain');
+% N6: with tiny calibration uncertainties the MEKF error budget is floored at
+% the 'calibrated' profile: the same k coefficients and bias prior as that profile.
+floorProfile = imuLoadSensorSettings('calibrated');
+ea = floorProfile.Acc.Error; eg = floorProfile.Gyro.Error;
+kAccFloor = sqrt(max(abs(ea.ScaleFactor))^2 + norm(ea.MountingRotation)^2 + max(abs(ea.NonOrthogonality))^2);
+kGyroFloor = sqrt(max(abs(eg.ScaleFactor))^2 + max(abs(eg.NonOrthogonality))^2);
+priorFloor = sqrt(max(abs(ea.Bias))^2 + (9.80665*max(abs(ea.ScaleFactor)))^2 + ...
+    (9.80665*norm(ea.MountingRotation))^2 + (9.80665*max(abs(ea.NonOrthogonality)))^2);
+floorValues = [mekfFromFile.acc_force_noise_k mekfFromFile.gyro_rate_noise_k sqrt(P0FromFile(13,13))];
+floorExpected = [kAccFloor kGyroFloor priorFloor];
+add('N6','Calibration on, tiny uncertainties: k_acc, k_gyro, bias prior [m/s^2] = calibrated-profile floor', ...
+    floorValues,floorExpected,'rel 1e-12',max(abs(floorValues./floorExpected - 1)) < 1e-12, ...
+    'rocketPlantMain error budget');
+
 %% B. Barometer-scale estimator and its MEKF integration
 try
     checkBaroScaleEstimator();
@@ -551,6 +647,16 @@ assert(report.Passed,'NavigationCheck:Failed','Navigation checks failed: %s.', .
         fprintf('%s %s %s: value %s, expected %s (%s)\n',result,id,name, ...
             mat2str(value,5),mat2str(expected,5),tolerance);
     end
+end
+
+function [navCal,mekf,P0] = initWithCalibrationFile(navigationDirectory,file)
+% rocketPlantMain.m in this function's workspace with a calibration file.
+NavCalibrationSource = 'file'; %#ok<NASGU> consumed by navCalibrationSettings.m
+NavCalibrationFile = file; %#ok<NASGU>
+evalc('run(fullfile(navigationDirectory,''rocketPlantMain.m''))');
+navCal = eval('NavCalibration');
+mekf = eval('MEKF');
+P0 = eval('P0');
 end
 
 function qOut = mekfMagStep(mekfName,qIn,magBody,magRef,accBody,h0,S,headingOnly,GNSSConfig)

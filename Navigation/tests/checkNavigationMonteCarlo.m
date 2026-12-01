@@ -26,6 +26,10 @@ function report = checkNavigationMonteCarlo(options)
 %                   only after an intended change, and review the diff.
 %   OutputDirectory '' or a folder for navigation-montecarlo-checks.json
 %   Verbose         true (one line per run)
+%   Calibration     'none' (default) or another NavCalibrationSource, e.g.
+%                   'simulated' (onboard calibration of each run's sensors,
+%                   review item NAV-18; about 10 s more per run). Its
+%                   baselines are navigation-montecarlo-<profile>-<calibration>.json.
 % Runtime: about 15-20 min for both profiles at 10 runs (30-60 s per run;
 % the first run also compiles the model). Two MATLAB sessions, one profile
 % each, halve the wall time.
@@ -37,7 +41,7 @@ if nargin<1
     options = struct();
 end
 o = struct('Profiles',{{'stressed','calibrated'}},'Runs',10,'UpdateBaseline',false, ...
-    'OutputDirectory','','Verbose',true);
+    'OutputDirectory','','Verbose',true,'Calibration','none');
 names = fieldnames(options);
 for i = 1:numel(names)
     o.(names{i}) = options.(names{i});
@@ -67,7 +71,7 @@ results = struct();
 for ip = 1:numel(o.Profiles)
     profile = char(o.Profiles{ip});
     tProfile = tic;
-    nominal = buildNominal(navigationDirectory,profile);
+    nominal = buildNominal(navigationDirectory,profile,char(o.Calibration));
     mc = rocketMonteCarloSettings();
     mc.NominalVariables = nominal;
     mc.RunSimulations = false;
@@ -85,6 +89,10 @@ for ip = 1:numel(o.Profiles)
     M = nan(o.Runs,numel(metricInfo));
     failures = {};
     for k = 1:o.Runs
+        if strlength(cases(k).SampleError) > 0
+            failures{end+1} = sprintf('run %d: case preparation: %s',k,cases(k).SampleError); %#ok<AGROW>
+            continue
+        end
         vars = cases(k).Variables;
         in = Simulink.SimulationInput(modelName);
         in = in.setModelParameter('InitFcn','','FastRestart','off','LoadExternalInput','off', ...
@@ -143,7 +151,13 @@ assert(report.Passed,'NavigationMonteCarlo:Failed','Navigation Monte Carlo check
     strjoin(failedIds,', '));
 
     function checkProfile(profile,M,failures,seed)
-        tag = sprintf('[%s, %d runs]',profile,size(M,1));
+        calibration = char(o.Calibration);
+        if strcmp(calibration,'none')
+            key = profile;
+        else
+            key = [profile '-' calibration];
+        end
+        tag = sprintf('[%s, %d runs]',key,size(M,1));
         complete = all(isfinite(M(:,~[metricInfo.MayBeNaN])),2);
         add('N1',sprintf('%s runs completed',tag),nnz(complete),size(M,1),'all', ...
             isempty(failures) && all(complete),strjoin([{'runRocketMonteCarlo draws'} failures],'; '));
@@ -175,7 +189,7 @@ assert(report.Passed,'NavigationMonteCarlo:Failed','Navigation Monte Carlo check
         add('A1',sprintf('%s RMS apogee altitude error over runs [m]',tag), ...
             sqrt(mean(apogee.^2)),NaN,'info',[],'estimate minus truth at the true apogee');
         % Regression against the baseline
-        file = fullfile(baselineDirectory,sprintf('navigation-montecarlo-%s.json',profile));
+        file = fullfile(baselineDirectory,sprintf('navigation-montecarlo-%s.json',key));
         if o.UpdateBaseline
             writeBaseline(file,profile,M,seed,metricInfo,navigationDirectory,modelName);
             add('R1',sprintf('%s baseline written',tag),1,1,'info',[],file);
@@ -301,13 +315,14 @@ v.latchMinusLift = tLatch - tLift; v.earlyLatch = double(tLatch < tLift);
 m = cellfun(@(name) v.(name),{info.Name});
 end
 
-function vars = buildNominal(navigationDirectory,profile)
+function vars = buildNominal(navigationDirectory,profile,calibration)
 % Initialized variable snapshot of one sensor profile, in this workspace.
 SensorErrorProfile = profile; %#ok<NASGU> consumed by sensorSettings.m
+NavCalibrationSource = calibration; %#ok<NASGU> consumed by navCalibrationSettings.m
 required = {'Rocket','RocketInitialState','Weather','Airbrake','AirbrakeInitialState', ...
     'CdLookup','Sensor','MEKF','Environment','GNSSConfig','GNSSInitialState', ...
     'GNSSReceiverStateBus','LLA0','stationaryTime','marginTime','P0','q0','p0', ...
-    'v0','ba0','bg0','pressure0','g0'};
+    'v0','ba0','bg0','pressure0','g0','NavCalibration'};
 evalc('run(fullfile(navigationDirectory,''rocketPlantMain.m''))');
 vars = struct();
 for k = 1:numel(required)

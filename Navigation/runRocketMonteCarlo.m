@@ -237,6 +237,11 @@ if ~isempty(options.NominalVariables)
         % their controller selector while providing the new chart's fields.
         vars.Airbrake.MPC=airbrakeMPCSettings();
     end
+    if ~isfield(vars,'NavCalibration')
+        % Snapshots that predate the onboard calibration block (NAV-18) run
+        % with it disabled, i.e. as before.
+        vars.NavCalibration=navCalibrationIdentity();
+    end
     return
 end
 RocketParameterSet=char(options.ParameterSet); %#ok<NASGU> consumed by initialization script
@@ -262,6 +267,7 @@ end
 run(fullfile(navigationDirectory,'rocketPlantMain.m'));
 vars=struct();
 for k=1:numel(required),vars.(required{k})=eval(required{k});end
+vars.NavCalibration=NavCalibration; % onboard calibration block (NAV-18)
 end
 
 function samples=flattenSamples(cases)

@@ -184,6 +184,19 @@ if isfield(u,'SensorSystematicRelative') && u.SensorSystematicRelative>0 && ...
     vars.Sensor.Baro.Bias=draw(nominal.Sensor.Baro.Bias);
     sample.SensorErrors.BaroBias=vars.Sensor.Baro.Bias;
 end
+% Onboard calibration of each dispersed sensor set (review item NAV-18). With
+% NavCalibration.Mode 2 (simulated), every Monte Carlo IMU is calibrated on its
+% own simulated bench session (imuSimulatedBenchCalibration, about 10 s). The
+% seed is drawn last, so every earlier draw is unchanged, and nothing is
+% drawn in the other modes. The MEKF tuning stays nominal.
+sample.NavCalibrationSeed=NaN;
+if isfield(vars,'NavCalibration') && vars.NavCalibration.Enabled && ...
+        isfield(vars.NavCalibration,'Mode') && isequal(vars.NavCalibration.Mode,2)
+    calibrationSeed=randi(stream,2^31-1);
+    addpath(fullfile(fileparts(fileparts(mfilename('fullpath'))),'aux_Calibration'));
+    vars.NavCalibration=imuSimulatedBenchCalibration(vars.Sensor,struct('Seed',calibrationSeed));
+    sample.NavCalibrationSeed=calibrationSeed;
+end
 vars.GNSSConfig=vars.Sensor.GPS;
 vars.GNSSInitialState=gnssPositionInitialize(vars.LLA0,vars.GNSSConfig);
 sample.Motor=motorInfo;

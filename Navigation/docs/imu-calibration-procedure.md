@@ -380,6 +380,8 @@ Simulated session results (defaults, 2026-11-30): `runImuCalibration` takes abou
 | `imuAllanDeviation`, `imuAllanFit` | T1 |
 | `imuThermalFit`, `imuThermalEvaluate` | T6 |
 | `imuCalibrationApply` | Correction of raw samples |
+| `imuNavigationCalibration` | Calibration results → parameters of the Navigation `Calibration Correction` block (NAV-18) |
+| `imuSimulatedBenchCalibration` | Simulated T2/T3/T4 + T10 session of given sensors → block parameters with uncertainties |
 | `imuCalibrationDecompose` | K → ScaleFactor, NonOrthogonality, MountingRotation, with standard uncertainties |
 | `imuCalibrationSimulate` | Synthetic data with the Sensors error law (verification, rehearsal) |
 
@@ -480,6 +482,11 @@ A failed check stops the use of the calibration for flight until it is understoo
 
 1. **Calibration record** (section 13): the parameters with covariance, the uncertainty budget, the χ²/dof and verification results, and the hashes of the raw logs.
 2. **Flight software (NAV-18):** apply `imuCalibrationApply` (K⁻¹, b, K2, G, thermal models) before the MEKF, and the magnetometer correction `K\(y − b)` of T10. Put the calibration ID in telemetry. The MEKF bias states then carry only the residual bias.
+   **In the simulation** the same correction runs in the `Calibration Correction` block before the MEKF (`navCalibrationCorrect`, the per-sample form of `imuCalibrationApply` plus the magnetometer and the T8 rotation; no temperature model). Select it with `NavCalibrationSource` before `rocketPlantMain.m`:
+   - `'file'` with `NavCalibrationFile`: a `.mat` holding `cal` and `report` as saved by `runImuCalibration`, optionally `calMag` (T10) and `bodyRotation` (T8). `imuNavigationCalibration` builds the block parameters and copies the uncertainties.
+   - `'simulated'`: `imuSimulatedBenchCalibration` calibrates the simulated sensors themselves (T2/T3/T4 with `runImuCalibration`, then T10), about 10 s; Monte Carlo recalibrates every dispersed sensor set.
+   - `'none'` (default): no correction, the raw outputs reach the MEKF.
+   With a correction on, `rocketPlantMain.m` takes the MEKF error budget (accelerometer and gyro error coefficients, accelerometer-bias prior) from the calibration's standard uncertainties, and switches off the MEKF's own g-sensitivity compensation.
 3. **Simulation, `calibrated` SensorErrorProfile:** set each `Error.*` magnitude to the **standard uncertainty (k = 1)** of the residual: Type A from `imuCalibrationDecompose(K, CovarianceK).Std`, combined with the Type B and T7 terms. Keep the profile's fixed sign pattern. `rocketMonteCarloSample` then draws each term as N(0, profile value × `SensorSystematicRelative`), which is the correct dispersion for a calibrated sensor. For the bias, use the T7 turn-on repeatability plus the thermal term, not the bench Type A value.
 4. **Noise and filter:** `Noise.White.PSD = √2·N`, `Noise.Brown.Sigma = K` (T1). `MEKF.sigma_bg` and `MEKF.sigma_ba` change with the Brown terms, and the P0 bias priors (`rocketPlantMain.m`) follow T7 (NAV-21).
 

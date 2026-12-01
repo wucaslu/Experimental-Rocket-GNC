@@ -76,6 +76,16 @@ MEKF.acc_force_noise_k = sqrt(max(abs(Sensor.Acc.Error.ScaleFactor))^2 + ...
     norm(Sensor.Acc.Error.MountingRotation)^2 + ...
     max(abs(Sensor.Acc.Error.NonOrthogonality))^2);
 MEKF.acc_force_noise_nl = Sensor.Acc.NonLinearity/Sensor.Acc.UpperLim;
+% Correlated GNSS error inflation (review item NAV-12): the correlated share
+% of the receiver's variance per NED axis and the N-fix averaging factor.
+gnssCorrelatedVariance = GNSSConfig.Correlated.Sigma.^2;
+MEKF.gnss_correlated_fraction = gnssCorrelatedVariance./ ...
+    (gnssCorrelatedVariance + GNSSConfig.Noise.White.Position.Sigma.^2);
+gnssPhi = exp(-GNSSConfig.Ts/GNSSConfig.Correlated.Tau);
+gnssFixes = max(1,round(MEKF.gnss_correlated_window/GNSSConfig.Ts));
+gnssLags = 1:gnssFixes-1;
+MEKF.gnss_correlated_inflation = 1 + 2*sum((1-gnssLags/gnssFixes).*gnssPhi.^gnssLags);
+clear gnssCorrelatedVariance gnssPhi gnssFixes gnssLags
 % Onboard gravity uses the surveyed site latitude (review items NAV-14/23).
 MEKF.gravity_latitude_rad = LLA0(1);
 assert(isfinite(MEKF.gravity_latitude_rad) && abs(MEKF.gravity_latitude_rad) <= pi/2, ...

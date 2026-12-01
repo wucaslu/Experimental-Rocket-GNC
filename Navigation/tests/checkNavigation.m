@@ -233,6 +233,40 @@ add('Q2',sprintf('Coefficients from the %s profile: k [-], c [1/(m/s^2)]',Sensor
     abs(MEKF.acc_force_noise_nl*Sensor.Acc.UpperLim/Sensor.Acc.NonLinearity-1)<1e-12, ...
     'rocketPlantMain');
 
+%% W. Correlated GNSS error inflation (NAV-12)
+% W1: the factor equals the exact variance of an N-fix average of a
+% Gauss-Markov sequence, relative to treating the fixes as independent.
+phi = exp(-GNSSConfig.Ts/GNSSConfig.Correlated.Tau);
+nFix = max(1,round(MEKF.gnss_correlated_window/GNSSConfig.Ts));
+correlation = phi.^abs((1:nFix)'-(1:nFix));
+exactRatio = sum(correlation,'all')/nFix;          % var(mean)*N/sigma^2
+add('W1',sprintf('Inflation factor for a %.1f s window (%d fixes) vs brute-force average', ...
+    MEKF.gnss_correlated_window,nFix),MEKF.gnss_correlated_inflation,exactRatio,'rel 1e-12', ...
+    abs(MEKF.gnss_correlated_inflation/exactRatio-1)<1e-12,'rocketPlantMain');
+% W2: one GNSS update from an isotropic 10 m position prior; the posterior
+% variance reveals the R that the filter applied on each axis.
+SW = MEKF; SW.sigma_g = 0; SW.sigma_a = 0; SW.sigma_bg = 0; SW.sigma_ba = 0;
+SW.baro_scale_enabled = false; SW.gyro_gsens_compensation = false;
+SW.acc_force_noise_enabled = false;
+reported = [1.3; 1.3; 2.6];
+fixInfo = [1; 1; 0; 0; reported; 0];
+priorVariance = 100;
+appliedR = zeros(3,2);
+for j=1:2
+    SW.gnss_correlated_enabled = j==1;
+    P = zeros(16); P(7:9,7:9) = priorVariance*eye(3);
+    a = {1e-6,zeros(3,1),-quatToDcm(qTrue).'*gravityVector,85000,[1;0;0],LLA0(3), ...
+        [1;1;1],fixInfo,[1;0;0],qTrue,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),P, ...
+        false,false,false,true,10,-1,false,false,SW,[0;0],GNSSConfig,[1;-1]};
+    [~,~,~,~,~,Pw] = feval(fn.mekf,a{:});
+    appliedR(:,j) = 1./(1./diag(Pw(7:9,7:9))-1/priorVariance);
+end
+expectedR = reported.^2.*(1+(MEKF.gnss_correlated_inflation-1)*MEKF.gnss_correlated_fraction);
+add('W2','Option on: applied GNSS R per NED axis [m^2]',appliedR(:,1).',expectedR.', ...
+    'rel 1e-6',max(abs(appliedR(:,1)./expectedR-1))<1e-6,'MEKF.gnss_correlated_enabled');
+add('W2','Option off: applied GNSS R = reported variance [m^2]',appliedR(:,2).', ...
+    (reported.^2).','rel 1e-6',max(abs(appliedR(:,2)./reported.^2-1))<1e-6,'white GNSS');
+
 %% P. Covariance transition of the code vs finite differences of its propagation
 S = MEKF; S.sigma_g = 0; S.sigma_a = 0; S.sigma_bg = 0; S.sigma_ba = 0;
 S.gyro_gsens_compensation = false;    % ideal gyro inputs: no g-sensitivity

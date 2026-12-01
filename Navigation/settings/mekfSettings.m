@@ -10,11 +10,12 @@
 % Conservative process uncertainty for the uncalibrated gain/alignment and
 % colored-noise residuals; these margins are not identified sensor white PSDs.
 MEKF.sigma_g  = 2.0e-1;
-% sigma_a stays 1.0: with the thrust-scaled term (below) it no longer has to
-% cover the boost, but lowering it to 0.3/0.1 made coast position overconfident
-% (NEES/3 7.5 -> 12-18) because it currently also absorbs the correlated GNSS
-% error fused as white (review item NAV-12). Revisit after NAV-12.
-MEKF.sigma_a  = 1.0;
+% sigma_a = 0.3 since NAV-12 (2026-12-01). With the thrust-scaled term (below)
+% it no longer covers the boost, and with the correlated GNSS inflation it no
+% longer has to absorb the GNSS slow error. 10-run Monte Carlo (both
+% profiles): apogee attitude 6.5/5.0 -> 3.8/3.1 deg (stressed/calibrated);
+% 0.1 made vertical position overconfident (NEES 2.0). It was 1.0 before.
+MEKF.sigma_a  = 0.3;
 % Match the sensor gyro Brown diffusion (no extra Ts attenuation). Interim
 % 3e-6 rad/s/sqrt(s) assumption in sensorSettings.m until Allan data exist.
 MEKF.sigma_bg = 3.0e-6;
@@ -57,7 +58,28 @@ MEKF.acc_force_noise_enabled = true;
 MEKF.acc_force_noise_tau = 1.0;     % [s]
 MEKF.acc_force_noise_k = 0;         % [-], set from the sensor profile by rocketPlantMain.m
 MEKF.acc_force_noise_nl = 0;        % [1/(m/s^2)], set by rocketPlantMain.m
-MEKF.sigma_baro_p   = 10.0;   % Pressure noise [Pa], after startup zeroing.
+
+% Correlated GNSS error (review item NAV-12). The receiver's slow solution
+% error (Gauss-Markov, GNSSConfig.Correlated.Tau = 60 s) does not average out
+% between 10 Hz fixes. When true, its share rho of each reported fix variance
+% is inflated by M = 1 + 2*sum((1-k/N)*phi^k), N = window/Ts, phi =
+% exp(-Ts/tau): the factor that makes N fused fixes carry the true variance of
+% an N-fix average. false fuses the reported variance as white (as before).
+% rocketPlantMain.m computes M and rho from GNSSConfig.
+MEKF.gnss_correlated_enabled = true;
+% Tuned 2026-12-01 by 10-run Monte Carlo (windows 1/2/3/5 s, both profiles):
+% 3 s gives vertical position NEES 1.05 (stressed) and 1.16 (calibrated), from
+% 5.2 with white fusion; horizontal becomes pessimistic (0.38-0.42).
+MEKF.gnss_correlated_window = 3.0;          % [s]
+MEKF.gnss_correlated_inflation = 1;         % [-], set by rocketPlantMain.m
+MEKF.gnss_correlated_fraction = zeros(3,1); % [-] per NED axis, set by rocketPlantMain.m
+% Barometer noise (review item NAV-11, 2026-12-01): 5 Pa is the sensor model's
+% per-sample noise (1.2 Pa white with 5 Pa pink) and 8 Pa below the profile
+% residual (about 0.8 m); they were 10 and 30 Pa. The retune is neutral for
+% accuracy and vertical NEES in a 10-run Monte Carlo. The pressure NIS stays
+% well below 1 (0.13) because the pink noise is slow and the filter follows it,
+% so NIS is not a valid consistency check for this measurement.
+MEKF.sigma_baro_p   = 5.0;    % Pressure noise [Pa], after startup zeroing.
 MEKF.sigma_gps_p    = [1; 1; 5]; % Legacy position [m]; active R uses GNSS fix metadata.
 MEKF.acc_gate      = 0.25;    % Fractional gravity-norm gate.
 % Geodetic latitude for the onboard WGS-84 normal gravity (mekfNormalGravity).
@@ -95,7 +117,7 @@ MEKF.baro_scale_min_height = 100.0;    % Minimum |local Down| for learning [m].
 MEKF.baro_scale_max_gnss_gap = 0.50;   % Age of accepted GNSS reference [s].
 MEKF.baro_scale_max_gnss_sigma = 20.0; % Maximum reported Down sigma [m].
 MEKF.baro_scale_min_pad_samples = 100;
-MEKF.baro_scale_pressure_model_sigma = 30.0; % Profile residual allowance [Pa].
+MEKF.baro_scale_pressure_model_sigma = 8.0;  % Profile residual allowance [Pa] (was 30, NAV-11).
 MEKF.baro_scale_nis_limit = 25.0;      % One-dimensional pressure outlier gate.
 
 % Estimate both bias groups on the stationary pad and freeze them in flight.

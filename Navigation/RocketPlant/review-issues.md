@@ -78,8 +78,8 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | NAV-08 | High | Consistency | Boost velocity/position overconfident (velocity NEES/3 = 58; ≈15 m/s, ≈16 m peaks) — **re-measured 2026-12-01**: 4.2 / 3.3 m/s, NEES/3 3.8 / 2.3 (stressed / calibrated); driven by pad tilt, not the accelerometer — **boost velocity consistent after NAV-22 (2026-12-01)**: 3.75 / 3.19 m/s, NEES/3 0.73 / 1.55 | Navigation / Sensors |
 | NAV-09 | Medium | Separation | Mode switch and initial attitude come from truth (ignition time, `RocketInitialState`) | Navigation / init |
 | NAV-10 | Medium | Defect (dead code) | Accelerometer-tilt update can never execute | Navigation |
-| NAV-11 | Medium | Tuning | Baro NIS 0.035: pressure variance overstated ≈30× | Navigation |
-| NAV-12 | Low | Consistency | GNSS correlated errors fused as white; position NEES/3 ≈ 6 in coast | Navigation |
+| NAV-11 | Medium | Tuning | Baro NIS 0.035: pressure variance overstated ≈30× — **retuned 2026-12-01** (5/8 Pa, neutral); NIS is not a valid check for this slow noise | Navigation |
+| NAV-12 | Low | Consistency | GNSS correlated errors fused as white; position NEES/3 ≈ 6 in coast — **fixed 2026-12-01** (`MEKF.gnss_correlated_enabled`, 3 s window): vertical NEES 5.2 → 1.05–1.16 | Navigation |
 | NAV-13 | Low | Approx | First-order Phi and strapdown (end-of-interval DCM, no coning/sculling) | Navigation |
 | NAV-14 | Low | Approx | Constant g0 (0.0153 m/s² off) and no Coriolis/Earth rate in the filter — **gravity fixed 2026-12-01** (WGS-84 at the estimated height); Coriolis/Earth rate open | Navigation |
 | NAV-15 | Low | Approx | Gyro bias frozen in flight (≈1.5 °/s error at landing with current random walk) — **closed 2026-12-01**: resolved by SEN-02; the residual is g-sensitivity (NAV-30) | Navigation / Sensors |
@@ -503,7 +503,29 @@ Added 2026-11-30 at your request. These are missing modeling effects, not defect
   | Calibrated coast position NEES/3; apogee attitude | 7.5; 1.3° | 7.5; 1.3° | 12.2; 5.2° | 18.4; 4.2° |
 
   τ = 3 s with σ_a = 0.1 was no better (boost velocity NEES/3 0.44 / 1.63, coast position 15 / 18). Default kept: on, σ_a = 1.0, τ = 1 s; coast and apogee results are unchanged from NAV-30.
-- *Open:* coast velocity stays pessimistic (NEES/3 0.15). Lowering σ_a fixes that but makes coast position overconfident, because σ_a currently also absorbs the correlated GNSS error fused as white (NAV-12). Revisit σ_a after NAV-12.
+- *Open:* coast velocity stays pessimistic (NEES/3 0.15). Lowering σ_a fixes that but makes coast position overconfident, because σ_a currently also absorbs the correlated GNSS error fused as white (NAV-12). Revisit σ_a after NAV-12. **Revisited with NAV-12 below: σ_a = 0.3.**
+
+**NAV-12, NAV-11 and σ_a (2026-12-01): correlated GNSS error, barometer noise, base accelerometer noise.** NavigationRocketPlant after it: SHA-256 `d5146afa34eeb053e994594d974722ee4d0d94120a9af922634aaca7a3bd2e96`.
+- *NAV-12 implemented:* in the GNSS update the correlated share ρ of each reported fix variance is multiplied by M = 1 + 2Σ_{k<N}(1 − k/N)φ^k (φ = e^(−Ts/τ), N = window/Ts) when `MEKF.gnss_correlated_enabled` (default `true`; the block reads it directly). M is the exact factor that makes N fused fixes carry the true variance of an N-fix average of the receiver's Gauss–Markov error; `rocketPlantMain.m` computes M and ρ (0.65 per axis) from `GNSSConfig` and `MEKF.gnss_correlated_window` (default 3 s → M = 29.5). The reported sigma keeps scaling the result, so receiver quality windows still work. Error-state augmentation (3 Gauss–Markov states) was not chosen: the 16-state layout is hard-coded in the block, helpers, model ports, logs and tests.
+- *NAV-11 retuned:* `sigma_baro_p` 10 → 5 Pa (sensor per-sample noise: 1.2 Pa white with 5 Pa pink) and `baro_scale_pressure_model_sigma` 30 → 8 Pa (profile residual ≈0.8 m). Neutral for accuracy and vertical NEES. The pressure NIS stays ≈0.13–0.2 because the pink noise is slow and the filter follows it, so NIS is not a valid consistency check for this measurement; the vertical position NEES is.
+- *σ_a* 1.0 → 0.3 (enabled by NAV-12).
+- *Tuning method:* a scratch Monte Carlo NEES harness (`mc_nees.m`): 10 dispersed runs (weather, airframe, motor and sensor errors drawn by `rocketMonteCarloSample`, the same draws for every configuration), ignition + 30 s, per-run NEES/3 by phase with vertical (1 dof) and horizontal (2 dof) position NEES. Calibrated-profile campaigns pass the snapshot through `options.NominalVariables`, because the runner has no sensor-profile option.
+- *Results (10-run means; stressed / calibrated):*
+
+  | | Before (white GNSS, baro 10/30, σ_a 1) | After (3 s window, baro 5/8, σ_a 0.3) |
+  |---|---|---|
+  | Coast vertical position NEES (1 dof) | 5.19 / 5.25 | 1.05 / 1.16 |
+  | Coast horizontal position NEES/2 | 2.55 / 2.57 | 0.38 / 0.42 (pessimistic) |
+  | Boost position NEES/3 | 1.34 / 1.84 | 0.31 / 1.26 |
+  | Apogee attitude error, RMS over runs | 9.8° / 6.8° | 4.8° / 3.8° |
+  | Coast attitude RMS | 6.0° / 3.9° | 4.7° / 2.2° |
+  | Apogee altitude error, RMS of absolute values | 1.88 / 1.88 m | 1.91 / 1.87 m (unchanged) |
+  | Coast position RMS | 2.27 / 2.27 m | 2.37 / 2.42 m (+4–7 %) |
+  | Coast velocity NEES/3 | 0.14 / 0.13 | 0.13 / 0.08 (still pessimistic) |
+
+  Sweep (stressed): windows 1 / 2 / 5 s gave vertical NEES 1.41 / 0.91 / 0.50; σ_a 0.1 made vertical NEES 2.0. Apogee altitude accuracy is set by the per-run GNSS slow error (two of ten runs at +3–4 m), which no tuning removes. The nominal single-seed flights move the same way for consistency (coast position NEES/3 7.4 → 1.6–1.8) but this seed's coast position RMS rose 4.1 → 4.8 m.
+- *Checks:* `checkNavigation` 26 PASS, 0 FAIL, 13 INFO. W1: M equals the brute-force variance ratio of an N-fix Gauss–Markov average (29.507). W2: one GNSS update applies exactly the inflated R per axis with the option on (33.2 / 33.2 / 132.7 m² for reported 1.3 / 1.3 / 2.6 m) and the reported variance with it off.
+- *Open:* attitude is still pessimistic in the calibrated profile (NEES/3 ≈ 0.06; `sigma_mag`/`sigma_g`, NAV-07); coast velocity pessimistic; the Monte Carlo NEES harness is a scratch tool (making it a tracked check would close the rest of NAV-17); the Monte Carlo runner has no sensor-profile option.
 
 Evidence comes from isolated checks of the model's embedded filter code (`nav_isolated.m`) and one full-flight whole-model run (`nav_fullsim.m`: default IREC configuration, fixed seeds, a single noise realization). Statistical conclusions from one realization are indicative, not proof.
 

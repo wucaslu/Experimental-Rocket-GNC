@@ -16,9 +16,9 @@
 
 This procedure defines how to calibrate and characterize the gyroscope and accelerometer triads of the flight IMU, how to reduce the data, how to state the uncertainty, and how the results feed the simulation and the flight software.
 
-**Covered:** bias, scale factor, misalignment and non-orthogonality, the accelerometer second-order (quadratic) coefficient, gyro g-sensitivity, noise coefficients (Allan variance), temperature sensitivity, repeatability, and the alignment of the IMU to the airframe.
+**Covered:** bias, scale factor, misalignment and non-orthogonality, the accelerometer second-order (quadratic) coefficient, gyro g-sensitivity, noise coefficients (Allan variance), temperature sensitivity, repeatability, the alignment of the IMU to the airframe, and the magnetometer's hard iron, soft iron and alignment to the IMU (T10, added 2026-12-01).
 
-**Not covered:** the magnetometer (ellipsoid fit, SEN-22), the barometer, environmental qualification (vibration, shock, thermal cycling: MIL-STD-810H, RTCA DO-160G or ECSS-E-ST-10-03C type tests), and in-flight estimation by the MEKF.
+**Not covered:** magnetic fields from avionics and pyro currents in flight (SEN-22), the barometer, environmental qualification (vibration, shock, thermal cycling: MIL-STD-810H, RTCA DO-160G or ECSS-E-ST-10-03C type tests), and in-flight estimation by the MEKF.
 
 The procedure tailors the inertial-sensor test standards of section 2 to a university rocketry project. There is no accredited laboratory: traceability and records follow ISO/IEC 17025 as guidance only.
 
@@ -124,6 +124,9 @@ The accelerometer is corrected first; its output f̂ feeds the gyro's g-sensitiv
 | Gyro G | rad/s per m/s² | T3 | 0.1 °/s/g (max) | 0.1 °/s/g per row | same |
 | Gyro K2 | 1/(rad/s) | T4a | 0.05 %FS | 0.05 %FS bow | same |
 | Noise N, B, K | see T1 | T1 | 0.014 °/s/√Hz; 160/190 µg/√Hz | datasheet / assumed | same |
+| Mag offset b_m (hard iron) | T | T10 | installation-specific | 1 µT | 0.2 µT |
+| Mag K_m: scale factor, soft iron | – | T10 | installation-specific | 1 % | 0.2 % |
+| Mag rotation to the accelerometer frame | rad | T10 | chip mounting | 2.0° | 0.2° |
 
 ### 4.5 Noise-density convention
 
@@ -152,6 +155,7 @@ When comparing a measured ARW with a datasheet, confirm which convention the dat
 | Thermal chamber (T6) | Covers the predicted avionics-bay range with margin: pad soak in the sun, ascent cooling. Example: −10 to +50 °C. | Temperature model (SEN-21). |
 | Data acquisition | Raw register values, the same range/ODR/filter settings and firmware as flight, MCU timestamps, BMI088 temperature register. Rotations (T4b, T4c) logged at ≥ 200 Hz where possible. | The calibration is valid only for the flight configuration. The rotation integration assumes the rate varies linearly between samples. |
 | Environment | 23 ± 3 °C, no draughts on the board, no vibration sources on the bench, stable supply (flight battery or a regulated supply). | Reference conditions. |
+| Magnetic environment (T10) | No steel, magnets, motors or power cables within about 1.5 m (wooden or plastic table, not a granite plate with a steel frame). Local field magnitude from IGRF/WMM at the bench; confirm homogeneity by reading \|B\| at a few points over the working volume (spread ≤ 0.2 µT). | The fit assumes one constant field. A 1 µT disturbance is about 2.4° of heading at the IREC site. |
 | Instrument records | Each instrument (level, thermometer, rate-table encoder, CMM) listed with its calibration status. | Traceability (R9). |
 
 ---
@@ -284,6 +288,15 @@ For all three methods, keep the IMU near the rotation centre. Centripetal accele
 - **Independent check:** on a different day, apply the calibration to a new set of positions (e.g. the twenty-six positions, or 45° positions not used in the fit) and to known turns. Check |f̂| − g, the gravity-direction errors and the integrated turn angles against 3× the combined standard uncertainty. A calibration that only fits its own data is not verified (R5, R9).
 - **Pre-launch field check:** before each launch campaign, a short T2-U (≥ 12 orientations) with the flight-ready avionics. K and b shall agree with the bench calibration within the expanded uncertainty.
 
+### T10 Magnetometer calibration (hard iron, soft iron, alignment to the IMU)
+
+- **Objective:** the magnetometer offset b (sensor offset plus hard iron), the 3×3 matrix K (scale factor, soft iron, cross-axis) and the rotation of the magnetometer to the calibrated accelerometer frame, so that the corrected field `K\(y − b)` is in the frame the navigation filter uses. Uncalibrated, the stressed profile's 1 µT hard iron, 1 % soft iron and 2° chip mounting give a field-direction error of up to 5.6°, which the full-vector magnetometer update turns into attitude error (NAV-07, NAV-32).
+- **Configuration:** the **installed** state. Hard and soft iron come from the batteries, screws, connectors and wiring around the chip, so calibrate the avionics bay (or the sled with its batteries and wiring) as it flies, powered as in flight. Repeat after any change near the magnetometer.
+- **Steps:** in the magnetic environment of section 5, take ≥ 24 static orientations (10 s each) spread over the whole sphere of field directions. Vary the heading as well as the tilt: for example the twenty-six-position fixture at three headings about 120° apart, or a hand rotation with stops in random orientations. Log the magnetometer and the accelerometer together. A known fixture heading is **not** needed.
+- **Reduction:** `imuMagCalibrate(magMean, struct('FieldMagnitude', |B|, 'Up', up, 'Sigma', magStd))`, where `up` is the unit specific force of the **calibrated** accelerometer in each position (T2, or T2 + T8 for the body frame). Step 1 is an ellipsoid fit with \|B\| equal to the local field (b and K up to a rotation). Step 2 finds the rotation to the accelerometer frame from the dot-product invariant: at one site the angle between gravity and the field is the same in every orientation, so u·(R h) = −sin(inclination) for every position.
+- **Checks:** the estimated inclination shall agree with IGRF/WMM at the bench within 0.5° (a larger difference means a disturbed field or a wrong accelerometer frame), and the RMS \|B\| residual shall be consistent with the noise of the means.
+- **Simulation result** (`checkImuCalibration` H, stressed profile, 24 random orientations): hard iron within 1.3σ (residual 0.007 µT), residual soft iron 0.03 %, alignment residual 0.02° (reported σ ≈ 0.01°), inclination error 0.008°; the corrected field direction is within 0.06° over 500 new orientations, against 5.6° raw. A real bench adds field inhomogeneity and the accelerometer's own residual misalignment, which the magnetometer inherits.
+
 ---
 
 ## 8. Data reduction (MATLAB)
@@ -363,6 +376,7 @@ Simulated session results (defaults, 2026-11-30): `runImuCalibration` takes abou
 | `imuGyroRateCalibrate` | T4a |
 | `imuGyroRotationCalibrate` | T4b (Rotation), T4c (Gravity) |
 | `imuBodyAlignment` | T8 |
+| `imuMagCalibrate` | T10 (ellipsoid fit; alignment to the accelerometer frame) |
 | `imuAllanDeviation`, `imuAllanFit` | T1 |
 | `imuThermalFit`, `imuThermalEvaluate` | T6 |
 | `imuCalibrationApply` | Correction of raw samples |
@@ -451,6 +465,7 @@ Limits are checked with the guarded decision rule of R15, with U = 2σ (Type A, 
 | Verification (T9) | residuals ≤ 3 u_c | Section 7 |
 | Expanded uncertainty (k = 2) | accel SF ≤ 0.3 %, gyro SF ≤ 0.1 %, non-orthogonality ≤ 0.1 %, misalignment ≤ 0.2° | The `calibrated` profile with which Navigation was evaluated (SEN-04) |
 | Noise (T1) | N within 1.2× datasheet; no spectral lines | Datasheet with margin |
+| Magnetometer (T10) | inclination within 0.5° of IGRF/WMM; expanded uncertainty: offset ≤ 0.2 µT, soft iron ≤ 0.2 %, alignment ≤ 0.2° | The `calibrated` profile magnetometer values (SEN-22) |
 | Repeatability (T7) | within the expanded uncertainty used in the profile | Section 11 |
 
 A failed check stops the use of the calibration for flight until it is understood. Record the cause and the corrective action.
@@ -464,7 +479,7 @@ A failed check stops the use of the calibration for flight until it is understoo
 ## 11. Outputs and how they are used
 
 1. **Calibration record** (section 13): the parameters with covariance, the uncertainty budget, the χ²/dof and verification results, and the hashes of the raw logs.
-2. **Flight software (NAV-18):** apply `imuCalibrationApply` (K⁻¹, b, K2, G, thermal models) before the MEKF. Put the calibration ID in telemetry. The MEKF bias states then carry only the residual bias.
+2. **Flight software (NAV-18):** apply `imuCalibrationApply` (K⁻¹, b, K2, G, thermal models) before the MEKF, and the magnetometer correction `K\(y − b)` of T10. Put the calibration ID in telemetry. The MEKF bias states then carry only the residual bias.
 3. **Simulation, `calibrated` SensorErrorProfile:** set each `Error.*` magnitude to the **standard uncertainty (k = 1)** of the residual: Type A from `imuCalibrationDecompose(K, CovarianceK).Std`, combined with the Type B and T7 terms. Keep the profile's fixed sign pattern. `rocketMonteCarloSample` then draws each term as N(0, profile value × `SensorSystematicRelative`), which is the correct dispersion for a calibrated sensor. For the bias, use the T7 turn-on repeatability plus the thermal term, not the bench Type A value.
 4. **Noise and filter:** `Noise.White.PSD = √2·N`, `Noise.Brown.Sigma = K` (T1). `MEKF.sigma_bg` and `MEKF.sigma_ba` change with the Brown terms, and the P0 bias priors (`rocketPlantMain.m`) follow T7 (NAV-21).
 
@@ -504,7 +519,7 @@ Store the record and raw logs under version control or the team's archive, not o
 
 ## 14. Software verification
 
-`tests/checkImuCalibration.m` runs the reduction functions on synthetic data from `imuCalibrationSimulate`, which reproduces the Sensors block law (checked against the blocks by `tests/checkSensors.m` S1–S3) with the `stressed` BMI088 profile. Result on 2026-11-30: **40 PASS, 0 FAIL, 25 INFO** in about 70 s.
+`tests/checkImuCalibration.m` runs the reduction functions on synthetic data from `imuCalibrationSimulate`, which reproduces the Sensors block law (checked against the blocks by `tests/checkSensors.m` S1–S3) with the `stressed` BMI088 profile. Result on 2026-12-01: **45 PASS, 0 FAIL, 28 INFO** in about 70 s.
 
 | Area | What is shown |
 |---|---|
@@ -515,6 +530,7 @@ Store the record and raw logs under version control or the team's archive, not o
 | E | Thermal polynomial recovery. |
 | F | Full-noise end-to-end run of the recommended sequence: residuals far below the `calibrated` placeholders (section 9), and the 1 g tumble cannot resolve K2 (hence T5). |
 | G | The tools. The simulated session recovers the injected errors within 2.4σ and writes all six outputs. The real-data path reproduces the in-memory result exactly: a CSV read back, and raw counts with renamed columns, µs time and a rotated chip agree to within 1e-12. A skipped position is assigned correctly from the labels and stops the tool without them. The hand-tumble design stays within 2.2σ. `runImuAllan` recovers N to 0.3 %, analyses the CSV identically, and uses the longest stretch around a 5 s gap. |
+| H | Magnetometer (T10), stressed profile, 24 random orientations: the ellipsoid fit recovers the hard iron within 1.3σ and the soft iron to 0.03 %; the dot-product alignment recovers the rotation to the accelerometer frame to 0.02° and the inclination to 0.008°; the corrected field direction is within 0.06° over 500 new orientations (5.6° raw). |
 
 The simulator draws noise from MATLAB's generator, not the Simulink seeds: the data is statistically equivalent to the model's output, not bit-identical. Real logs remain the open item of VAL-01.
 

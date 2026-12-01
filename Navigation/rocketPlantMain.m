@@ -83,6 +83,11 @@ MEKF.acc_force_noise_k = sqrt(max(abs(Sensor.Acc.Error.ScaleFactor))^2 + ...
     norm(Sensor.Acc.Error.MountingRotation)^2 + ...
     max(abs(Sensor.Acc.Error.NonOrthogonality))^2);
 MEKF.acc_force_noise_nl = Sensor.Acc.NonLinearity/Sensor.Acc.UpperLim;
+% Rate-scaled gyro noise coefficient from the active sensor profile (review
+% item NAV-07): rate error per unit rotation rate, RSS of the gyro scale factor
+% and non-orthogonality. Monte Carlo keeps this nominal value.
+MEKF.gyro_rate_noise_k = sqrt(max(abs(Sensor.Gyro.Error.ScaleFactor))^2 + ...
+    max(abs(Sensor.Gyro.Error.NonOrthogonality))^2);
 % Correlated GNSS error inflation (review item NAV-12): the correlated share
 % of the receiver's variance per NED axis and the N-fix averaging factor.
 gnssCorrelatedVariance = GNSSConfig.Correlated.Sigma.^2;

@@ -59,7 +59,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | SEN-19 | Medium | Enhancement | Barometer pneumatic lag (port tube/cavity time constant) | Sensors |
 | SEN-20 | Low | Enhancement | Full IMU geometry calibration model (per-axis SF, non-orthogonality, orthonormal mounting) — **implemented 2026-11-30**; tumble-calibration recovery test **covered by `tests/checkImuCalibration.m`** (rerun 2026-12-01: 40 PASS, 0 FAIL) | Sensors |
 | SEN-21 | Low | Enhancement | Temperature effects on IMU bias/scale factor and baro compensation residuals | Sensors |
-| SEN-22 | Low | Enhancement | Magnetometer hard iron, soft iron and current-induced fields — **hard/soft iron per profile 2026-11-30**; current-induced fields open | Sensors |
+| SEN-22 | Low | Enhancement | Magnetometer hard iron, soft iron and current-induced fields — **hard/soft iron per profile 2026-11-30**; **calibration test T10 with ellipsoid fit, IMU alignment and recovery test added 2026-12-01** (`imuMagCalibrate`, `checkImuCalibration` H); current-induced fields open | Sensors |
 | SEN-23 | Low | Enhancement | GNSS flight dynamics: tracking-loop lag, roll/attitude-driven fades, antenna lever arm | Sensors |
 | SEN-24 | Low | Enhancement | Timing: sample jitter, inter-sensor timestamp skew | Sensors |
 | SEN-25 | Low | Enhancement | Quantize raw ADC counts before calibration, not after | Sensors |
@@ -84,18 +84,18 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | NAV-04 | — | Closed | LLA mapping round trip | — |
 | NAV-05 | — | Closed | GNSS R uses the per-fix reported sigma (incl. multipath) plus a latency term | — |
 | NAV-06 | — | Closed | Geoid separation removed in `LLA to NED`; fresh/valid/age flags honoured | — |
-| NAV-07 | High | Consistency | Attitude error 3–14° with NEES/3 ≈ 1.5–5 (filter overconfident) — **re-measured 2026-12-01**: stressed pad 4.8° (NEES/3 2.5), calibrated 0.4–4.5° (NEES/3 ≈ 0.06–0.1, now pessimistic); the cause is the uncalibrated magnetometer acting through the full-vector update (NAV-32 trial), not the update structure; open: magnetometer calibration or magnetometer error states | Navigation |
+| NAV-07 | High | Consistency | Attitude error 3–14° with NEES/3 ≈ 1.5–5 (filter overconfident) — **re-measured 2026-12-01**: stressed pad 4.8° (NEES/3 2.5), calibrated 0.4–4.5° (NEES/3 ≈ 0.06–0.1, now pessimistic); the cause is the uncalibrated magnetometer acting through the full-vector update (NAV-32 trial), not the update structure — **improved 2026-12-01 (your choice B, C, D)**: rate-scaled gyro noise, `sigma_g` 0.2 → 0.1 (calibrated apogee attitude 3.05° → 1.61°, 10-run Monte Carlo), magnetometer calibration test T10; open: calibration applied on board (NAV-18), calibrated attitude still pessimistic (NEES/3 ≈ 0.1) | Navigation |
 | NAV-08 | High | Consistency | Boost velocity/position overconfident (velocity NEES/3 = 58; ≈15 m/s, ≈16 m peaks) — **re-measured 2026-12-01**: 4.2 / 3.3 m/s, NEES/3 3.8 / 2.3 (stressed / calibrated); driven by pad tilt, not the accelerometer — **boost velocity consistent after NAV-22 (2026-12-01)**: 3.75 / 3.19 m/s, NEES/3 0.73 / 1.55 | Navigation / Sensors |
 | NAV-09 | Medium | Separation | Mode switch and initial attitude come from truth (ignition time, `RocketInitialState`) — **fixed 2026-12-01**: Launch Detector (1.5 g) and TRIAD alignment, both switchable | Navigation / init |
-| NAV-10 | Medium | Defect (dead code) | Accelerometer-tilt update can never execute (its two gates now come from the Launch Detector output; still identical) | Navigation |
+| NAV-10 | Medium | Defect (dead code) | Accelerometer-tilt update can never execute (its two gates now come from the Launch Detector output; still identical) — **fixed 2026-12-01: branch and `use_acc_tilt` input removed**; the accelerometer is used for attitude only on the pad (your decision); flights bit-identical; the pad phase keeps ending at the 1.5 g launch threshold (1.1 g tested in Monte Carlo, not adopted) | Navigation |
 | NAV-11 | Medium | Tuning | Baro NIS 0.035: pressure variance overstated ≈30× — **retuned 2026-12-01** (5/8 Pa, neutral); NIS is not a valid check for this slow noise | Navigation |
 | NAV-12 | Low | Consistency | GNSS correlated errors fused as white; position NEES/3 ≈ 6 in coast — **fixed 2026-12-01** (`MEKF.gnss_correlated_enabled`, 3 s window): vertical NEES 5.2 → 1.05–1.16 | Navigation |
-| NAV-13 | Low | Approx | First-order Phi and strapdown (end-of-interval DCM, no coning/sculling) | Navigation |
+| NAV-13 | Low | Approx | First-order Phi and strapdown (end-of-interval DCM, no coning/sculling) — **2026-12-01: the end-of-step rate leaves several degrees of roll error during the spin-up (NAV-07 study); a trapezoidal step was prototyped, not adopted** | Navigation |
 | NAV-14 | Low | Approx | Constant g0 (0.0153 m/s² off) and no Coriolis/Earth rate in the filter — **gravity fixed 2026-12-01** (WGS-84 at the estimated height); Coriolis/Earth rate open | Navigation |
 | NAV-15 | Low | Approx | Gyro bias frozen in flight (≈1.5 °/s error at landing with current random walk) — **closed 2026-12-01**: resolved by SEN-02; the residual is g-sensitivity (NAV-30) | Navigation / Sensors |
 | NAV-16 | Low | Gap | No touchdown or stationary re-detection after landing | Navigation |
 | NAV-17 | Medium | Gap | No tracked Navigation checks; `checkBaroScaleIntegration` needs arguments — **fixed 2026-12-01** (`tests/checkNavigation.m`); the Monte Carlo NEES check is still a scratch tool | Navigation |
-| NAV-18 | High | Enhancement | Pre-flight accelerometer calibration (6-position/tumble, temperature) applied before the filter — **procedure and offline tools added 2026-11-30** (`docs/imu-calibration-procedure.md`, `functions/aux_Calibration`); no real-IMU calibration yet, no onboard correction block, magnetometer not covered | Sensors / Navigation |
+| NAV-18 | High | Enhancement | Pre-flight accelerometer calibration (6-position/tumble, temperature) applied before the filter — **procedure and offline tools added 2026-11-30** (`docs/imu-calibration-procedure.md`, `functions/aux_Calibration`); no real-IMU calibration yet, no onboard correction block; magnetometer added 2026-12-01 (T10) | Sensors / Navigation |
 | NAV-19 | High | Enhancement | Accelerometer scale-factor and misalignment filter states (or consider parameters) | Navigation |
 | NAV-20 | Medium | Enhancement | GNSS Doppler velocity measurement and update | Sensors / Navigation |
 | NAV-21 | Medium | Enhancement | Resolve pad tilt-vs-bias ambiguity: rail attitude measurement, calibrated bias prior — **bias prior from the sensor profile 2026-12-01**; rail attitude measurement open | Navigation / init |
@@ -483,7 +483,8 @@ Added 2026-11-30 at your request. These are missing modeling effects, not defect
   - *What:* a constant hard-iron offset, a 3×3 soft-iron matrix, and avionics/pyro current fields.
   - *Size:* the site's horizontal field is about 23.6 µT, so each 1 µT of uncompensated offset is about 2.4° of heading. The current 1 µT bias already gives that.
   - *Verify:* ellipsoid-fit calibration on simulated rotations recovers the injected parameters.
-  - **Status: hard and soft iron added per profile 2026-11-30 (settings only).** Hard iron = `Mag.Error.Bias`; soft iron = per-axis `ScaleFactor` plus symmetric `NonOrthogonality`; chip mounting = its own rotation (not the IMU board's). Values are installation-specific assumptions (see the SEN-04 table). Open: current-induced fields and the ellipsoid-fit recovery test.
+  - **Status: hard and soft iron added per profile 2026-11-30 (settings only).** Hard iron = `Mag.Error.Bias`; soft iron = per-axis `ScaleFactor` plus symmetric `NonOrthogonality`; chip mounting = its own rotation (not the IMU board's). Values are installation-specific assumptions (see the SEN-04 table). Open: current-induced fields ~~and the ellipsoid-fit recovery test~~.
+  - **Calibration added 2026-12-01 (NAV-07 option D).** Test T10 in `docs/imu-calibration-procedure.md` and `functions/aux_Calibration/imuMagCalibrate.m`: an ellipsoid fit with \|B\| equal to the local field (hard iron and soft iron up to a rotation), then the rotation to the calibrated accelerometer frame from the dot-product invariant (u·(R h) = −sin(inclination) in every orientation), so no fixture heading is needed. `checkImuCalibration` H (stressed profile, 24 random orientations, 10 s each): hard iron within 1.3σ (residual 0.007 µT), residual soft iron 0.03 %, alignment residual 0.02°, inclination error 0.008°, corrected field direction within 0.06° over 500 new orientations (5.6° raw). `checkImuCalibration` 45 PASS, 0 FAIL, 28 INFO (was 40 / 0 / 25). These bench results are well inside the `calibrated` profile values (0.2 µT, 0.2 %, 0.2°), which remain placeholders until the installed avionics are calibrated. `runImuCalibration` does not read magnetometer columns yet.
 - **SEN-23 (Low): GNSS flight dynamics.**
   - *What:* tracking-loop lag that grows with acceleration and jerk; fades as the rolling rocket points its antenna away (outages tied to roll and attitude); antenna offset from the IMU (at 2 rad/s and 0.5 m: about 1 m/s apparent velocity, 0.5 m position).
   - *Where:* `Sensors/GNSS/GNSS Receiver`, which already supports outage and quality windows; these would become state-driven.
@@ -497,7 +498,7 @@ Added 2026-11-30 at your request. These are missing modeling effects, not defect
   1. Record static bench data and the pad period of a real flight from the actual avionics; fit Allan deviation and PSD per axis (feeds SEN-02, SEN-18).
   2. Do a multi-orientation tumble calibration to get the realistic residual scale factor and misalignment (feeds SEN-04, SEN-20).
   3. Write a table of which sensor errors the navigation filter models and which it deliberately ignores (for the Navigation review).
-- **State (2026-12-01):** the procedure and data-reduction tools for steps 1 and 2 now exist: `docs/imu-calibration-procedure.md` (tests T1–T9; magnetometer and barometer not covered), `functions/aux_Calibration`, `runImuCalibration.m` and `runImuAllan.m` (simulated or real `.csv`/`.mat` logs), checked by `tests/checkImuCalibration.m`. No real log has been recorded or reduced yet, so the gap itself is open. Step 3 is not done.
+- **State (2026-12-01):** the procedure and data-reduction tools for steps 1 and 2 now exist: `docs/imu-calibration-procedure.md` (tests T1–T9; magnetometer and barometer not covered), `functions/aux_Calibration`, `runImuCalibration.m` and `runImuAllan.m` (simulated or real `.csv`/`.mat` logs), checked by `tests/checkImuCalibration.m`. The magnetometer (T10, `imuMagCalibrate`) was added 2026-12-01. No real log has been recorded or reduced yet, so the gap itself is open. Step 3 is not done.
 
 ---
 
@@ -573,6 +574,92 @@ Added 2026-11-30 at your request. These are missing modeling effects, not defect
 - *Shared settings:* it still reads `sensorSettings.m` (PostLoadFcn) and `mekfSettings.m` (`main.m`), so retuned values (`sigma_a` 0.3, `sigma_baro_p` 5 Pa, `sigma_bg` 3e-6, BMI088 sensors) reach its older filter, which was never tuned with them. Its Sensors copy received the SEN-07 and SEN-15 block fixes (applied to both models), so only its MEKF lags.
 - *State checked:* it still simulates. A 120 s run (model StopTime is 300 s) with a scratch copy of `main.m` completed with finite Navigation outputs in 99 s. The scratch copy dropped `main.m`'s first lines, which call `satk_initialize` and `shareMATLABSession` from a personal toolkit folder; on another machine those lines fail, so `main.m` only initializes on the author's setup.
 
+**NAV-10 (2026-12-01): accelerometer attitude only on the launch pad (your decision).** NavigationRocketPlant after it: SHA-256 `2212dc2aa56e590cd64884b8836ad77d0065a0ac0ca9dadae2f83bbe27621fe7`.
+- *Study first (scratch `nav10_tilt.m`, one fixed-seed IREC flight per profile).* For each step after launch: does the old gate (|f − ba| within 25 % of g) open, and how far is the measured force from the true "up" direction, i.e. the tilt error a gravity-direction update would inject?
+
+  | Phase | Gate open | Injected error, median / 95 % (stressed; calibrated) | Current tilt RMS (stressed / calibrated) |
+  |---|---|---|---|
+  | Boost | 1 % | 7.7° / 7.7°; 6.2° / 6.3° | 3.3° / 0.9° |
+  | Coast | 12 % (136 steps, 1.6–4.3 s after burnout) | 172° / 176°; 173° / 174° | 3.2° / 1.4° |
+  | Drogue descent | 99.7 % | 2.6° / 4.1°; 0.5° / 2.5° (max 43–45° at opening) | 3.6° / 1.0° |
+  | Main descent | 97 % | 2.6° / 2.7°; 0.4° / 0.5° | 3.2° / 0.8° |
+
+  In coast the drag deceleration passes through 1 g while pointing toward the tail, so any wiring that opened the branch after launch would have tried to flip the attitude by ≈ 170°. Under parachute a steady-descent update would gain under 1°, limited by the accelerometer's own error, and nothing downstream uses descent attitude.
+- *Implemented:* the flight branch, its `sigma_acc_tilt`/`acc_gate` reads and the `use_acc_tilt` input are removed from the MEKF block (24 inputs, from 25). The Launch Detector's `stationary` output still drives `estimate_bias` and `zeroUpdate`. The stationary update (`ZeroUpdateKalmanFilter`, accelerometer tilt and bias with `sigma_acc_b`) is unchanged and is now the only use of the accelerometer for attitude. Edit by script (`edit_nav10.m`): only the lines into MEKF inputs 16–25 were removed and re-added by name, and each kept its source. Model contents: only the MEKF code changed among the 28 code blocks; `State Estimation` has one line fewer. `mekfSettings.m` keeps `sigma_acc_tilt` and `acc_gate`, labelled as read only by the legacy `Navigation.slx` (NAV-31).
+- *Checks:* `checkNavigation` 35 PASS, 0 FAIL, 12 INFO. The D1 info row is replaced by A1 (no `use_acc_tilt` input), A2 (flight mode: an accelerometer reading tilted 10° moves the attitude by 0°) and A3 (pad mode: the same reading moves it 9.37°). The positional MEKF calls in `checkNavigation` and `checkBaroScaleIntegration` drop the argument.
+- *Full flights:* both profiles are bit-identical to before (17,501 steps of attitude and bias, 0 warnings), as expected for a branch that never ran.
+- *Pad-phase end: decided 2026-12-01, keep 1.5 g (your decision, after the study and Monte Carlo below).* The pad updates, including this accelerometer attitude update, stop at the first step above the 1.5 g launch threshold; the last pad update is at 50.36 s (stressed) / 50.38 s (calibrated). Ignition is at 50.00 s and truth liftoff at 50.34 s, so they continue 0.34 s into the motor burn with the rocket still held, plus 2–3 steps of actual motion.
+- *Pad-end study (scratch `nav_padend.m`, one fixed-seed run per profile to 90 s; run-time overrides).* A = current (1.5 g); B = pad updates stop at ignition (`launch_detect_enabled = false`, i.e. an ignition signal); C = 1.1 g threshold. Tilt error, stressed / calibrated:
+
+  | Instant | A (1.5 g) | B (ignition) | C (1.1 g) |
+  |---|---|---|---|
+  | Last pad update | 50.36 / 50.38 s | 49.98 s | 50.32 s (just before liftoff) |
+  | 50.32 s (rocket held, motor burning) | 2.94° / 0.71° | 3.07° / 0.83° | 2.94° / 0.71° |
+  | 50.36 s / 50.38 s (A still updating while moving) | 2.55° / 0.93° | 2.29° / 0.25° | 2.27° / 0.26° |
+  | 50.46 s | 2.62° / 0.52° | 2.58° / 0.40° | 2.57° / 0.35° |
+  | Burnout | 2.54° / 0.63° | 2.52° / 0.61° | 2.53° / 0.61° |
+  | Apogee | 3.74° / 2.42° | 3.73° / 2.43° | 3.73° / 2.43° |
+
+  Between ignition and liftoff the true specific force stays at 1.00 g and exactly vertical (no motor vibration in the plant, SEN-17), so continuing the pad updates through the hold is valid: A and C are identical there and B, which stops early, differs only within the estimate's step-to-step jitter (0.2–0.4° from the 50 Hz magnetometer update). The only harmful part is A's 2–3 updates after liftoff: the measured force is already 1.1–1.5 g and 0.5–1.6° off vertical, the stationary update treats it as gravity, and the calibrated tilt jumps 0.25° → 0.93° with the velocity forced to zero (0.12 m/s error). The magnetometer removes it within about 0.1 s; at burnout the cases agree within 0.03° and at apogee within 0.01°. Boost attitude RMS (4.36–4.48° / 1.50°), apogee altitude error (+2.94–2.95 / +3.01–3.05 m) and boost velocity NEES/3 (1.00–1.12 / 1.77–2.07) differ within single-seed variation. C ends the pad phase at liftoff without an ignition signal; its risk is a false latch from a pad disturbance above 1.1 g for 0.1 s (a bump, wind, ignition vibration), which would end the pad alignment early.
+- *Pad-end Monte Carlo (scratch `mc_padend.m`/`run_padmc.m`, a copy of `mc_nees.m` with pad-end metrics; 10 dispersed runs per profile, the same draws for A, B and C, ignition + 30 s; no failures).* Means over runs, stressed / calibrated:
+
+  | Metric | A: 1.5 g (current) | B: stop at ignition | C: 1.1 g |
+  |---|---|---|---|
+  | Last pad update minus liftoff | +0.04 s (2 steps) | −0.36 s | −0.02 to 0 s |
+  | Launch latched minus liftoff | +0.14 s | — | +0.10 s; no early latch in 20 runs |
+  | Velocity error at the last pad update | 0.09 / 0.09 m/s | 0 | 0.002 / 0.002 m/s |
+  | Tilt at the last pad update | 1.83° / 0.59° | 1.94° / 0.49° | 1.90° / 0.44° |
+  | Peak attitude error, liftoff to +0.2 s | 3.65° / 1.19° | 3.77° / 1.26° | 3.71° / 1.20° |
+  | Attitude at burnout | 4.50° / 1.40° | 4.52° / 1.38° | 4.50° / 1.44° |
+  | Attitude at apogee | 3.79° / 3.05° | 3.80° / 3.06° | 3.79° / 3.06° |
+  | Apogee altitude error | +0.50 / +0.55 m | +0.53 / +0.58 m | +0.53 / +0.58 m |
+  | Boost velocity RMS | 2.40 / 1.96 m/s | 2.43 / 1.97 m/s | 2.44 / 2.01 m/s |
+  | Boost velocity NEES/3 | 0.40 / 1.15 | 0.25 / 0.96 | 0.27 / 1.17 |
+  | Boost position NEES/3 | 0.34 / 1.61 | 0.31 / 1.26 | 0.40 / 2.00 |
+
+  Flight attitude and apogee are the same in all three cases (burnout within 0.05°, apogee within 0.01° and 0.03 m; the run-to-run spread of apogee attitude is 0.4–11.9°). C does what it is meant to: the pad updates end at or one step before liftoff in all 20 runs, the 0.09 m/s velocity error that A's moving-step updates create disappears, and the calibrated pad-end tilt is lower (0.44° vs 0.59°, lower in 7 of 10 runs). Its costs are small but systematic: calibrated boost velocity RMS +0.055 m/s (higher in all 10 runs) and boost position NEES/3 1.61 → 2.00 (stressed 0.34 → 0.40); the cause was not isolated. B's lower boost NEES is not a better estimate: 0.36 s of unaided propagation on the pad grows the covariance while the rocket is still. The plant has no pad disturbances or motor vibration, so C's false-latch risk is untested; the latch only stops the pad updates from resuming (they already pause at the first step above the threshold), so raising `launch_detect_samples` would reduce that risk without moving the end of the pad updates.
+
+**NAV-07 study (2026-12-01): what drives the attitude error.** Single fixed-seed IREC runs to ignition + 30 s per profile (scratch `nav07_probe.m`), with run-time overrides; the prototypes are scratch copies of the model (`NRP07.slx`, `NRP07b.slx`), and the repository model was not changed (SHA-256 checked). Attitude error in degrees, stressed / calibrated; RMS over the boost and coast; coast NEES/3:
+
+| Case | Pad end | Burnout | Apogee | Boost RMS | Coast RMS | Coast NEES/3 |
+|---|---|---|---|---|---|---|
+| Current (`sigma_g` 0.2 rad/√s) | 5.93 / 0.44 | 2.79 / 1.38 | 4.53 / 4.39 | 4.57 / 1.44 | 3.81 / 2.61 | 1.36 / 0.074 |
+| Ideal magnetometer (no hard/soft iron, no mounting) | 1.27 / 0.25 | 5.20 / 1.49 | 7.35 / 4.76 | 2.75 / 1.43 | 4.17 / 2.52 | 0.046 / 0.036 |
+| Ideal gyro (no scale factor, cross-axis, package rotation) | 5.93 / 0.44 | 5.96 / 1.22 | 2.73 / 4.25 | 4.38 / 1.38 | 6.14 / 2.70 | 1.43 / 0.074 |
+| No IMU board rotation | 4.29 / 0.44 | 2.92 / 1.38 | 3.92 / 4.39 | 4.02 / 1.44 | 4.01 / 2.61 | 1.40 / 0.074 |
+| All three ideal | 0.69 / 0.25 | 1.06 / 1.20 | 4.54 / 4.60 | 1.68 / 1.36 | 2.56 / 2.59 | 0.036 / 0.036 |
+| `sigma_g` 0.05 | 5.92 / 0.42 | 2.31 / 1.72 | 2.55 / 0.99 | 4.62 / 2.33 | 4.69 / 1.58 | 2.88 / 0.14 |
+| `sigma_g` 0.01 | 6.03 / 0.47 | 11.4 / 4.69 | 14.3 / 1.16 | 6.39 / 3.31 | 19.9 / 2.47 | 40 / 1.17 |
+| Prototype: rate-scaled gyro noise, `sigma_g` 0.05 | 5.92 / 0.42 | 2.64 / 1.67 | 1.92 / 0.98 | 4.66 / 2.31 | 3.66 / 1.57 | 2.38 / 0.14 |
+| Prototype: rate-scaled noise + trapezoidal step, `sigma_g` 0.05 | 5.92 / 0.42 | 2.72 / 0.72 | 2.41 / 1.09 | 4.60 / 0.59 | 3.28 / 0.93 | 2.36 / 0.13 |
+| Prototype: rate-scaled noise + trapezoidal step, `sigma_g` 0.01 | 6.03 / 0.47 | 2.67 / 0.52 | 3.34 / 1.51 | 4.69 / 0.51 | 4.25 / 1.85 | 3.27 / 0.37 |
+| All three ideal + rate-scaled noise + trapezoidal step, `sigma_g` 0.01 | 0.65 / 0.15 | 0.28 / 0.22 | 0.63 / 0.42 | 0.55 / 0.22 | 0.72 / 0.49 | 0.083 / 0.058 |
+
+- *`sigma_g` is the main lever.* 0.2 rad/√s is about 800× the BMI088 white noise, so the attitude uncertainty grows ≈ 1.6° per 0.02 s step and the full-vector magnetometer sets the attitude almost directly each step (pad step-to-step jitter 0.37–0.38°). The covariance in coast is ≈ 24° (1σ, all axes), which is why the calibrated NEES/3 is 0.07. Lowering `sigma_g` alone diverges the stressed profile (14° at apogee with 0.01).
+- *Why it had to be large.* The vehicle spins up to 577°/s in the burn (245°/s mean in coast). (1) The strapdown rotates by the end-of-step rate (NAV-13): over a spin-up to 10 rad/s that leaves ≈ ½·dt·Δω ≈ 5.7° of roll error, most of it about an axis close to the field direction (inclination 60°), which the magnetometer cannot see. (2) Gyro scale factor and cross-axis error times the roll rate: 1 % × 245°/s ≈ 2.5°/s (stressed), 0.25°/s (calibrated). Only a large `sigma_g` lets the magnetometer absorb both; even with ideal sensors the current filter is 4.5–4.6° off at apogee.
+- *Prototypes.* A trapezoidal step (mean of the previous and current corrected rate) removes (1): calibrated boost RMS 2.3–3.4° → 0.5–0.6° at low `sigma_g`. A rate-scaled term `sigma_g² + (k·|ω|)²·τ` (k = RSS of the profile's gyro scale factor and cross-axis error, τ = 1 s, the gyro analogue of NAV-22) covers (2); it matters for the stressed profile (apogee 2.55° → 1.92° at 0.05). Together, calibrated: apogee 4.39° → 1.09°, coast RMS 2.61° → 0.93°, boost RMS 1.44° → 0.59° at 0.05; with ideal sensors 0.4–0.7° everywhere.
+- *The stressed profile is limited by its sensors, not the filter.* The magnetometer causes the pad error (5.9° → 1.3° when ideal), the IMU board rotation adds 1.6° (a fixed IMU-to-body offset that only body alignment, calibration test T8, removes), and the boost error stays ≈ 4.6° whatever the tuning. Its remedies are calibration: magnetometer ellipsoid fit (SEN-22, not in the calibration procedure yet), body alignment applied to the estimate, gyro scale factor (T4).
+- *Caveats.* One seed per case; the profile signs are fixed, so error contributions partly cancel or add (e.g. "ideal magnetometer" is worse at apogee). The NEES stays pessimistic in the calibrated profile (0.13 at 0.05, 0.37 at 0.01). A 10-run Monte Carlo would be needed to choose `sigma_g`.
+- *Options (for your decision):* (A) trapezoidal rate integration in the MEKF, needing the previous corrected rate as an explicit Unit Delay state; (B) rate-scaled gyro process noise with k from the profile; (C) retune `sigma_g` (≈ 0.01–0.05) after A and B by Monte Carlo; (D) calibration side for the stressed profile (magnetometer ellipsoid fit, body alignment, gyro scale factor). **Your decision: B, C and D; A not adopted.**
+
+**NAV-07 B, C, D (2026-12-01).** NavigationRocketPlant after it: SHA-256 `6d4998fb4fe6c440fb4e7c5c7030e653edf92ed124fe4d7bfbe38bfa705c762f`.
+- *B, rate-scaled gyro process noise.* The MEKF block's gyro diffusion is `sigma_g² + (k·|ω|)²·τ` when `MEKF.gyro_rate_noise_enabled` (default `true`; the block reads it directly), with `MEKF.gyro_rate_noise_tau` = 1 s and k set in `rocketPlantMain.m` from the profile (RSS of the gyro scale factor and non-orthogonality: 0.0141 stressed, 0.0014 calibrated; Monte Carlo keeps it nominal). Code-only edit by script (`edit_nav07b.m`), no port change. `checkNavigation` 38 PASS, 0 FAIL, 12 INFO: Y1 (one step at |ω| ≈ 10 rad/s gives exactly the expected isotropic diffusion with the option on, `sigma_g²` off), Y2 (k from the profile); the ideal-sensor checks run with the option off. With the option off both profiles are bit-identical to before (single seed to ignition + 30 s).
+- *C, `sigma_g` retuned by Monte Carlo (10 dispersed runs per profile, B on, the same draws for every value; scratch `run_sgmc.m` with the `mc_padend.m` harness).* Means over runs, stressed / calibrated:
+
+  | `sigma_g` [rad/√s] | 0.2 (old) | **0.1 (new)** | 0.05 | 0.02 |
+  |---|---|---|---|---|
+  | Coast attitude RMS | 4.67° / 2.17° | 4.84° / **1.55°** | 5.41° / 1.77° | 6.18° / 2.46° |
+  | Apogee attitude (worst run) | 3.82° (11.9°) / 3.05° (8.3°) | **3.45° (7.2°) / 1.61° (3.1°)** | 4.20° / 2.04° | 5.82° / 3.32° |
+  | Burnout attitude | 4.38° / 1.40° | 4.58° / 1.36° | 4.70° / 2.08° | 4.76° / 2.97° |
+  | Attitude NEES/3, boost; coast | 0.90; 0.89 / 0.06; 0.06 | 1.27; 1.29 / 0.10; 0.07 | 1.85; 1.86 / 0.21; 0.10 | 3.12; 2.67 / 0.82; 0.28 |
+  | Boost velocity RMS | 2.39 / 1.96 m/s | 2.51 / 1.92 m/s | 2.67 / 2.06 m/s | 2.80 / 2.32 m/s |
+  | Apogee altitude error RMS | 1.91 / 1.86 m | 1.92 / 1.86 m | 1.92 / 1.87 m | 1.91 / 1.87 m |
+
+  0.1 is the best value in both profiles. Below it the boost degrades: without the trapezoidal step (A) the spin-up roll error still has to be absorbed through the magnetometer. The single-seed probe had suggested 0.05; the Monte Carlo does not confirm it. Position, velocity and apogee altitude are unchanged. The calibrated attitude covariance stays pessimistic (NEES/3 ≈ 0.1).
+- *Control: B's own effect at `sigma_g` 0.1 (scratch `run_sgctrl.m`, option off).* Stressed: attitude NEES/3 1.46 → 1.27 (boost) and 1.50 → 1.29 (coast), closer to 1 in all 10 runs; coast attitude RMS 5.34° → 4.84° (worst run 15.3° → 12.1°); burnout 4.88° → 4.58°; apogee 3.61° → 3.45°. Calibrated: no effect (k = 0.0014). So `sigma_g` carries most of the gain, and B keeps the uncalibrated gyro consistent at the lower value.
+- *D, calibration side.* Magnetometer calibration test T10 (`imuMagCalibrate`, `checkImuCalibration` H; see SEN-22). Body alignment (T8) and gyro scale factor (T4) were already in the procedure. In the simulation the `calibrated` profile stands for the calibrated sensors; applying a calibration on board in the model (a correction block before the MEKF) is still open (NAV-18).
+- *Shared settings:* `mekfSettings.m` also feeds the legacy `Navigation.slx` (NAV-31), so its older MEKF now runs with `sigma_g` 0.1 too; it was not retuned.
+
 Evidence comes from isolated checks of the model's embedded filter code (`nav_isolated.m`) and one full-flight whole-model run (`nav_fullsim.m`: default IREC configuration, fixed seeds, a single noise realization). Statistical conclusions from one realization are indicative, not proof.
 
 ### NAV-07 (High): attitude estimate inaccurate and overconfident
@@ -590,6 +677,7 @@ Evidence comes from isolated checks of the model's embedded filter code (`nav_is
   - None of these correlated errors is modeled; magnetometer updates at 50 Hz treat them as white.
 - **Proposed action:** decide the IMU calibration intent first (SEN-04). Then add states or consider-covariance for magnetometer bias/misalignment and the reference-model error, lower the magnetometer update rate or decorrelate its noise, and tune Q/R against NEES across a Monte Carlo set.
 - **Verify:** mean NEES/3 within the χ² band across ≥ 50 Monte Carlo runs; attitude RMS against a requirement still to be defined.
+- **Update (2026-12-01, later): improved, see the "NAV-07 study" and "NAV-07 B, C, D" blocks at the top of this section.** The main driver was `sigma_g` = 0.2 (attitude magnetometer-driven, covariance ≈ 24°); with the rate-scaled gyro noise and `sigma_g` 0.1 the 10-run Monte Carlo gives apogee attitude 3.45° / 1.61° (stressed / calibrated, from 3.82° / 3.05°) and stressed attitude NEES/3 ≈ 1.3. Magnetometer calibration is now a procedure (T10). Still open: onboard application of calibration (NAV-18), the spin-up integration error (NAV-13, trapezoidal step not adopted), pessimistic calibrated covariance.
 - **Status (2026-12-01): open.** Contributors addressed so far: SEN-04 (error profiles), NAV-03 (onboard degree 13), NAV-15 (via SEN-02) and NAV-30. Latest 10-run Monte Carlo (after NAV-09), stressed / calibrated: pad-end attitude error 3.46° / 0.93°, apogee attitude RMS 4.90° / 3.82°; the calibrated attitude NEES/3 is ≈ 0.06, so the filter is now pessimistic there. The NAV-32 trial showed that the remaining stressed error is the uncalibrated magnetometer (hard iron, soft iron, mounting) entering through the full-vector update, which has to stay because it is the only tilt reference after liftoff. Remaining options: magnetometer calibration (SEN-22 ellipsoid fit; not covered by `docs/imu-calibration-procedure.md`), magnetometer bias/misalignment states or consider covariance, a lower magnetometer update rate, and retuning `sigma_mag`/`sigma_g` against Monte Carlo NEES. The MEKF still fuses the magnetometer at 50 Hz with no innovation gate (NAV-24).
 
 ### NAV-08 (High): boost-phase velocity and position overconfident
@@ -614,10 +702,10 @@ Evidence comes from isolated checks of the model's embedded filter code (`nav_is
 
 ### NAV-10 (Medium): accelerometer-tilt update can never execute
 
-- **Where:** MEKF code (`if use_acc_tilt && ~zeroUpdate ...`); since NAV-09 both inputs come from the same `Launch Detector` output `stationary` (before, the same `Compare To Constant` output, t < `stationaryTime`). `checkNavigation` D1 reports the shared source.
+- **Where:** MEKF code (`if use_acc_tilt && ~zeroUpdate ...`); since NAV-09 both inputs came from the same `Launch Detector` output `stationary` (before, the same `Compare To Constant` output, t < `stationaryTime`).
 - **What:** the condition is never true, so `MEKF.sigma_acc_tilt` and `MEKF.acc_gate` have no effect. Under parachute in steady descent, specific force ≈ −gravity, so a gated tilt update could help attitude.
 - **Proposed action:** decide whether a flight-phase tilt update is wanted (with a proper gate), or remove the branch and its settings.
-- **State (2026-12-01):** still unreachable; your decision is pending.
+- **Status: fixed 2026-12-01** (see the NAV-10 block at the top of this section). Your decision: the accelerometer is used for attitude only on the launch pad. The branch and the `use_acc_tilt` input are removed; the stationary accelerometer update (tilt and bias, `sigma_acc_b`) is unchanged. The settings `sigma_acc_tilt` and `acc_gate` stay, because the legacy `Navigation.slx` MEKF still reads them.
 
 ### NAV-11 (Medium): barometer measurement variance overstated
 
@@ -661,7 +749,7 @@ Evidence comes from isolated checks of the model's embedded filter code (`nav_is
 
 - **What:** no tracked check covers Navigation. Local-only checks: `checkBaroScaleEstimator` passes 7 of 7 cases; `checkBaroScaleIntegration` passes but needs arguments (the embedded source file, `MEKF`, `GNSSConfig` and an output folder), so it can't be called directly.
 - **Proposed action:** turn `nav_isolated.m` (conventions, Jacobians by finite differences, Phi, strapdown) and a NEES Monte Carlo into tracked checks, plus a no-argument wrapper for `checkBaroScaleIntegration`.
-- **Status: fixed 2026-12-01 (except the NEES Monte Carlo).** `Navigation/tests/checkNavigation.m` extracts the embedded MEKF, LLA/NED, field-model and truth-gravity code into a temporary folder (the model is never saved) and checks conventions (C1–C4), Jacobians (J1–J5), Phi (P1 regression guard < 10 %, currently 6.0 %), strapdown (S, information), onboard gravity vs truth (G1, and G2: no drift at rest), the magnetic reference (R1), the bias prior (I1), the NAV-10 wiring (D1, information), and runs `checkBaroScaleEstimator` and `checkBaroScaleIntegration` on the embedded MEKF (B1–B2). The full-flight NEES statistics stay a scratch script (`nav_fullsim2.m`) until a Monte Carlo NEES check is designed.
+- **Status: fixed 2026-12-01 (except the NEES Monte Carlo).** `Navigation/tests/checkNavigation.m` extracts the embedded MEKF, LLA/NED, field-model and truth-gravity code into a temporary folder (the model is never saved) and checks conventions (C1–C4), Jacobians (J1–J5), Phi (P1 regression guard < 10 %, currently 6.0 %), strapdown (S, information), onboard gravity vs truth (G1, and G2: no drift at rest), the magnetic reference (R1), the bias prior (I1), the NAV-10 wiring (D1, information; replaced 2026-12-01 by checks A1–A3), and runs `checkBaroScaleEstimator` and `checkBaroScaleIntegration` on the embedded MEKF (B1–B2). The full-flight NEES statistics stay a scratch script (`nav_fullsim2.m`) until a Monte Carlo NEES check is designed.
 
 ### NAV-18 to NAV-23: accelerometer bias estimation
 
@@ -1036,7 +1124,7 @@ Requested after the integration review. These are not repeats of the items above
 4. ~~**Sensor error intent:** calibrated vs stressed IMU (SEN-04); intended accel bias (SEN-03); gyro random walk source (SEN-02); GNSS dynamics gate (SEN-05).~~ Decided and implemented 2026-11-30 (Sensors batch B). Still open: real calibration and Allan data (VAL-01).
 5. ~~**Authorization** to correct the nonlinearity law (SEN-01) and the barometer saturation (SEN-07).~~ Granted and done 2026-11-30 (Sensors batch A).
 6. **Which enhancements to pursue** (SEN-15 to SEN-25, ENV-13 to ENV-16), and whether real sensor logs can be recorded (VAL-01).
-7. **Navigation consistency strategy (NAV-07 to NAV-12).** Decided and implemented 2026-12-01: ~~launch detection instead of the truth ignition time~~ (NAV-09), ~~barometer noise retuning~~ (NAV-11), ~~GNSS correlated error~~ by variance inflation rather than a Gauss–Markov state (NAV-12), ~~heading-only magnetometer update~~ tried and rejected (NAV-32). Still open: the intent of the accelerometer-tilt branch (NAV-10), and magnetometer calibration vs magnetometer bias/misalignment states for attitude (NAV-07).
+7. **Navigation consistency strategy (NAV-07 to NAV-12).** Decided and implemented 2026-12-01: ~~launch detection instead of the truth ignition time~~ (NAV-09), ~~barometer noise retuning~~ (NAV-11), ~~GNSS correlated error~~ by variance inflation rather than a Gauss–Markov state (NAV-12), ~~heading-only magnetometer update~~ tried and rejected (NAV-32). ~~The intent of the accelerometer-tilt branch~~ (NAV-10): accelerometer attitude only on the pad, branch removed 2026-12-01. NAV-07 (2026-12-01, your choice of options B, C and D): rate-scaled gyro noise, `sigma_g` 0.2 → 0.1, magnetometer calibration T10; not chosen: the trapezoidal step (A) and magnetometer error states. Still open: whether calibration is applied on board in the model (NAV-18).
 8. **Accelerometer error handling (NAV-18 to NAV-22).** Done 2026-12-01: ~~|f|-scaled process noise~~ (NAV-22), the calibration-based bias prior (part of NAV-21), and the calibration procedure and tools (NAV-18, offline). Still open: calibrating the real IMU (NAV-18), scale-factor/misalignment states (NAV-19), GNSS Doppler velocity (NAV-20) and the rail-attitude pad measurement (NAV-21).
 9. **Airbrake data and target** (CTL-01, CTL-04): source of IREC airbrake drag data; whether the 200 m/s deployment gate is a real limit; the apogee target per vehicle.
 10. **Actuator realism** (ACT-05 to ACT-13): which servo and linkage fly; bench identification data; hinge-moment data; fail-safe policy; apogee-error requirement for the robustness campaign.
@@ -1111,3 +1199,17 @@ The evidence currently lives in a temporary scratchpad and may be deleted:
 - `pad_diag.m` (+ `pad_diag.txt`): the pad-alignment diagnosis (onboard field degree 3 vs 13, tilt vs heading).
 - `edit_mekf_*.m`, `edit_launch_*.m`: the scripted block-code edits of each batch; `mekf_*.m`: snapshots of the MEKF block code; `checks*\`: `checkNavigation` outputs per batch.
 - `legacy_init.m`, `run_legacy.m`: the NAV-31 check of `Navigation.slx` without the personal-toolkit lines.
+
+**NAV-10 (2026-12-01).** Temporary scratchpad:
+`C:\Users\wujia\AppData\Local\Temp\claude\ef3eaf5a5464b4c7\36920189-1f13-4772-b703-f0daacb3de2e\scratchpad\nav10`
+- `nav10_tilt.m`: the gate/injected-error study (results `nav10_*.mat`, pre-edit copies `nav10_*_before.mat`, log `nav10.txt`); `compare_nav10.m`: the bit-identity comparison (`compare.txt`).
+- `edit_nav10.m`: the block edit; `mekf_nav10.m`: the MEKF code after it; `checks\navigation-checks.json`: the `checkNavigation` result.
+- `nav_padend.m`: the pad-end study (results `padend_<profile>_<case>.mat`, log `padend.txt`).
+- `mc_padend.m` (copy of `mc_nees.m` plus pad-end metrics) and `run_padmc.m`: the pad-end Monte Carlo (results `padmc_stressed.mat`, `padmc_calibrated.mat`, logs `padmc_*.txt`; campaign plans in `mc_plan\`).
+
+**NAV-07 study (2026-12-01).** Temporary scratchpad:
+`C:\Users\wujia\AppData\Local\Temp\claude\ef3eaf5a5464b4c7\36920189-1f13-4772-b703-f0daacb3de2e\scratchpad\nav07`
+- `nav07_probe.m`: the probe (cases base, idealMag, idealGyro, noBoard, allIdeal, sigma_g sweep, prototype cases; results `probe_<profile>_<case>.mat`; logs `probe_*.txt`, `proto_*.txt`, `trap_*.txt`).
+- `make_proto.m` → `NRP07.slx` (rate-scaled gyro diffusion) and `make_proto2.m` → `NRP07b.slx` (plus trapezoidal step, persistent memory): scratch model copies; the repository model is never saved.
+- `edit_nav07b.m`: the option-B block edit (`mekf_nav07b.m`: the code after it); `verify_b.m` (`verify_b.txt`): `checkNavigation` and the bit-identity check with the option off; `run_checknav_c.m` (`checknav_c.txt`): `checkNavigation` with `sigma_g` 0.1.
+- In the `nav10` folder: `run_sgmc.m` (results `sgmc_<profile>.mat`, logs `sgmc_*.txt`) and `run_sgctrl.m` (`sgctrl_*`): the `sigma_g` Monte Carlo sweep and its control.

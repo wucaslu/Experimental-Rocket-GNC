@@ -9,7 +9,15 @@
 % so its equivalent diffusion amplitude is density/sqrt(2).
 % Conservative process uncertainty for the uncalibrated gain/alignment and
 % colored-noise residuals; these margins are not identified sensor white PSDs.
-MEKF.sigma_g  = 2.0e-1;
+% sigma_g = 0.1 since NAV-07 (2026-12-01), with the rate-scaled gyro term
+% below. It was 0.2: the attitude then followed the magnetometer almost
+% directly (coast 1-sigma ~24 deg). 10-run Monte Carlo (0.2/0.1/0.05/0.02):
+% calibrated apogee attitude 3.05 -> 1.61 deg (worst run 8.3 -> 3.1), coast
+% RMS 2.17 -> 1.55 deg; stressed apogee 3.82 -> 3.45 deg, coast RMS 4.67 ->
+% 4.84 deg, attitude NEES/3 0.9 -> 1.3. Lower values degrade the boost: the
+% end-of-step strapdown leaves several degrees of roll error during the
+% spin-up (NAV-13), which the magnetometer must still absorb.
+MEKF.sigma_g  = 1.0e-1;
 % sigma_a = 0.3 since NAV-12 (2026-12-01). With the thrust-scaled term (below)
 % it no longer covers the boost, and with the correlated GNSS inflation it no
 % longer has to absorb the GNSS slow error. 10-run Monte Carlo (both
@@ -21,7 +29,13 @@ MEKF.sigma_a  = 0.3;
 MEKF.sigma_bg = 3.0e-6;
 MEKF.sigma_ba = 8.2e-4;
 
-MEKF.sigma_acc_tilt = 5.0e-2; % Normalized direction [-].
+% Accelerometer attitude information (review item NAV-10): the RocketPlant
+% MEKF uses the accelerometer for attitude only on the pad, through the
+% stationary update (sigma_acc_b below). In flight it measures thrust and drag
+% as well as gravity (in coast the drag passes through 1 g pointing toward the
+% tail). sigma_acc_tilt and acc_gate are read only by the older MEKF of the
+% legacy Navigation.slx (NAV-31).
+MEKF.sigma_acc_tilt = 5.0e-2; % Normalized direction [-]; legacy Navigation.slx only.
 % Magnetic weight retained after bounded trials on the current spinning case.
 % The onboard field model is IGRF degree 13 since review item NAV-03.
 % Correlated magnetometer errors (hard and soft iron, mounting), fused here as
@@ -45,6 +59,17 @@ MEKF.mag_min_horizontal = 0.1;    % Minimum normalized horizontal field [-].
 % the matrix measured by calibration test T3 (docs/imu-calibration-procedure.md).
 MEKF.gyro_gsens_compensation = true;
 MEKF.gyro_gsens_matrix = zeros(3);  % [rad/s per m/s^2], set by rocketPlantMain.m
+
+% Rate-scaled gyro process noise (review item NAV-07, the gyro analogue of
+% NAV-22). When true, the gyro diffusion becomes
+%   sigma_g^2 + (k*|omega|)^2*tau,
+% so the rate error that grows with the rotation rate (residual scale factor
+% and cross-axis error k) is covered while the vehicle rolls (up to ~580 deg/s
+% in the IREC burn, ~245 deg/s mean in coast). tau converts that slowly
+% varying error into white noise. false keeps the constant sigma_g.
+MEKF.gyro_rate_noise_enabled = true;
+MEKF.gyro_rate_noise_tau = 1.0;     % [s]
+MEKF.gyro_rate_noise_k = 0;         % [-], set from the sensor profile by rocketPlantMain.m
 
 % Thrust-scaled accelerometer process noise (review items NAV-22/NAV-08).
 % When true, the accelerometer diffusion becomes
@@ -89,6 +114,12 @@ MEKF.gnss_correlated_inflation = 1;         % [-], set by rocketPlantMain.m
 % 1.5 g (not 2 g): the measured force only exceeds 2 g about 0.1 s after the
 % vehicle starts moving, and a 2 g threshold left boost velocity NEES/3 at 5
 % (91 without the pause) against 1.05 with 1.5 g (IREC, 2026-12-01).
+% With 1.5 g the pad updates (including the accelerometer attitude update,
+% NAV-10) still run 2-3 steps after liftoff. 1.1 g ends them at liftoff; a
+% 10-run Monte Carlo showed no flight difference (attitude at burnout within
+% 0.05 deg, apogee within 0.01 deg and 0.03 m); 1.5 g was kept (review
+% decision 2026-12-01). A lower threshold is also more exposed to a false
+% launch detection from pad disturbances, which the plant does not model.
 MEKF.launch_detect_enabled = true;
 MEKF.launch_detect_threshold = 1.5*9.80665; % [m/s^2]
 MEKF.launch_detect_samples = 5;            % [-] consecutive steps (0.1 s at 50 Hz)
@@ -108,14 +139,14 @@ MEKF.gnss_correlated_fraction = zeros(3,1); % [-] per NED axis, set by rocketPla
 % so NIS is not a valid consistency check for this measurement.
 MEKF.sigma_baro_p   = 5.0;    % Pressure noise [Pa], after startup zeroing.
 MEKF.sigma_gps_p    = [1; 1; 5]; % Legacy position [m]; active R uses GNSS fix metadata.
-MEKF.acc_gate      = 0.25;    % Fractional gravity-norm gate.
+MEKF.acc_gate      = 0.25;    % Fractional gravity-norm gate; legacy Navigation.slx only.
 % Geodetic latitude for the onboard WGS-84 normal gravity (mekfNormalGravity).
 % rocketPlantMain.m sets it from the launch site; NaN here forces that step.
 MEKF.gravity_latitude_rad = NaN; % [rad]
 
 MEKF.sigma_zupt_v = 1.0e-2; % Stationary velocity [m/s].
 MEKF.sigma_zaru_g = 3.0e-3; % Stationary angular rate [rad/s]; bias held after launch.
-MEKF.sigma_acc_b  = 4.0e-1; % Stationary raw accelerometer [m/s^2].
+MEKF.sigma_acc_b  = 4.0e-1; % Stationary raw accelerometer [m/s^2]; tilt and bias on the pad.
 MEKF.sigma_zp_p   = 1.0e-2; % Stationary local position [m].
 
 % Average measured pressure relative to ISA at the known stationary origin;

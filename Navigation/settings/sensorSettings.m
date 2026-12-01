@@ -305,9 +305,11 @@ Sensor.Mag.Noise.Pink.Seed = [3301;3302;3303];
 % Systematic errors (SensorErrorProfile). Hard iron (a constant field offset)
 % enters as Bias; soft iron as the per-axis ScaleFactor plus the symmetric
 % NonOrthogonality coupling; the chip mounting as MountingRotation. These are
-% installation-specific assumptions, not datasheet values: replace them with an
-% ellipsoid fit of in-situ rotations (review item SEN-22). Each 1 uT of
-% uncompensated hard iron is about 2.4 deg of heading at the IREC site.
+% installation-specific assumptions, not datasheet values: replace them with the
+% result of calibration test T10 on the installed avionics (imuMagCalibrate:
+% ellipsoid fit plus alignment to the accelerometer frame; review items SEN-22,
+% NAV-07). Each 1 uT of uncompensated hard iron is about 2.4 deg of heading at
+% the IREC site.
 if sensorCalibrated
     Sensor.Mag.Error.Bias = 0.2e-6*sgn3;                     % [T] residual
     Sensor.Mag.Error.ScaleFactor = 0.2/100*sgn3;             % [-] residual

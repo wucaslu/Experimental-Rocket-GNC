@@ -9,8 +9,14 @@ function report = checkNavigation(outputDirectory)
 %   S  strapdown accuracy against a high-accuracy integration (information);
 %   G  onboard gravity against the truth plant's WGS-84 law (NAV-14/23);
 %   R  onboard magnetic and barometric reference models against truth;
+%   M  magnetometer update modes (NAV-32);
+%   K  gyro g-sensitivity compensation (NAV-30);
+%   Q  thrust-scaled accelerometer process noise (NAV-22);
+%   Y  rate-scaled gyro process noise (NAV-07);
+%   W  correlated GNSS error inflation (NAV-12);
+%   L  launch detection and coarse alignment (NAV-09);
 %   I  initialization (accelerometer-bias prior from the sensor profile);
-%   D  wiring facts of open review items (information);
+%   A  accelerometer attitude information only on the pad (NAV-10);
 %   B  the barometer-scale estimator and its integration in the MEKF.
 % report = checkNavigation(outputDirectory) also writes navigation-checks.json.
 %
@@ -67,15 +73,12 @@ for k=1:numel(charts)
     end
 end
 assert(~isempty(truthGravity),'NavigationCheck:Gravity','Truth gravity block not found.');
-% Wiring of the accelerometer-tilt gate (NAV-10).
+% Accelerometer attitude information only on the pad (NAV-10): the MEKF block
+% has no in-flight accelerometer-tilt input.
 mekfBlock = [modelName '/' blocks.mekf];
 mekfChart = root.find('-isa','Stateflow.EMChart','Path',mekfBlock);
-portOf = @(name) mekfChart.find('-isa','Stateflow.Data','Name',name).Port;
-connectivity = get_param(mekfBlock,'PortConnectivity');
-% Inputs are listed first; outputs reuse the same numbers in Type.
-sourceOf = @(port) connectivity(find(strcmp({connectivity.Type},num2str(port)),1)).SrcBlock;
-tiltSource = sourceOf(portOf('use_acc_tilt')); zeroSource = sourceOf(portOf('zeroUpdate'));
-tiltSourceName = getfullname(tiltSource);
+mekfInputs = mekfChart.find('-isa','Stateflow.Data','Scope','Input');
+hasTiltInput = any(strcmp({mekfInputs.Name},'use_acc_tilt'));
 if ~modelWasLoaded, close_system(modelName,0); end
 addpath(workFolder);
 rehash;
@@ -146,6 +149,7 @@ Cn = quatToDcm(qTrue);
 SM = MEKF; SM.sigma_g = 0; SM.sigma_a = 0; SM.sigma_bg = 0; SM.sigma_ba = 0;
 SM.gyro_gsens_compensation = false;   % ideal gyro inputs: no g-sensitivity
 SM.acc_force_noise_enabled = false;   % no process noise in these checks
+SM.gyro_rate_noise_enabled = false;
 SM.baro_scale_enabled = false; SM.sigma_mag_heading = 1e-6;
 gravityVector = [0;0;mekfNormalGravity(MEKF.gravity_latitude_rad,LLA0(3))];
 magStep = @(qIn,mRef,mode) mekfMagStep(fn.mekf,qIn,Cn.'*mTrue,mRef,-Cn.'*gravityVector, ...
@@ -180,13 +184,14 @@ fBoost = [0.5; -0.3; 150];
 G = MEKF.gyro_gsens_matrix;
 SK = MEKF; SK.sigma_g = 0; SK.sigma_a = 0; SK.sigma_bg = 0; SK.sigma_ba = 0;
 SK.baro_scale_enabled = false; SK.acc_force_noise_enabled = false;
+SK.gyro_rate_noise_enabled = false;
 drift = zeros(1,2); modes = [true false];
 for j=1:2
     SK.gyro_gsens_compensation = modes(j);
     qe = qTrue; ve = zeros(3,1); pe = zeros(3,1);
     for k=1:100
         a = {0.02,G*fBoost,fBoost,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...
-            qe,ve,pe,zeros(3,1),zeros(3,1),zeros(16),false,false,false,false,10,-1, ...
+            qe,ve,pe,zeros(3,1),zeros(3,1),zeros(16),false,false,false,10,-1, ...
             false,false,SK,[0;0],GNSSConfig,[1;-1]};
         [qe,ve,pe] = feval(fn.mekf,a{:});
     end
@@ -205,7 +210,7 @@ add('K2',sprintf('Onboard g-sensitivity matrix = %s profile matrix (compensation
 % One step from zero covariance: the velocity block must equal the
 % accelerometer diffusion times dt, isotropically.
 SQ = MEKF; SQ.sigma_g = 0; SQ.sigma_bg = 0; SQ.sigma_ba = 0; SQ.baro_scale_enabled = false;
-SQ.gyro_gsens_compensation = false;
+SQ.gyro_gsens_compensation = false; SQ.gyro_rate_noise_enabled = false;
 fn3 = norm(fBoost);
 expectedOn = MEKF.sigma_a^2 + ((MEKF.acc_force_noise_k*fn3)^2 + ...
     (MEKF.acc_force_noise_nl*fn3^2)^2)*MEKF.acc_force_noise_tau;
@@ -214,7 +219,7 @@ velocityDiffusion = zeros(1,2); isotropy = zeros(1,2);
 for j=1:2
     SQ.acc_force_noise_enabled = j==1;
     a = {0.02,zeros(3,1),fBoost,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...
-        qTrue,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),zeros(16),false,false,false,false, ...
+        qTrue,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),zeros(16),false,false,false, ...
         10,-1,false,false,SQ,[0;0],GNSSConfig,[1;-1]};
     [~,~,~,~,~,Pq] = feval(fn.mekf,a{:});
     Pv = Pq(4:6,4:6)/0.02;
@@ -235,6 +240,36 @@ add('Q2',sprintf('Coefficients from the %s profile: k [-], c [1/(m/s^2)]',Sensor
     abs(MEKF.acc_force_noise_nl*Sensor.Acc.UpperLim/Sensor.Acc.NonLinearity-1)<1e-12, ...
     'rocketPlantMain');
 
+%% Y. Rate-scaled gyro process noise (NAV-07)
+% One step from zero covariance while rolling at about 10 rad/s: the attitude
+% block must equal the gyro diffusion times dt, isotropically.
+SY = MEKF; SY.sigma_a = 0; SY.sigma_bg = 0; SY.sigma_ba = 0; SY.baro_scale_enabled = false;
+SY.gyro_gsens_compensation = false; SY.acc_force_noise_enabled = false;
+wRoll = [10; 0.5; -0.3];
+expectedOnY = MEKF.sigma_g^2 + (MEKF.gyro_rate_noise_k*norm(wRoll))^2*MEKF.gyro_rate_noise_tau;
+expectedOffY = MEKF.sigma_g^2;
+attitudeDiffusion = zeros(1,2); isotropyY = zeros(1,2);
+for j=1:2
+    SY.gyro_rate_noise_enabled = j==1;
+    a = {0.02,wRoll,fBoost,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...
+        qTrue,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),zeros(16),false,false,false, ...
+        10,-1,false,false,SY,[0;0],GNSSConfig,[1;-1]};
+    [~,~,~,~,~,Py] = feval(fn.mekf,a{:});
+    Pa = Py(1:3,1:3)/0.02;
+    attitudeDiffusion(j) = trace(Pa)/3;
+    isotropyY(j) = max(abs(Pa-attitudeDiffusion(j)*eye(3)),[],'all');
+end
+add('Y1','Option on: attitude diffusion at |omega| = 10 rad/s [rad^2/s]',attitudeDiffusion(1), ...
+    expectedOnY,'rel 1e-9, isotropic',abs(attitudeDiffusion(1)/expectedOnY-1)<1e-9 && ...
+    isotropyY(1)<1e-9*expectedOnY,'MEKF.gyro_rate_noise_enabled');
+add('Y1','Option off: attitude diffusion = sigma_g^2 [rad^2/s]',attitudeDiffusion(2), ...
+    expectedOffY,'rel 1e-9',abs(attitudeDiffusion(2)/expectedOffY-1)<1e-9,'constant sigma_g');
+eg = Sensor.Gyro.Error;
+kGyroExpected = sqrt(max(abs(eg.ScaleFactor))^2+max(abs(eg.NonOrthogonality))^2);
+add('Y2',sprintf('Gyro rate-noise coefficient from the %s profile: k [-]',Sensor.ErrorProfile), ...
+    MEKF.gyro_rate_noise_k,kGyroExpected,'rel 1e-12', ...
+    abs(MEKF.gyro_rate_noise_k/kGyroExpected-1)<1e-12,'rocketPlantMain');
+
 %% W. Correlated GNSS error inflation (NAV-12)
 % W1: the factor equals the exact variance of an N-fix average of a
 % Gauss-Markov sequence, relative to treating the fixes as independent.
@@ -249,7 +284,7 @@ add('W1',sprintf('Inflation factor for a %.1f s window (%d fixes) vs brute-force
 % variance reveals the R that the filter applied on each axis.
 SW = MEKF; SW.sigma_g = 0; SW.sigma_a = 0; SW.sigma_bg = 0; SW.sigma_ba = 0;
 SW.baro_scale_enabled = false; SW.gyro_gsens_compensation = false;
-SW.acc_force_noise_enabled = false;
+SW.acc_force_noise_enabled = false; SW.gyro_rate_noise_enabled = false;
 reported = [1.3; 1.3; 2.6];
 fixInfo = [1; 1; 0; 0; reported; 0];
 priorVariance = 100;
@@ -259,7 +294,7 @@ for j=1:2
     P = zeros(16); P(7:9,7:9) = priorVariance*eye(3);
     a = {1e-6,zeros(3,1),-quatToDcm(qTrue).'*gravityVector,85000,[1;0;0],LLA0(3), ...
         [1;1;1],fixInfo,[1;0;0],qTrue,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),P, ...
-        false,false,false,true,10,-1,false,false,SW,[0;0],GNSSConfig,[1;-1]};
+        false,false,true,10,-1,false,false,SW,[0;0],GNSSConfig,[1;-1]};
     [~,~,~,~,~,Pw] = feval(fn.mekf,a{:});
     appliedR(:,j) = 1./(1./diag(Pw(7:9,7:9))-1/priorVariance);
 end
@@ -284,7 +319,7 @@ add('L1','TRIAD alignment, 50 random attitudes, exact inputs: worst error [deg]'
 SL = SM; SL.acc_force_noise_enabled = false;
 a = {1e-6,zeros(3,1),-Cn.'*gravityVector,85000,Cn.'*fieldPad,LLA0(3),zeros(3,1),zeros(8,1), ...
     fieldPad,zeros(4,1),zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),zeros(16),false,false, ...
-    false,false,10,-1,false,false,SL,[0;0],GNSSConfig,[1;-1]};
+    false,10,-1,false,false,SL,[0;0],GNSSConfig,[1;-1]};
 qAligned = feval(fn.mekf,a{:});
 alignError = rad2deg(norm(navRotation(qAligned,qTrue)));
 add('L2','MEKF first step from the zero quaternion: error to true attitude [deg]', ...
@@ -327,10 +362,11 @@ add('L4',sprintf('Initial quaternion q0 with init_attitude_from_sensors = %d', .
 S = MEKF; S.sigma_g = 0; S.sigma_a = 0; S.sigma_bg = 0; S.sigma_ba = 0;
 S.gyro_gsens_compensation = false;    % ideal gyro inputs: no g-sensitivity
 S.acc_force_noise_enabled = false;    % Phi is read from P after one step
+S.gyro_rate_noise_enabled = false;
 S.baro_scale_enabled = false;
 dt = 0.02; gyro = [0.2; -0.1; 3]; bg = [1e-3; -2e-3; 5e-4];
 args = @(qq,vv,ppp,bgg,baa,P) {dt,gyro,acc,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...
-    qq,vv,ppp,bgg,baa,P,false,false,false,false,10,-1,false,false,S,[0;0],GNSSConfig,[1;-1]};
+    qq,vv,ppp,bgg,baa,P,false,false,false,10,-1,false,false,S,[0;0],GNSSConfig,[1;-1]};
 PhiCode = zeros(15);
 for i=1:15
     P = zeros(16); P(i,i) = 1e-6; a = args(q,v,pp,bg,ba,P);
@@ -367,7 +403,7 @@ for c=1:size(cases,1)
     for k=2:size(Y,1)
         tk = (k-1)*dt;
         a = {dt,wf(tk),ff(tk),85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0],qe,ve,pe, ...
-            zeros(3,1),zeros(3,1),zeros(16),false,false,false,false,10,-1,false,false,S, ...
+            zeros(3,1),zeros(3,1),zeros(16),false,false,false,10,-1,false,false,S, ...
             [0;0],GNSSConfig,[1;-1]};
         [qe,ve,pe] = feval(fn.mekf,a{:});
     end
@@ -396,7 +432,7 @@ qe = qStart; ve = zeros(3,1); pe = zeros(3,1);
 fRest = -quatToDcm(qStart).'*gTruth;
 for k=1:500
     a = {dt,zeros(3,1),fRest,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0],qe,ve,pe, ...
-        zeros(3,1),zeros(3,1),zeros(16),false,false,false,false,10,-1,false,false,S, ...
+        zeros(3,1),zeros(3,1),zeros(16),false,false,false,10,-1,false,false,S, ...
         [0;0],GNSSConfig,[1;-1]};
     [qe,ve,pe] = feval(fn.mekf,a{:});
 end
@@ -434,10 +470,32 @@ add('I1',sprintf('Accelerometer-bias prior sigma = 1 g error budget of the %s pr
     Sensor.ErrorProfile),priorSigma,budget*[1 1 1],'rel 1e-12', ...
     max(abs(priorSigma/budget-1))<1e-12,'rocketPlantMain P0');
 
-%% D. Wiring facts of open items (information)
-add('D1',sprintf('Accel-tilt update gate: use_acc_tilt and zeroUpdate share source %s', ...
-    strrep(tiltSourceName,newline,' ')),double(tiltSource==zeroSource),1,'info',[], ...
-    'NAV-10: identical sources make the branch unreachable');
+%% A. Accelerometer attitude information only on the pad (NAV-10)
+add('A1','MEKF block has no in-flight accelerometer-tilt input (use_acc_tilt)', ...
+    double(hasTiltInput),0,'== 0',~hasTiltInput,'NAV-10 decision');
+% One MEKF step (dt = 1 microsecond, zero rate) with only the accelerometer:
+% its reading is the gravity direction of an attitude tilted 10 deg from the
+% estimate. Flight mode must leave the attitude alone; the pad (stationary)
+% update must move it toward the reading.
+SA = MEKF; SA.gyro_gsens_compensation = false; SA.acc_force_noise_enabled = false;
+SA.gyro_rate_noise_enabled = false;
+SA.baro_scale_enabled = false; SA.baro_zero_enabled = false;
+qSeen = quatNormalize(quatMultiply(qTrue,deltaQuat(deg2rad([10;0;0]))));
+fSeen = -quatToDcm(qSeen).'*gravityVector;
+PA = zeros(16); PA(1:3,1:3) = deg2rad(10)^2*eye(3); PA(13:15,13:15) = 1e-8*eye(3);
+moved = zeros(1,2);
+for j=1:2
+    onPad = j==2;
+    a = {1e-6,zeros(3,1),fSeen,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...
+        qTrue,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),PA,false,false,false,10,-1, ...
+        onPad,onPad,SA,[0;0],GNSSConfig,[1;-1]};
+    qA = feval(fn.mekf,a{:});
+    moved(j) = rad2deg(norm(navRotation(qTrue,qA)));
+end
+add('A2','Flight mode: attitude change from an accelerometer reading tilted 10 deg [deg]', ...
+    moved(1),0,'< 1e-9',moved(1)<1e-9,'NAV-10: no accelerometer attitude update in flight');
+add('A3','Pad mode: attitude change toward the same reading [deg]',moved(2),10,'> 5', ...
+    moved(2)>5,'stationary accelerometer update (zeroUpdate)');
 
 %% B. Barometer-scale estimator and its MEKF integration
 try
@@ -501,7 +559,7 @@ function qOut = mekfMagStep(mekfName,qIn,magBody,magRef,accBody,h0,S,headingOnly
 S.mag_heading_only = headingOnly;
 P = zeros(16); P(1:3,1:3) = deg2rad(10)^2*eye(3);
 a = {1e-6,zeros(3,1),accBody,85000,magBody,h0,zeros(3,1),zeros(8,1),magRef, ...
-    qIn,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),P,false,true,false,false,10,-1, ...
+    qIn,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),P,true,false,false,10,-1, ...
     false,false,S,[0;0],GNSSConfig,[1;-1]};
 qOut = feval(mekfName,a{:});
 end

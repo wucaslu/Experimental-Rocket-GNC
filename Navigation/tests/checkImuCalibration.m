@@ -16,6 +16,9 @@ function report = checkImuCalibration(outputDirectory)
 %   E  thermal model
 %   F  full-noise end-to-end run of the recommended bench sequence; INFO
 %      rows compare the residuals with the 'calibrated' profile placeholders.
+%   H  magnetometer (test T10): ellipsoid fit (hard and soft iron), alignment
+%      to the accelerometer frame by the dot-product invariant, end-to-end
+%      field-direction error (review items SEN-22, NAV-07).
 %   G  the tools runImuCalibration and runImuAllan: simulated sessions
 %      against the injected errors, and the real-data path (CSV read back,
 %      raw counts with renamed columns, microsecond time and chip axes, a
@@ -512,6 +515,73 @@ a3 = runImuAllan(gapLog,struct('Verbose',false));
 add('G7a','Log with a 5 s gap: analysed duration [s] (longest gap-free stretch)',a3.Duration, ...
     900,'~900',abs(a3.Duration - 900) < 1,'GapPolicy longest');
 
+%% H. Magnetometer: ellipsoid fit and alignment to the accelerometer frame
+% A fixed site field (example bench values: replace with IGRF/WMM at your
+% bench) seen in 24 random orientations, 10 s each, with the stressed
+% magnetometer (hard iron, soft iron, 2 deg chip mounting), white noise and
+% quantization. The accelerometer is taken as already calibrated into the
+% body (fixture) frame, so the magnetometer is aligned to that frame.
+fieldMagnitude = 23.5e-6;                % [T]
+inclination = deg2rad(-38);              % [rad], positive down
+declination = deg2rad(-21);              % [rad]
+fieldNED = fieldMagnitude*[cos(inclination)*cos(declination); ...
+    cos(inclination)*sin(declination); sin(inclination)];
+X = S.Mag;
+Ktrue = diag(1 + X.ScaleFactor)*X.OR;
+stream = RandStream('mt19937ar','Seed',21);
+P = 24;
+upMag = zeros(3,P);
+fieldBody = zeros(3,P);
+for p = 1:P
+    Cbn = randomRotation(stream);          % body -> NED
+    upMag(:,p) = Cbn.'*[0; 0; -1];
+    fieldBody(:,p) = Cbn.'*fieldNED;
+end
+m = positionMeans(X,fieldBody,10,Ts,whiteOnly,700);
+sigmaMean = m.Std./sqrt(m.Count);
+calE = imuMagCalibrate(m.Mean,struct('FieldMagnitude',fieldMagnitude,'Sigma',sigmaMean));
+eShape = imuCalibrationDecompose(calE.K\Ktrue);       % orthogonal if the shape is right
+zBias = (calE.Bias - X.Bias)./calE.Std.Bias;
+add('H1','Mag ellipsoid fit (24 orientations): hard iron max |error|/sigma',max(abs(zBias)),0, ...
+    sprintf('< %g',zLimit),calE.Converged && max(abs(zBias)) < zLimit,'|B| = local field');
+placeholder = Scal.Mag.Error;
+shape = 100*max(abs([eShape.ScaleFactor; eShape.NonOrthogonality]));
+add('H1a','Mag ellipsoid fit: residual soft iron max(|SF|,|N|) [%] < calibrated placeholder', ...
+    shape,100*max(abs([placeholder.ScaleFactor; placeholder.NonOrthogonality])), ...
+    sprintf('< %.2f',100*max(abs(placeholder.ScaleFactor))), ...
+    shape < 100*max(abs(placeholder.ScaleFactor)),'calibrated profile assumption');
+calM = imuMagCalibrate(m.Mean,struct('FieldMagnitude',fieldMagnitude,'Sigma',sigmaMean, ...
+    'Up',upMag));
+eFull = imuCalibrationDecompose(calM.K\Ktrue);        % identity if fully calibrated
+add('H2','Mag alignment (dot-product invariant): residual rotation [deg] < calibrated placeholder', ...
+    rad2deg(eFull.MisalignmentAngle),rad2deg(norm(placeholder.MountingRotation)), ...
+    sprintf('< %.2f',rad2deg(norm(placeholder.MountingRotation))), ...
+    eFull.MisalignmentAngle < norm(placeholder.MountingRotation),'heading not needed');
+add('H2a','Mag alignment: inclination estimate error [deg]', ...
+    rad2deg(calM.Inclination - inclination),0,'< 0.05', ...
+    abs(rad2deg(calM.Inclination - inclination)) < 0.05,'c = -sin(inclination)');
+add('H2b','Mag alignment: reported rotation sigma [deg]',rad2deg(calM.Std.Alignment.'), ...
+    NaN,'info',[],sprintf('residual rotation vector %s deg', ...
+    mat2str(rad2deg(eFull.MountingRotation.'),2)));
+% End to end on 500 new orientations (deterministic law: calibration error only).
+noNoiseMag = struct('Noise',{{}},'Quantize',false);
+angleRaw = zeros(1,500);
+angleCal = zeros(1,500);
+for k = 1:500
+    Cbn = randomRotation(stream);
+    Bb = Cbn.'*fieldNED;
+    yk = imuCalibrationSimulate(X,Bb,noNoiseMag);
+    angleRaw(k) = vectorAngle(yk,Bb);
+    angleCal(k) = vectorAngle(calM.K\(yk - calM.Bias),Bb);
+end
+add('H3','Mag corrected field direction error, max over 500 orientations [deg]', ...
+    rad2deg(max(angleCal)),0,'< 0.2',rad2deg(max(angleCal)) < 0.2,'imuMagCalibrate end to end');
+add('H3a','Mag raw field direction error, max over the same orientations [deg]', ...
+    rad2deg(max(angleRaw)),NaN,'info',[],'stressed: hard iron, soft iron, 2 deg mounting');
+add('H4','Mag residual hard iron [uT] vs calibrated placeholder', ...
+    1e6*max(abs(calM.K\(X.Bias - calM.Bias))),1e6*max(abs(placeholder.Bias)),'info',[], ...
+    sprintf('reported sigma %s uT',mat2str(1e6*calM.Std.Bias.',2)));
+
 %% Report
 results = {rows.Result};
 failed = strcmp(results,'FAIL');
@@ -632,6 +702,20 @@ for j = 1:3
         fSegment(:,k) = g*axis;
     end
 end
+end
+
+function C = randomRotation(stream)
+% Uniformly distributed rotation matrix (random unit quaternion).
+q = randn(stream,4,1);
+q = q/norm(q);
+x = q(1); y = q(2); z = q(3); w = q(4);
+C = [1-2*(y^2+z^2) 2*(x*y-z*w) 2*(x*z+y*w); ...
+     2*(x*y+z*w) 1-2*(x^2+z^2) 2*(y*z-x*w); ...
+     2*(x*z-y*w) 2*(y*z+x*w) 1-2*(x^2+y^2)];
+end
+
+function a = vectorAngle(u,v)
+a = atan2(norm(cross(u,v)),dot(u,v));
 end
 
 function R = expSO3(r)

@@ -51,7 +51,11 @@ switch WeatherSource.Type
             'RocketWeatherSource must be rocketpy-notebook, rocketpy-airbrakes or forecast.');
 end
 run(fullfile(rocketNavigationDir,'settings','airbrakeSettings.m'));
-Environment.IGRF13.order = 3; % embedded Navigation reference; truth remains 13
+% Onboard Navigation magnetic reference degree. The truth field block in
+% Enviroment takes its degree from its own constant (13); its 'order' block
+% is unconnected. Degree 3 left a 2.4 deg reference error that tilted the pad
+% alignment through the magnetometer update (review item NAV-03).
+Environment.IGRF13.order = 13;
 [Environment.IGRF13.g, Environment.IGRF13.h] = IGRF13;
 
 stationaryTime = Rocket.IgnitionTime;
@@ -60,6 +64,10 @@ RocketInitialState = rocketPlantInitialize(Rocket);
 LLA0 = [Rocket.Latitude; Rocket.Longitude; Rocket.AltitudeMSL];
 q0 = RocketInitialState(7:10); % body -> NED, scalar-last
 run(fullfile(rocketNavigationDir,'settings','gnssDatumSettings.m'));
+% Onboard gravity uses the surveyed site latitude (review items NAV-14/23).
+MEKF.gravity_latitude_rad = LLA0(1);
+assert(isfinite(MEKF.gravity_latitude_rad) && abs(MEKF.gravity_latitude_rad) <= pi/2, ...
+    'RocketPlantMain:GravityLatitude','MEKF.gravity_latitude_rad must be a latitude in radians.');
 g0 = 9.80665;
 p0 = zeros(3,1);
 v0 = zeros(3,1);
@@ -70,7 +78,17 @@ P0(1:3,1:3) = (5*pi/180)^2*eye(3);
 P0(4:6,4:6) = 5^2*eye(3);
 P0(7:9,7:9) = 5^2*eye(3);
 P0(10:12,10:12) = 0.1^2*eye(3);
-P0(13:15,13:15) = 3^2*eye(3);
+% Accelerometer-bias prior from the active sensor profile (review item NAV-21).
+% The pad estimate absorbs the whole 1 g error, so the prior is the RSS of the
+% profile's offset and its scale-factor, mounting-rotation and
+% non-orthogonality terms at 1 g (stressed 0.27, calibrated 0.05 m/s^2). The
+% former 3 m/s^2 let a magnetometer-driven tilt be absorbed as bias.
+accErrorAtOneG = [max(abs(Sensor.Acc.Error.Bias)), ...
+    g0*max(abs(Sensor.Acc.Error.ScaleFactor)), ...
+    g0*norm(Sensor.Acc.Error.MountingRotation), ...
+    g0*max(abs(Sensor.Acc.Error.NonOrthogonality))];
+P0(13:15,13:15) = sum(accErrorAtOneG.^2)*eye(3);
+clear accErrorAtOneG
 P0(16,16) = MEKF.baro_scale_initial_sigma^2;
 assert(MEKF.baro_scale_min > 0 && ...
     MEKF.baro_scale_initial >= MEKF.baro_scale_min && ...

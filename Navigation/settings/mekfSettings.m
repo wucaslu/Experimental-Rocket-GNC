@@ -24,6 +24,9 @@ MEKF.sigma_mag      = 3.0e-2; % Normalized magnetic direction uncertainty [-].
 MEKF.sigma_baro_p   = 10.0;   % Pressure noise [Pa], after startup zeroing.
 MEKF.sigma_gps_p    = [1; 1; 5]; % Legacy position [m]; active R uses GNSS fix metadata.
 MEKF.acc_gate      = 0.25;    % Fractional gravity-norm gate.
+% Geodetic latitude for the onboard WGS-84 normal gravity (mekfNormalGravity).
+% rocketPlantMain.m sets it from the launch site; NaN here forces that step.
+MEKF.gravity_latitude_rad = NaN; % [rad]
 
 MEKF.sigma_zupt_v = 1.0e-2; % Stationary velocity [m/s].
 MEKF.sigma_zaru_g = 3.0e-3; % Stationary angular rate [rad/s]; bias held after launch.

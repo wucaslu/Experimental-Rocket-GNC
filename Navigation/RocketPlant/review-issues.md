@@ -70,27 +70,30 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | ENV-16 | Low | Enhancement | Pitch damping and nonlinear body lift at high angle of attack | Enviroment |
 | NAV-01 | — | Closed | Quaternion and datum conventions consistent with truth (checks C1–C4) | — |
 | NAV-02 | Low | Approx | Baro profile model vs truth atmosphere: ≤6.6 m at s=1; the scale state absorbs it (0.9 m residual) | Navigation |
-| NAV-03 | Medium | Approx | Onboard IGRF degree 3 vs truth degree 13: 2.4° reference-direction error | Navigation |
+| NAV-03 | Medium | Approx | Onboard IGRF degree 3 vs truth degree 13: 2.4° reference-direction error — **fixed 2026-12-01** (onboard degree 13) | Navigation |
 | NAV-04 | — | Closed | LLA mapping round trip | — |
 | NAV-05 | — | Closed | GNSS R uses the per-fix reported sigma (incl. multipath) plus a latency term | — |
 | NAV-06 | — | Closed | Geoid separation removed in `LLA to NED`; fresh/valid/age flags honoured | — |
-| NAV-07 | High | Consistency | Attitude error 3–14° with NEES/3 ≈ 1.5–5 (filter overconfident) | Navigation |
-| NAV-08 | High | Consistency | Boost velocity/position overconfident (velocity NEES/3 = 58; ≈15 m/s, ≈16 m peaks) | Navigation / Sensors |
+| NAV-07 | High | Consistency | Attitude error 3–14° with NEES/3 ≈ 1.5–5 (filter overconfident) — **re-measured 2026-12-01**: stressed pad 4.8° (NEES/3 2.5), calibrated 0.4–4.5° (NEES/3 ≈ 0.1); root cause is the full-vector magnetometer update (NAV-32) | Navigation |
+| NAV-08 | High | Consistency | Boost velocity/position overconfident (velocity NEES/3 = 58; ≈15 m/s, ≈16 m peaks) — **re-measured 2026-12-01**: 4.2 / 3.3 m/s, NEES/3 3.8 / 2.3 (stressed / calibrated); driven by pad tilt, not the accelerometer | Navigation / Sensors |
 | NAV-09 | Medium | Separation | Mode switch and initial attitude come from truth (ignition time, `RocketInitialState`) | Navigation / init |
 | NAV-10 | Medium | Defect (dead code) | Accelerometer-tilt update can never execute | Navigation |
 | NAV-11 | Medium | Tuning | Baro NIS 0.035: pressure variance overstated ≈30× | Navigation |
 | NAV-12 | Low | Consistency | GNSS correlated errors fused as white; position NEES/3 ≈ 6 in coast | Navigation |
 | NAV-13 | Low | Approx | First-order Phi and strapdown (end-of-interval DCM, no coning/sculling) | Navigation |
-| NAV-14 | Low | Approx | Constant g0 (0.0153 m/s² off) and no Coriolis/Earth rate in the filter | Navigation |
-| NAV-15 | Low | Approx | Gyro bias frozen in flight (≈1.5 °/s error at landing with current random walk) | Navigation / Sensors |
+| NAV-14 | Low | Approx | Constant g0 (0.0153 m/s² off) and no Coriolis/Earth rate in the filter — **gravity fixed 2026-12-01** (WGS-84 at the estimated height); Coriolis/Earth rate open | Navigation |
+| NAV-15 | Low | Approx | Gyro bias frozen in flight (≈1.5 °/s error at landing with current random walk) — **closed 2026-12-01**: resolved by SEN-02; the residual is g-sensitivity (NAV-30) | Navigation / Sensors |
 | NAV-16 | Low | Gap | No touchdown or stationary re-detection after landing | Navigation |
-| NAV-17 | Medium | Gap | No tracked Navigation checks; `checkBaroScaleIntegration` needs arguments | Navigation |
+| NAV-17 | Medium | Gap | No tracked Navigation checks; `checkBaroScaleIntegration` needs arguments — **fixed 2026-12-01** (`tests/checkNavigation.m`) | Navigation |
 | NAV-18 | High | Enhancement | Pre-flight accelerometer calibration (6-position/tumble, temperature) applied before the filter | Sensors / Navigation |
 | NAV-19 | High | Enhancement | Accelerometer scale-factor and misalignment filter states (or consider parameters) | Navigation |
 | NAV-20 | Medium | Enhancement | GNSS Doppler velocity measurement and update | Sensors / Navigation |
-| NAV-21 | Medium | Enhancement | Resolve pad tilt-vs-bias ambiguity: rail attitude measurement, calibrated bias prior | Navigation / init |
+| NAV-21 | Medium | Enhancement | Resolve pad tilt-vs-bias ambiguity: rail attitude measurement, calibrated bias prior — **bias prior from the sensor profile 2026-12-01**; rail attitude measurement open | Navigation / init |
 | NAV-22 | Medium | Enhancement | Accelerometer process noise scaled with specific force during the burn | Navigation |
-| NAV-23 | Low | Enhancement | Local (Somigliana) gravity in the stationary accelerometer update | Navigation |
+| NAV-23 | Low | Enhancement | Local (Somigliana) gravity in the stationary accelerometer update — **fixed 2026-12-01** (with NAV-14) | Navigation |
+| NAV-30 | Medium | Gap | Gyro g-sensitivity (SEN-15) is not compensated: the pad bias absorbs its 1 g value (0.058 °/s); up to ≈1 °/s in the burn | Navigation |
+| NAV-31 | Low | Decision | `Navigation.slx` carries an older, diverged MEKF (15 states, GNSS velocity input, no barometer scale) | Navigation / model level |
+| NAV-32 | High | Defect (design) | Full-vector magnetometer update corrects tilt, so field-model and magnetometer errors tilt the attitude; recommend a heading-only update | Navigation |
 | ENV-17 | Low | Approx | Ground impact resets velocity with no specific-force impulse, so the IMU never sees touchdown | Enviroment / integration |
 | CTL-01 | High | Gap | IREC has no airbrake drag data: controller disabled and plant ignores deployment, so the active closed loop is untestable | Control / Actuator / Enviroment |
 | CTL-02 | — | Closed | Raw `f_meas` only drives burnout inference; thresholds have wide margin (checks F1–F6) | — |
@@ -468,6 +471,12 @@ Added 2026-11-30 at your request. These are missing modeling effects, not defect
 
 ## B3. Navigation issues (current subsystem; gate pending)
 
+**Fix phase, Navigation batch A (2026-12-01).** NAV-03, NAV-14/23 (gravity), NAV-17, NAV-21 (bias prior); NAV-15 closed. NavigationRocketPlant after it: ModelVersion 1.492, SHA-256 `6e95fd7f27b96d963b3de10dd63564c05bb797916ef9f6618a7bff44fef12e22` (only the MEKF `g0` line changed in the model).
+
+*Re-baseline before batch A (BMI088 sensors, one fixed-seed run each, `nav_fullsim2.m`).* Stressed / calibrated: pad alignment 2.15° / 2.23°; attitude RMS boost 5.1° / 4.2°, coast 5.8° / 5.0°; boost velocity RMS 5.30 / 5.35 m/s with velocity NEES/3 6.7 / 7.7; coast velocity NEES/3 0.17 (σ_a now too large); barometer NIS 0.028; GNSS NIS 1.92. *Diagnosis (`pad_diag.m`):* the onboard degree-3 field points 2.41° away from the truth degree-13 field; the full-vector magnetometer update turns that into 2.2° of **tilt** (heading −0.1°), and the loose 3 m/s² bias prior absorbs the tilt (bias estimate ≈0.23 m/s² wrong per horizontal axis). In the boost, 17 g projected through that tilt is the 5 m/s velocity error, which is why the calibrated sensors did not help. The truth field block takes its degree from its own constant (13); its `order` constant is unconnected (ENV-11).
+
+*After batch A.* `checkNavigation` 16 PASS, 0 FAIL, 10 INFO (22 s). Stressed / calibrated: pad alignment 4.83° / 0.44°; attitude at burnout 3.06° / 1.13°, at apogee 2.06° / 0.92°; attitude RMS boost 4.7° / 2.8°, coast 5.2° / 4.5°; boost velocity RMS 4.16 / 3.27 m/s with NEES/3 3.8 / 2.3; apogee altitude error +3.23 / +3.27 m (unchanged). The stressed pad alignment got worse: with the correct reference, the stressed magnetometer's own 3.1° direction error now tilts the attitude, and the tighter bias prior moves that into attitude rather than bias (degree 13 alone gave 3.05°). The calibrated attitude NEES/3 ≈ 0.1 shows the filter is now too pessimistic in attitude. Both point to NAV-32 (heading-only magnetometer update) as the next fix.
+
 Evidence comes from isolated checks of the model's embedded filter code (`nav_isolated.m`) and one full-flight whole-model run (`nav_fullsim.m`: default IREC configuration, fixed seeds, a single noise realization). Statistical conclusions from one realization are indicative, not proof.
 
 ### NAV-07 (High): attitude estimate inaccurate and overconfident
@@ -546,6 +555,7 @@ Evidence comes from isolated checks of the model's embedded filter code (`nav_is
 
 - **What:** no tracked check covers Navigation. Local-only checks: `checkBaroScaleEstimator` passes 7 of 7 cases; `checkBaroScaleIntegration` passes but needs arguments (the embedded source file, `MEKF`, `GNSSConfig` and an output folder), so it can't be called directly.
 - **Proposed action:** turn `nav_isolated.m` (conventions, Jacobians by finite differences, Phi, strapdown) and a NEES Monte Carlo into tracked checks, plus a no-argument wrapper for `checkBaroScaleIntegration`.
+- **Status: fixed 2026-12-01 (except the NEES Monte Carlo).** `Navigation/tests/checkNavigation.m` extracts the embedded MEKF, LLA/NED, field-model and truth-gravity code into a temporary folder (the model is never saved) and checks conventions (C1–C4), Jacobians (J1–J5), Phi (P1 regression guard < 10 %, currently 6.0 %), strapdown (S, information), onboard gravity vs truth (G1, and G2: no drift at rest), the magnetic reference (R1), the bias prior (I1), the NAV-10 wiring (D1, information), and runs `checkBaroScaleEstimator` and `checkBaroScaleIntegration` on the embedded MEKF (B1–B2). The full-flight NEES statistics stay a scratch script (`nav_fullsim2.m`) until a Monte Carlo NEES check is designed.
 
 ### NAV-18 to NAV-23: accelerometer bias estimation
 

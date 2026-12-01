@@ -1,0 +1,333 @@
+function report = checkNavigation(outputDirectory)
+%CHECKNAVIGATION Isolated checks of the NavigationRocketPlant Navigation code.
+% report = checkNavigation() extracts the embedded MEKF, LLA/NED and magnetic
+% field MATLAB Function code (and the truth gravity and field blocks) from
+% NavigationRocketPlant into a temporary folder and checks:
+%   C  conventions (quaternion, Hamilton product, LLA/NED round trips, geoid);
+%   J  measurement and reset Jacobians against finite differences;
+%   P  the covariance transition of the code against finite differences;
+%   S  strapdown accuracy against a high-accuracy integration (information);
+%   G  onboard gravity against the truth plant's WGS-84 law (NAV-14/23);
+%   R  onboard magnetic and barometric reference models against truth;
+%   I  initialization (accelerometer-bias prior from the sensor profile);
+%   D  wiring facts of open review items (information);
+%   B  the barometer-scale estimator and its integration in the MEKF.
+% report = checkNavigation(outputDirectory) also writes navigation-checks.json.
+%
+% The model is loaded but never modified or saved; it is closed again if it
+% was not loaded before. Settings come from rocketPlantMain.m in the base
+% workspace; base variables that did not exist before are cleared on exit.
+% Rows marked INFO are reported but never fail. Runtime is well under a minute.
+
+if nargin<1
+    outputDirectory = '';
+end
+navigationDirectory = fileparts(fileparts(mfilename('fullpath')));
+modelName = 'NavigationRocketPlant';
+modelWasLoaded = bdIsLoaded(modelName);
+workFolder = tempname;
+mkdir(workFolder);
+restore = struct('ModelName',modelName,'ModelWasLoaded',modelWasLoaded, ...
+    'PreviousFolder',pwd,'WorkFolder',workFolder, ...
+    'BaseBefore',{evalin('base','who')},'PreviousPath',path);
+cleanup = onCleanup(@() restoreState(restore)); %#ok<NASGU>
+rows = struct('Id',{},'Name',{},'Value',{},'Expected',{},'Tolerance',{}, ...
+    'Result',{},'Source',{});
+
+%% Initialization and code extraction
+cd(navigationDirectory);
+evalin('base',sprintf('run(''%s'');', ...
+    strrep(fullfile(navigationDirectory,'rocketPlantMain.m'),'''','''''')));
+Rocket = evalin('base','Rocket'); Weather = evalin('base','Weather');
+MEKF = evalin('base','MEKF'); GNSSConfig = evalin('base','GNSSConfig');
+LLA0 = evalin('base','LLA0'); Environment = evalin('base','Environment');
+Sensor = evalin('base','Sensor'); P0 = evalin('base','P0');
+load_system(fullfile(navigationDirectory,'RocketPlant',[modelName '.slx']));
+blocks = struct('mekf','Navigation/State Estimation/MEKF', ...
+    'lla2ned','Navigation/LLA to NED','ned2lla','Navigation/NED to LLA', ...
+    'magnav','Navigation/Magnetic Field Model/Magnetic Field Model', ...
+    'magenv','Enviroment/Magnetic Field Model/Magnetic Field Model');
+root = sfroot;
+names = fieldnames(blocks); fn = struct();
+for k=1:numel(names)
+    chart = root.find('-isa','Stateflow.EMChart','Path',[modelName '/' blocks.(names{k})]);
+    assert(numel(chart)==1,'NavigationCheck:Block','Block not found: %s',blocks.(names{k}));
+    fn.(names{k}) = writeRenamed(chart.Script,['navchk_' names{k}],workFolder);
+    if strcmp(names{k},'mekf'), mekfSource = chart.Script; end
+end
+% The truth gravity block is the Enviroment chart that implements NIMA eq. 4-3.
+charts = root.find('-isa','Stateflow.EMChart');
+truthGravity = '';
+for k=1:numel(charts)
+    if startsWith(charts(k).Path,[modelName '/Enviroment']) && ...
+            contains(charts(k).Script,'NIMA TR8350.2') && contains(charts(k).Script,'g_n')
+        truthGravity = writeRenamed(charts(k).Script,'navchk_truthgravity',workFolder);
+    end
+end
+assert(~isempty(truthGravity),'NavigationCheck:Gravity','Truth gravity block not found.');
+% Wiring of the accelerometer-tilt gate (NAV-10).
+mekfBlock = [modelName '/' blocks.mekf];
+mekfChart = root.find('-isa','Stateflow.EMChart','Path',mekfBlock);
+portOf = @(name) mekfChart.find('-isa','Stateflow.Data','Name',name).Port;
+connectivity = get_param(mekfBlock,'PortConnectivity');
+% Inputs are listed first; outputs reuse the same numbers in Type.
+sourceOf = @(port) connectivity(find(strcmp({connectivity.Type},num2str(port)),1)).SrcBlock;
+tiltSource = sourceOf(portOf('use_acc_tilt')); zeroSource = sourceOf(portOf('zeroUpdate'));
+tiltSourceName = getfullname(tiltSource);
+if ~modelWasLoaded, close_system(modelName,0); end
+addpath(workFolder);
+rehash;
+
+%% C. Conventions
+rng(7); e = 0;
+for k=1:2000
+    q = randn(4,1); q = q/norm(q);
+    e = max(e,norm(quatToDcm(q)-rocketPlantRotation(q),'fro'));
+end
+add('C1','Navigation quatToDcm == Enviroment rocketPlantRotation (body->NED, xyzw)',e,0, ...
+    '1e-14',e<1e-14,'NAV-01');
+q1 = randn(4,1); q1 = q1/norm(q1); q2 = randn(4,1); q2 = q2/norm(q2);
+e2 = norm(quatToDcm(quatMultiply(q1,q2))-quatToDcm(q1)*quatToDcm(q2),'fro');
+add('C2','quatMultiply is Hamilton: C(q1*q2) = C(q1)C(q2)',e2,0,'1e-14',e2<1e-14,'convention');
+p = [321; -654; -2500];
+L = feval(fn.ned2lla,p,LLA0); back = gnssLlaToNed([rad2deg(L(1:2)); L(3)],LLA0);
+add('C3','Navigation NED -> LLA -> NED round trip [m]',max(abs(back-p)),0,'1e-6', ...
+    max(abs(back-p))<1e-6,'consistency');
+lla = gnssNeuToLla([p(1); p(2); LLA0(3)-p(3)],LLA0); lla(3) = lla(3)+GNSSConfig.GeoidSeparation;
+pn = feval(fn.lla2ned,lla,LLA0,GNSSConfig);
+add('C4','GNSS LLA (ellipsoid) -> Navigation NED removes the geoid separation [m]', ...
+    max(abs(pn-p)),0,'1e-6',max(abs(pn-p))<1e-6,'NAV-06');
+
+%% J. Jacobians by finite differences
+q = [0.1; -0.3; 0.2; 0.9]; q = q/norm(q); C = quatToDcm(q); h = 1e-7;
+perturb = @(dth) quatNormalize(quatMultiply(q,deltaQuat(dth)));
+m = [0.48; 0.07; 0.87]; m = m/norm(m);
+yhat = C.'*m; Hfd = zeros(3);
+for i=1:3, d = zeros(3,1); d(i) = h; Hfd(:,i) = (quatToDcm(perturb(d)).'*m-yhat)/h; end
+add('J1','Magnetometer direction H = skew(yhat)',norm(Hfd-skew3(yhat)),0,'1e-6', ...
+    norm(Hfd-skew3(yhat))<1e-6,'MEKF code');
+gPad = mekfNormalGravity(MEKF.gravity_latitude_rad,LLA0(3));
+fz = -C.'*[0; 0; gPad]; Hfd = zeros(3);
+for i=1:3, d = zeros(3,1); d(i) = h; Hfd(:,i) = (-quatToDcm(perturb(d)).'*[0; 0; gPad]-fz)/h; end
+add('J2','Stationary accelerometer H_theta = skew(-C_bn g)',norm(Hfd-skew3(fz)),0,'1e-5', ...
+    norm(Hfd-skew3(fz))<1e-5,'MEKF stationary update');
+age = 0.08; acc = [1; -0.5; 150]; ba = [0.02; -0.01; 0.03]; v = [10; 5; -150]; pp = [5; 3; -500];
+zf = @(qq,vv,bb) pp-vv*age+0.5*(quatToDcm(qq)*(acc-bb)+[0; 0; gPad])*age^2;
+z0 = zf(q,v,ba); H = zeros(3,9);
+Hc = [-0.5*age^2*C*skew3(acc-ba), -age*eye(3), -0.5*age^2*C];
+for i=1:3
+    d = zeros(3,1); d(i) = h;
+    H(:,i) = (zf(perturb(d),v,ba)-z0)/h; H(:,3+i) = (zf(q,v+d,ba)-z0)/h; H(:,6+i) = (zf(q,v,ba+d)-z0)/h;
+end
+add('J3','GNSS latency-compensated H (theta, v, ba)',norm(H-Hc)/norm(Hc),0,'rel 1e-5', ...
+    norm(H-Hc)/norm(Hc)<1e-5,'MEKF code');
+[pressure,dD,ds] = baroScalePressure(-2000,1400,85600,1.05);
+dDfd = (baroScalePressure(-2000+1e-4,1400,85600,1.05)-pressure)/1e-4;
+dsfd = (baroScalePressure(-2000,1400,85600,1.05+1e-7)-pressure)/1e-7;
+add('J4','Barometer H: dP/dD and dP/ds (relative)',max(abs([dD/dDfd-1, ds/dsfd-1])),0, ...
+    'rel 1e-5',abs(dD/dDfd-1)<1e-5 && abs(ds/dsfd-1)<1e-5,'baroScalePressure');
+dth = [0.01; -0.02; 0.015]; Gr = eye(3)-0.5*skew3(dth); Gfd = zeros(3); qplus = perturb(dth);
+for i=1:3
+    d = zeros(3,1); d(i) = h; qtrue = perturb(dth+d);
+    dq = quatMultiply([-qplus(1:3); qplus(4)],qtrue); Gfd(:,i) = 2*dq(1:3)*sign(dq(4))/h;
+end
+add('J5','Attitude reset G = I - 0.5 skew(dtheta) (first order)',norm(Gfd-Gr),0, ...
+    'O(|dth|^2) = 1e-3',norm(Gfd-Gr)<1e-3,'injectError');
+
+%% P. Covariance transition of the code vs finite differences of its propagation
+S = MEKF; S.sigma_g = 0; S.sigma_a = 0; S.sigma_bg = 0; S.sigma_ba = 0;
+S.baro_scale_enabled = false;
+dt = 0.02; gyro = [0.2; -0.1; 3]; bg = [1e-3; -2e-3; 5e-4];
+args = @(qq,vv,ppp,bgg,baa,P) {dt,gyro,acc,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...
+    qq,vv,ppp,bgg,baa,P,false,false,false,false,10,-1,false,false,S,[0;0],GNSSConfig,[1;-1]};
+PhiCode = zeros(15);
+for i=1:15
+    P = zeros(16); P(i,i) = 1e-6; a = args(q,v,pp,bg,ba,P);
+    [~,~,~,~,~,Po] = feval(fn.mekf,a{:});
+    PhiCode(:,i) = Po(1:15,i)/sqrt(Po(i,i)*1e-6);
+end
+a = args(q,v,pp,bg,ba,zeros(16)); [qn,vn,pnn] = feval(fn.mekf,a{:});
+PhiFd = zeros(15); hh = 1e-6;
+for i=1:15
+    d = zeros(15,1); d(i) = hh;
+    a = args(perturb(d(1:3)),v+d(4:6),pp+d(7:9),bg+d(10:12),ba+d(13:15),zeros(16));
+    [qq,vv,ppp] = feval(fn.mekf,a{:});
+    dq = quatMultiply([-qn(1:3); qn(4)],qq);
+    PhiFd(:,i) = [2*dq(1:3)*sign(dq(4)); vv-vn; ppp-pnn; d(10:12); d(13:15)]/hh;
+end
+velAtt = norm(PhiCode(4:6,1:3)-PhiFd(4:6,1:3))/norm(PhiFd(4:6,1:3));
+add('P1','Phi velocity<-attitude at boost (|f| = 150, |w| = 3): code vs FD (rel)',velAtt,0, ...
+    '< 10% (first-order Phi, NAV-13)',velAtt<0.10,'regression guard');
+add('P2','Phi position<-attitude: code vs FD (abs) [m/rad]', ...
+    norm(PhiCode(7:9,1:3)-PhiFd(7:9,1:3)),norm(PhiFd(7:9,1:3)),'info',[], ...
+    '0.5 C skew(f) dt^2 omitted (NAV-13)');
+
+%% S. Strapdown accuracy (noise-free point samples, information)
+cases = {'constant rate and force (boost)',@(t)[0.3;-0.2;4],@(t)[0.5;-0.3;150]; ...
+    'coning 2 Hz, 0.2 rad/s, axial 150 m/s^2',@(t)[0.2*cos(4*pi*t);0.2*sin(4*pi*t);3],@(t)[0;0;150]};
+x0 = rocketPlantInitialize(Rocket); qStart = x0(7:10);
+gravityAt = @(downM) mekfNormalGravity(MEKF.gravity_latitude_rad,LLA0(3)-downM);
+for c=1:size(cases,1)
+    wf = cases{c,2}; ff = cases{c,3}; T = 4;
+    ode = @(t,y) [0.5*[y(4)*wf(t)+cross(y(1:3),wf(t)); -dot(y(1:3),wf(t))]; ...
+        rocketPlantRotation(y(1:4))*ff(t)+[0;0;gravityAt(y(10))]; y(5:7)];
+    [~,Y] = ode45(ode,0:dt:T,[qStart;0;0;0;0;0;0],odeset('RelTol',1e-12,'AbsTol',1e-12));
+    qe = qStart; ve = zeros(3,1); pe = zeros(3,1);
+    for k=2:size(Y,1)
+        tk = (k-1)*dt;
+        a = {dt,wf(tk),ff(tk),85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0],qe,ve,pe, ...
+            zeros(3,1),zeros(3,1),zeros(16),false,false,false,false,10,-1,false,false,S, ...
+            [0;0],GNSSConfig,[1;-1]};
+        [qe,ve,pe] = feval(fn.mekf,a{:});
+    end
+    qt = Y(end,1:4).'; qt = qt/norm(qt); dq = quatMultiply([-qe(1:3); qe(4)],qt);
+    add('S1',sprintf('Strapdown after 4 s, %s: attitude error [deg]',cases{c,1}), ...
+        rad2deg(2*norm(dq(1:3))),0,'info',[],'first-order strapdown (NAV-13)');
+    add('S2',sprintf('Strapdown after 4 s, %s: velocity error [m/s]',cases{c,1}), ...
+        norm(ve-Y(end,5:7).'),0,'info',[],'end-interval DCM, point samples');
+    add('S3',sprintf('Strapdown after 4 s, %s: position error [m]',cases{c,1}), ...
+        norm(pe-Y(end,8:10).'),0,'info',[],'');
+end
+
+%% G. Onboard gravity vs the truth plant (NAV-14/23)
+heights = [LLA0(3), LLA0(3)+3500];
+gravityError = 0;
+for k=1:numel(heights)
+    gTruth = feval(truthGravity,[0;0;heights(k)],LLA0);
+    gravityError = max(gravityError,abs(mekfNormalGravity(MEKF.gravity_latitude_rad,heights(k))-gTruth(3)));
+end
+add('G1','Onboard normal gravity vs truth WGS-84 block, pad and +3.5 km [m/s^2]', ...
+    gravityError,0,'1e-12',gravityError<1e-12,'mekfNormalGravity');
+% End to end: at rest with the truth specific force and no aiding, the filter
+% must not accelerate (the old constant 9.80665 gave 0.15 m/s after 10 s).
+gTruth = feval(truthGravity,[0;0;LLA0(3)],LLA0);
+qe = qStart; ve = zeros(3,1); pe = zeros(3,1);
+fRest = -quatToDcm(qStart).'*gTruth;
+for k=1:500
+    a = {dt,zeros(3,1),fRest,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0],qe,ve,pe, ...
+        zeros(3,1),zeros(3,1),zeros(16),false,false,false,false,10,-1,false,false,S, ...
+        [0;0],GNSSConfig,[1;-1]};
+    [qe,ve,pe] = feval(fn.mekf,a{:});
+end
+add('G2','Unaided MEKF at rest for 10 s with truth gravity: velocity [m/s]',norm(ve),0, ...
+    '< 1e-6',norm(ve)<1e-6,'MEKF uses local gravity');
+
+%% R. Reference models vs truth
+[~,Bt] = feval(fn.magenv,[Rocket.Latitude;Rocket.Longitude;LLA0(3)], ...
+    Environment.IGRF13.g,Environment.IGRF13.h,13,0,0,0);
+[~,Bn] = feval(fn.magnav,[Rocket.Latitude;Rocket.Longitude;LLA0(3)], ...
+    Environment.IGRF13.g,Environment.IGRF13.h,Environment.IGRF13.order,0);
+anglePad = acosd(min(1,dot(Bt,Bn)/norm(Bt)/norm(Bn)));
+add('R1','Magnetic reference direction, onboard vs truth (degree 13) at the pad [deg]', ...
+    anglePad,0,'< 1e-6',anglePad<1e-6,sprintf('NAV-03, onboard degree %d',Environment.IGRF13.order));
+horizontal = hypot(Bt(1),Bt(2));
+add('R2',sprintf('Heading error per 1 uT across the horizontal field (%.1f uT) [deg]', ...
+    horizontal*1e6),atand(1e-6/horizontal),0,'info',[],'SEN-22');
+hs = (0:250:5000).'; truthPressure = zeros(size(hs)); modelPressure = truthPressure;
+[~,~,padPressure] = rocketWeatherConditions(LLA0(3),Rocket,Weather,zeros(3,1));
+for i=1:numel(hs)
+    [~,~,truthPressure(i)] = rocketWeatherConditions(LLA0(3)+hs(i),Rocket,Weather,zeros(3,1));
+    modelPressure(i) = baroScalePressure(-hs(i),LLA0(3),padPressure,1.0);
+end
+dpdh = zeros(size(hs));
+for i=1:numel(hs), [~,dd] = ISA_model(-hs(i),LLA0(3)); dpdh(i) = -dd; end
+add('R3','Barometric model (s = 1, pad-zeroed) altitude error vs truth, max 0-5 km [m]', ...
+    max(abs((modelPressure-truthPressure)./dpdh)),0,'info',[],'NAV-02');
+
+%% I. Initialization (NAV-21)
+e = Sensor.Acc.Error; g0 = 9.80665;
+budget = sqrt(max(abs(e.Bias))^2+(g0*max(abs(e.ScaleFactor)))^2+ ...
+    (g0*norm(e.MountingRotation))^2+(g0*max(abs(e.NonOrthogonality)))^2);
+priorSigma = sqrt(diag(P0(13:15,13:15))).';
+add('I1',sprintf('Accelerometer-bias prior sigma = 1 g error budget of the %s profile [m/s^2]', ...
+    Sensor.ErrorProfile),priorSigma,budget*[1 1 1],'rel 1e-12', ...
+    max(abs(priorSigma/budget-1))<1e-12,'rocketPlantMain P0');
+
+%% D. Wiring facts of open items (information)
+add('D1',sprintf('Accel-tilt update gate: use_acc_tilt and zeroUpdate share source %s', ...
+    strrep(tiltSourceName,newline,' ')),double(tiltSource==zeroSource),1,'info',[], ...
+    'NAV-10: identical sources make the branch unreachable');
+
+%% B. Barometer-scale estimator and its MEKF integration
+try
+    checkBaroScaleEstimator();
+    estimatorPassed = true; estimatorMessage = '';
+catch exception
+    estimatorPassed = false; estimatorMessage = exception.message;
+end
+add('B1',['checkBaroScaleEstimator ' estimatorMessage],double(estimatorPassed),1,'passes', ...
+    estimatorPassed,'tracked check');
+integrationFolder = fullfile(workFolder,'baroIntegration'); mkdir(integrationFolder);
+sourceFile = fullfile(workFolder,'mekfSource.txt');
+fid = fopen(sourceFile,'w'); fwrite(fid,mekfSource); fclose(fid);
+try
+    checkBaroScaleIntegration(sourceFile,MEKF,GNSSConfig,integrationFolder);
+    integrationPassed = true; integrationMessage = '';
+catch exception
+    integrationPassed = false; integrationMessage = exception.message;
+end
+add('B2',['checkBaroScaleIntegration on the embedded MEKF ' integrationMessage], ...
+    double(integrationPassed),1,'passes',integrationPassed,'NAV-17 wrapper');
+
+%% Report
+results = {rows.Result};
+failed = strcmp(results,'FAIL');
+report = struct('Passed',~any(failed), ...
+    'CreatedUTC',char(datetime('now','TimeZone','UTC')), ...
+    'PassCount',nnz(strcmp(results,'PASS')),'FailCount',nnz(failed), ...
+    'InfoCount',nnz(strcmp(results,'INFO')),'Checks',rows);
+if ~isempty(outputDirectory)
+    if ~isfolder(outputDirectory), mkdir(outputDirectory); end
+    fid = fopen(fullfile(outputDirectory,'navigation-checks.json'),'w');
+    assert(fid>=0,'NavigationCheck:OutputFile','Cannot write the JSON report.');
+    fwrite(fid,jsonencode(report,'PrettyPrint',true));
+    fclose(fid);
+end
+fprintf('Navigation checks: %d PASS, %d FAIL, %d INFO\n', ...
+    report.PassCount,report.FailCount,report.InfoCount);
+failedIds = unique({rows(failed).Id},'stable');
+assert(report.Passed,'NavigationCheck:Failed','Navigation checks failed: %s.', ...
+    strjoin(failedIds,', '));
+
+    function add(id,name,value,expected,tolerance,passed,source)
+        if isempty(passed)
+            result = 'INFO';
+        elseif passed
+            result = 'PASS';
+        else
+            result = 'FAIL';
+        end
+        rows(end+1) = struct('Id',id,'Name',name,'Value',value,'Expected',expected, ...
+            'Tolerance',tolerance,'Result',result,'Source',source);
+        fprintf('%s %s %s: value %s, expected %s (%s)\n',result,id,name, ...
+            mat2str(value,5),mat2str(expected,5),tolerance);
+    end
+end
+
+function name = writeRenamed(script,newName,folder)
+% Save block code as a function file under a unique name.
+token = regexp(script,'function\s+[^=]*=\s*(\w+)\s*\(','tokens','once');
+assert(~isempty(token),'NavigationCheck:Script','Cannot find the block function name.');
+script = regexprep(script,['(function\s+[^=]*=\s*)' token{1} '(\s*\()'], ...
+    ['$1' newName '$2'],'once');
+fid = fopen(fullfile(folder,[newName '.m']),'w');
+fwrite(fid,script);
+fclose(fid);
+name = newName;
+end
+
+function restoreState(restore)
+if ~restore.ModelWasLoaded && bdIsLoaded(restore.ModelName)
+    close_system(restore.ModelName,0);
+end
+cd(restore.PreviousFolder);
+path(restore.PreviousPath);
+try
+    rmdir(restore.WorkFolder,'s');
+catch
+end
+added = setdiff(evalin('base','who'),restore.BaseBefore);
+if ~isempty(added)
+    evalin('base',['clear ' strjoin(added(:).',' ')]);
+end
+end

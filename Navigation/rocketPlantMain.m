@@ -148,6 +148,9 @@ clear gnssCorrelatedVariance gnssPhi gnssFixes gnssLags
 MEKF.gravity_latitude_rad = LLA0(1);
 assert(isfinite(MEKF.gravity_latitude_rad) && abs(MEKF.gravity_latitude_rad) <= pi/2, ...
     'RocketPlantMain:GravityLatitude','MEKF.gravity_latitude_rad must be a latitude in radians.');
+% Surveyed rail direction for the optional rail attitude update (NAV-21).
+MEKF.rail_inclination = Rocket.LaunchInclination;
+MEKF.rail_heading = Rocket.LaunchHeading;
 g0 = 9.80665;
 p0 = zeros(3,1);
 v0 = zeros(3,1);

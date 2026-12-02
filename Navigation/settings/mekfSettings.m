@@ -201,6 +201,25 @@ MEKF.sigma_zaru_g = 3.0e-3; % Stationary angular rate [rad/s]; bias held after l
 MEKF.sigma_acc_b  = 4.0e-1; % Stationary raw accelerometer [m/s^2]; tilt and bias on the pad.
 MEKF.sigma_zp_p   = 1.0e-2; % Stationary local position [m].
 
+% Rail attitude update on the pad (review item NAV-21, review decision
+% 2026-12-02: available, off by default). When true, every pad step also
+% fuses the surveyed rail direction as the direction of the nose (body +z),
+% with sigma_rail per axis. At rest the accelerometer cannot tell a tilt from
+% a horizontal bias (both tilt the measured gravity, by b/g rad); the rail
+% separates them. Roll about the nose is not observed. rocketPlantMain.m sets
+% rail_inclination and rail_heading from Rocket.LaunchInclination and
+% Rocket.LaunchHeading, the surveyed values; Monte Carlo disperses the true
+% rail around them (0.25 deg, 1 deg). Scratch study, 10-run Monte Carlo with
+% sigma 0.5 deg: pad-end attitude 0.92 -> 0.43 deg (calibrated) and 3.47 ->
+% 1.72 deg (stressed), calibrated horizontal bias error 0.070 -> 0.032 m/s^2;
+% burnout, apogee, boost velocity and apogee altitude barely change (the
+% magnetometer takes over after liftoff). An uncalibrated IMU also needs its
+% alignment to the airframe (T8), or the bias absorbs the misalignment.
+MEKF.rail_update_enabled = false;
+MEKF.sigma_rail = deg2rad(0.5);  % [rad] survey, rail-button play, IMU alignment
+MEKF.rail_inclination = NaN;     % [rad] above horizontal, set by rocketPlantMain.m
+MEKF.rail_heading = NaN;         % [rad] clockwise from North, set by rocketPlantMain.m
+
 % Average measured pressure relative to ISA at the known stationary origin;
 % hold the offset after launch. This removes the initial pressure offset;
 % altitude-dependent weather/profile differences remain.

@@ -20,6 +20,7 @@ function report = checkNavigation(outputDirectory)
 %   L  launch detection and coarse alignment (NAV-09);
 %   I  initialization (accelerometer-bias prior from the sensor profile);
 %   A  accelerometer attitude information only on the pad (NAV-10);
+%   H  rail attitude update on the pad (NAV-21);
 %   N  onboard calibration correction before the MEKF (NAV-18);
 %   B  the barometer-scale estimator and its integration in the MEKF.
 % report = checkNavigation(outputDirectory) also writes navigation-checks.json.
@@ -190,6 +191,10 @@ for i=1:3
 end
 add('J5','Attitude reset G = I - 0.5 skew(dtheta) (first order)',norm(Gfd-Gr),0, ...
     'O(|dth|^2) = 1e-3',norm(Gfd-Gr)<1e-3,'injectError');
+eNose = [0;0;1]; noseHat = C*eNose; Hfd = zeros(3);
+for i=1:3, d = zeros(3,1); d(i) = h; Hfd(:,i) = (quatToDcm(perturb(d))*eNose-noseHat)/h; end
+add('J6','Rail update: nose direction H = -C_nb skew(e_z)',norm(Hfd+C*skew3(eNose)),0,'1e-6', ...
+    norm(Hfd+C*skew3(eNose))<1e-6,'MEKF rail update (NAV-21)');
 
 %% M. Magnetometer update (NAV-32): one MEKF step with only the magnetometer
 [~,fieldPad] = feval(fn.magenv,[Rocket.Latitude;Rocket.Longitude;LLA0(3)], ...
@@ -713,6 +718,43 @@ add('A2','Flight mode: attitude change from an accelerometer reading tilted 10 d
     moved(1),0,'< 1e-9',moved(1)<1e-9,'NAV-10: no accelerometer attitude update in flight');
 add('A3','Pad mode: attitude change toward the same reading [deg]',moved(2),10,'> 5', ...
     moved(2)>5,'stationary accelerometer update (zeroUpdate)');
+
+%% H. Rail attitude update on the pad (NAV-21)
+% One step (dt = 1 microsecond, zero rate) from the true attitude, with the
+% accelerometer reading exactly its gravity, so the stationary updates leave
+% the attitude alone; the rail is surveyed 1 deg steeper than the true nose.
+% 10 deg attitude covariance, no magnetometer, settings of group A.
+SH = SA; SH.sigma_rail = deg2rad(0.5);
+CTrueH = quatToDcm(qTrue); noseTrue = CTrueH(:,3);
+SH.rail_inclination = asin(-noseTrue(3)) + deg2rad(1);
+SH.rail_heading = atan2(noseTrue(2),noseTrue(1));
+railDirection = [cos(SH.rail_inclination)*cos(SH.rail_heading); ...
+    cos(SH.rail_inclination)*sin(SH.rail_heading); -sin(SH.rail_inclination)];
+fRest = -CTrueH.'*gravityVector;
+PH = zeros(16); PH(1:3,1:3) = deg2rad(10)^2*eye(3); PH(13:15,13:15) = 1e-8*eye(3);
+railCases = [false true; true true; true false];   % [enabled, on the pad]
+railNose = zeros(1,3); railRoll = zeros(1,3); railMoved = zeros(1,3);
+for j = 1:3
+    SH.rail_update_enabled = railCases(j,1); onPad = railCases(j,2);
+    a = {1e-6,zeros(3,1),fRest,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...
+        qTrue,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),PH,false,false,false,10,-1, ...
+        onPad,onPad,SH,[0;0],GNSSConfig,[1;-1],zeros(4,1)};
+    qH = feval(fn.mekf,a{:}); CH = quatToDcm(qH);
+    railNose(j) = acosd(min(1,dot(CH(:,3),railDirection)));
+    change = navRotation(qTrue,qH);
+    railMoved(j) = rad2deg(norm(change)); railRoll(j) = rad2deg(abs(dot(change,noseTrue)));
+end
+add('H1','Pad, rail 1 deg off the nose: nose-to-rail angle after one step, off / on [deg]', ...
+    railNose(1:2),[1 0],'off 1, on < 0.1',abs(railNose(1)-1)<1e-6 && railNose(2)<0.1, ...
+    'MEKF.rail_update_enabled');
+add('H2','Pad, update on: roll change about the nose (not observed) [deg]',railRoll(2),0, ...
+    '< 1e-6',railRoll(2)<1e-6,'H = -C_nb skew(e_z)');
+add('H3','Flight mode (no pad): attitude change with the update on [deg]',railMoved(3),0, ...
+    '< 1e-9',railMoved(3)<1e-9,'pad only (zeroUpdate)');
+railDefaultsOk = ~MEKF.rail_update_enabled && MEKF.sigma_rail==deg2rad(0.5) && ...
+    MEKF.rail_inclination==Rocket.LaunchInclination && MEKF.rail_heading==Rocket.LaunchHeading;
+add('H4','Defaults: rail update off, sigma 0.5 deg, rail angles = Rocket launch inclination/heading', ...
+    double(railDefaultsOk),1,'== 1',railDefaultsOk,'mekfSettings, rocketPlantMain');
 
 %% N. Onboard calibration correction (NAV-18)
 % N1: the correction inverts the calibration models exactly. Random

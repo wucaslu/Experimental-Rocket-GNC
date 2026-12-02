@@ -575,10 +575,15 @@ Sensor.GPS.EnforceDynamicsLimits = strcmp(Sensor.Scenario,'gnss-dynamics-limit')
 % Select false only for a source explicitly supplied as ellipsoid height.
 Sensor.GPS.SourceAltitudeIsMSL = true;
 Sensor.GPS.GeoidSeparation = NaN; % [m], configured after LLA0 is imported
-% A finite innovation gate requires consistent IMU/filter covariance and a
-% recovery policy. The former (ADXL375) stressed IMU made a strict nominal gate lose
-% GNSS aiding after launch, so enable it explicitly in an outlier scenario.
-Sensor.GPS.Navigation.NISLimit = inf; % Optional gate; e.g. 25 in stress tests
+% Innovation gate on the GNSS position update (review item NAV-24, review
+% decision 2026-12-02): chi-square, 3 dof, 99.9 %. A rejected fix is not
+% retried (no timeout or covariance reset). Scratch study, 10-run Monte Carlo
+% per profile: no fix rejected in nominal flight (largest NIS 0.95) or in the
+% 'gnss-dynamics-limit' scenario after the 3.5-3.7 s boost outage (largest NIS
+% 4.2); fixes re-accepted after a 5 s coast outage. The inflated R (NAV-12)
+% keeps a 30 m, 1 s jump below the gate (NIS 6-7). inf disables the gate; the
+% former (ADXL375) stressed IMU made a finite gate lose GNSS after launch.
+Sensor.GPS.Navigation.NISLimit = 16.27; % [-]
 Sensor.GPS.Navigation.LatencyAccelerationSigma = 10; % [m/s^2]
 Sensor.GPS.Position.R = diag(Sensor.GPS.Noise.TotalSigma.^2);
 GNSSConfig = Sensor.GPS; % Parameter of the GNSS and LLA conversion charts

@@ -10,6 +10,8 @@ function report = checkNavigationMonteCarlo(options)
 %      proposed criterion of review-issues.md section D, item 11). Values
 %      below 0.5 (pessimistic) are listed in an INFO row;
 %   L  launch detection: no run latches before liftoff;
+%   G  fault detection (review item NAV-24): no magnetometer, GNSS or
+%      barometer update is rejected by its gate in nominal flight;
 %   A  accuracy (attitude, velocity, position, apogee), INFO: no
 %      requirement exists yet;
 %   R  regression: every metric mean matches the stored baseline
@@ -83,6 +85,7 @@ for ip = 1:numel(o.Profiles)
         'Covariance',blockVariable(modelName,'Navigation/State Estimation/MEKF_Covariance_Log'), ...
         'Gnss',blockVariable(modelName,'Navigation/State Estimation/GNSS_Update_Log'), ...
         'Baro',blockVariable(modelName,'Navigation/State Estimation/Baro_Scale_Diagnostics'), ...
+        'Mag',blockVariable(modelName,'Navigation/State Estimation/Mag_Update_Log'), ...
         'State',blockVariable(modelName,'Enviroment/Rocket_dynamics/Log_rocket_state'));
     workspaceInfo = whos(get_param(modelName,'ModelWorkspace'));
     modelWorkspaceNames = {workspaceInfo.name};
@@ -180,6 +183,12 @@ assert(report.Passed,'NavigationMonteCarlo:Failed','Navigation Monte Carlo check
         latency = M(complete,strcmp({metricInfo.Name},'latchMinusLift'));
         add('L2',sprintf('%s launch latched after liftoff, mean [s]',tag),mean(latency,'omitnan'), ...
             NaN,'info',[],sprintf('min %.3g, max %.3g',min(latency),max(latency)));
+        % Fault detection: nominal flights must not trip any gate
+        for m = find(strcmp({metricInfo.Kind},'gate'))
+            rejected = M(complete,m);
+            add('G1',sprintf('%s %s, sum over runs',tag,metricInfo(m).Label),sum(rejected),0, ...
+                '== 0',sum(rejected)==0,'NAV-24 gates (mekfSettings, sensorSettings)');
+        end
         % Accuracy and diagnostics (information)
         for m = find(ismember({metricInfo.Kind},{'accuracy','diagnostic'}))
             add('A1',sprintf('%s mean %s',tag,metricInfo(m).Label),mean_(m),NaN,'info',[], ...
@@ -239,7 +248,7 @@ end
 
 %% Local functions
 function info = metricDefinitions()
-% Name, label with unit, kind ('nees', 'accuracy', 'launch', 'diagnostic').
+% Name, label with unit, kind ('nees', 'accuracy', 'launch', 'diagnostic', 'gate').
 d = { ...
     'boostAttNees',   'boost attitude NEES/3',                 'nees'
     'boostVelNees',   'boost velocity NEES/3',                 'nees'
@@ -261,7 +270,10 @@ d = { ...
     'gnssNis',        'GNSS NIS (accepted fixes, 3 dof)',      'diagnostic'
     'baroNis',        'barometer NIS (slow noise: not a consistency test)', 'diagnostic'
     'latchMinusLift', 'launch latched after liftoff [s]',      'launch'
-    'earlyLatch',     'launch latched before liftoff',         'launch'};
+    'earlyLatch',     'launch latched before liftoff',         'launch'
+    'magRejected',    'magnetometer updates rejected in flight', 'gate'
+    'gnssRejected',   'GNSS fixes rejected in flight',         'gate'
+    'baroRejected',   'barometer updates rejected in flight',  'gate'};
 info = struct('Name',d(:,1),'Label',d(:,2),'Kind',d(:,3),'MayBeNaN',false);
 info(strcmp({info.Name},'latchMinusLift')).MayBeNaN = true;   % detection disabled
 end
@@ -312,6 +324,10 @@ v.burnoutAttDeg = rad2deg(norm(eAtt(:,find(t >= tBo,1))));
 v.padEndAttDeg = rad2deg(norm(eAtt(:,max(1,find(t >= tIgn,1) - 1))));
 v.gnssNis = mean(gl(3,gpsOk)); v.baroNis = mean(bl(10,baroOk));
 v.latchMinusLift = tLatch - tLift; v.earlyLatch = double(tLatch < tLift);
+ml = toMat(out.get(logNames.Mag));   % [NIS; accepted; field ratio], ratio 0 = no attempt
+v.magRejected = nnz(ml(3,:) > 0 & ml(2,:) < 0.5 & flight);
+v.gnssRejected = nnz(gl(1,:) > 0.5 & gl(2,:) < 0.5 & flight);
+v.baroRejected = nnz(bl(7,:) < 0.5 & flight);
 m = cellfun(@(name) v.(name),{info.Name});
 end
 

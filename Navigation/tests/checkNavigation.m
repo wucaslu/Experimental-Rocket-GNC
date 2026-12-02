@@ -15,6 +15,7 @@ function report = checkNavigation(outputDirectory)
 %   Q  thrust-scaled accelerometer process noise (NAV-22);
 %   Y  rate-scaled gyro process noise (NAV-07);
 %   W  correlated GNSS error inflation (NAV-12);
+%   F  fault detection: magnetometer and GNSS update gates (NAV-24);
 %   L  launch detection and coarse alignment (NAV-09);
 %   I  initialization (accelerometer-bias prior from the sensor profile);
 %   A  accelerometer attitude information only on the pad (NAV-10);
@@ -111,6 +112,23 @@ if numel(rateIn)==1 && numel(rateOut)==1
         strcmp(get_param(memorySource,'InitialCondition'),'zeros(4,1)');
     rateMemoryInfo = sprintf('input %d <- %s (IC %s) <- output %d',rateIn.Port, ...
         get_param(memorySource,'Name'),get_param(memorySource,'InitialCondition'),rateOut.Port);
+end
+% Magnetometer gate diagnostics (NAV-24): MEKF output mag_diagnostic_out is
+% logged through a 3-element dimension block into the To Workspace mag_updates.
+magOut = mekfChart.find('-isa','Stateflow.Data','Scope','Output','Name','mag_diagnostic_out');
+magLogOk = false; magLogInfo = 'mag_diagnostic_out not found';
+if numel(magOut)==1
+    phM = get_param(mekfBlock,'PortHandles');
+    dimensionBlock = get_param(get_param(phM.Outport(magOut.Port),'Line'),'DstBlockHandle');
+    if isscalar(dimensionBlock)
+        phDim = get_param(dimensionBlock,'PortHandles');
+        logBlock = get_param(get_param(phDim.Outport(1),'Line'),'DstBlockHandle');
+        magLogOk = isscalar(logBlock) && strcmp(get_param(logBlock,'BlockType'),'ToWorkspace') && ...
+            strcmp(get_param(logBlock,'VariableName'),'mag_updates') && ...
+            strcmp(get_param(dimensionBlock,'Dimensions'),'3');
+        magLogInfo = sprintf('output %d -> %s -> %s',magOut.Port, ...
+            get_param(dimensionBlock,'Name'),get_param(logBlock(1),'Name'));
+    end
 end
 if ~modelWasLoaded, close_system(modelName,0); end
 addpath(workFolder);
@@ -336,6 +354,78 @@ add('W2','Option on: applied GNSS R per NED axis [m^2]',appliedR(:,1).',expected
     'rel 1e-6',max(abs(appliedR(:,1)./expectedR-1))<1e-6,'MEKF.gnss_correlated_enabled');
 add('W2','Option off: applied GNSS R = reported variance [m^2]',appliedR(:,2).', ...
     (reported.^2).','rel 1e-6',max(abs(appliedR(:,2)./reported.^2-1))<1e-6,'white GNSS');
+
+%% F. Fault detection: magnetometer and GNSS update gates (NAV-24)
+% One MEKF step (dt = 1 microsecond, zero rate) with only the magnetometer, a
+% 10 deg isotropic attitude covariance and the ideal-sensor settings of group M.
+% The measurement is the true field rotated by an angle alpha about a body
+% axis perpendicular to it. The NIS is sin(alpha)^2/(sigma^2 + sigma_mag^2) +
+% (1 - cos(alpha))^2/sigma_mag^2 (the radial part of the residual is weighted
+% by sigma_mag alone), so the vector gate opens near 25 deg here.
+SF = SM; SF.mag_gate_enabled = true;
+SF.mag_nis_limit = MEKF.mag_nis_limit; SF.mag_norm_tol = MEKF.mag_norm_tol;
+mBody = Cn.'*mTrue;
+perpendicular = cross(mBody,[0;0;1]); perpendicular = perpendicular/norm(perpendicular);
+rotatedField = @(angleDeg,scale) scale*(cosd(angleDeg)*mBody + sind(angleDeg)*cross(perpendicular,mBody));
+% F1: 5 deg residual accepted; the reported NIS equals r'S^-1 r computed here.
+[q5,d5] = mekfMagDiag(fn.mekf,qTrue,rotatedField(5,1),mTrue,-Cn.'*gravityVector,LLA0(3),SF,false,GNSSConfig);
+r5 = rotatedField(5,1) - mBody; H5 = skew3(mBody);
+nisExpected = r5.'*((H5*deg2rad(10)^2*H5.' + SF.sigma_mag^2*eye(3))\r5);
+add('F1','Vector update, 5 deg residual: accepted flag; NIS vs r''S^-1r (rel)', ...
+    [d5(2) abs(d5(1)/nisExpected-1)],[1 0],'== 1, < 1e-9', ...
+    d5(2)==1 && abs(d5(1)/nisExpected-1)<1e-9 && rad2deg(norm(navRotation(qTrue,q5)))>1,'NAV-24 gate');
+% F2: 60 deg residual rejected: attitude unchanged.
+[q60,d60] = mekfMagDiag(fn.mekf,qTrue,rotatedField(60,1),mTrue,-Cn.'*gravityVector,LLA0(3),SF,false,GNSSConfig);
+add('F2',sprintf('Vector update, 60 deg residual (NIS %.1f > %.2f): rejected, attitude change [deg]', ...
+    d60(1),SF.mag_nis_limit),rad2deg(norm(navRotation(qTrue,q60))),0,'< 1e-9 and flag 0', ...
+    d60(2)==0 && rad2deg(norm(navRotation(qTrue,q60)))<1e-9,'MEKF.mag_nis_limit');
+% F3: the field-magnitude check, true direction: 15 % high rejected, 5 % accepted.
+[~,dHigh] = mekfMagDiag(fn.mekf,qTrue,rotatedField(0,1.15),mTrue,-Cn.'*gravityVector,LLA0(3),SF,false,GNSSConfig);
+[~,dLow] = mekfMagDiag(fn.mekf,qTrue,rotatedField(0,1.05),mTrue,-Cn.'*gravityVector,LLA0(3),SF,false,GNSSConfig);
+add('F3','Vector update, |B| 15 % / 5 % above the model: accepted flags (ratio reported)', ...
+    [dHigh(2) dLow(2) dHigh(3) dLow(3)],[0 1 1.15 1.05],'flags exact, ratio 1e-12', ...
+    dHigh(2)==0 && dLow(2)==1 && abs(dHigh(3)-1.15)<1e-12 && abs(dLow(3)-1.05)<1e-12, ...
+    'MEKF.mag_norm_tol');
+% F4: the field-magnitude check also applies to the heading-only mode.
+[qH15,dH15] = mekfMagDiag(fn.mekf,qTrue,rotatedField(0,1.15),mTrue,-Cn.'*gravityVector,LLA0(3),SF,true,GNSSConfig);
+[~,dH1] = mekfMagDiag(fn.mekf,qTrue,rotatedField(0,1),mTrue,-Cn.'*gravityVector,LLA0(3),SF,true,GNSSConfig);
+add('F4','Heading-only mode, |B| 15 % high / exact: accepted flags',[dH15(2) dH1(2)],[0 1], ...
+    'flags exact, attitude unchanged', ...
+    dH15(2)==0 && dH1(2)==1 && rad2deg(norm(navRotation(qTrue,qH15)))<1e-9,'MEKF.mag_norm_tol');
+% F5: gate disabled: the 60 deg residual and the 15 % magnitude are fused.
+SFoff = SF; SFoff.mag_gate_enabled = false;
+[q60off,d60off] = mekfMagDiag(fn.mekf,qTrue,rotatedField(60,1),mTrue,-Cn.'*gravityVector,LLA0(3),SFoff,false,GNSSConfig);
+[~,dHighOff] = mekfMagDiag(fn.mekf,qTrue,rotatedField(0,1.15),mTrue,-Cn.'*gravityVector,LLA0(3),SFoff,false,GNSSConfig);
+add('F5','Gate disabled: 60 deg residual and 15 % magnitude accepted; attitude change [deg]', ...
+    rad2deg(norm(navRotation(qTrue,q60off))),NaN,'flags 1, change > 10', ...
+    d60off(2)==1 && dHighOff(2)==1 && rad2deg(norm(navRotation(qTrue,q60off)))>10, ...
+    'MEKF.mag_gate_enabled');
+% F6: GNSS gate. One update from an isotropic 10 m prior (group W settings):
+% 5 m off in Down is accepted, 50 m off is rejected and leaves the position.
+SG = SW; SG.gnss_correlated_enabled = false;
+gateGnss = GNSSConfig;
+gnssAccepted = zeros(1,2); gnssMoved = zeros(1,2); offsets = [5 50];
+for j=1:2
+    P = zeros(16); P(7:9,7:9) = priorVariance*eye(3);
+    a = {1e-6,zeros(3,1),-quatToDcm(qTrue).'*gravityVector,85000,[1;0;0],LLA0(3), ...
+        [0;0;offsets(j)],fixInfo,[1;0;0],qTrue,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),P, ...
+        false,false,true,10,-1,false,false,SG,[0;0],gateGnss,[1;-1],zeros(4,1)};
+    [~,~,pG,~,~,~,~,gnssDiag] = feval(fn.mekf,a{:});
+    gnssAccepted(j) = gnssDiag(2); gnssMoved(j) = norm(pG);
+end
+add('F6',sprintf('GNSS gate %.2f: fix 5 m / 50 m off accepted flags; position change at 50 m [m]', ...
+    gateGnss.Navigation.NISLimit),[gnssAccepted gnssMoved(2)],[1 0 0],'flags exact, change < 1e-9', ...
+    isequal(gnssAccepted,[1 0]) && gnssMoved(2)<1e-9 && gnssMoved(1)>1,'GNSSConfig.Navigation.NISLimit');
+% F7: defaults and model wiring.
+chi2Limit = 2*gammaincinv(0.999,1.5);   % chi-square, 3 dof, 99.9 %
+defaultsOk = MEKF.mag_gate_enabled && abs(MEKF.mag_nis_limit-chi2Limit)<0.01 && ...
+    MEKF.mag_norm_tol==0.10 && abs(GNSSConfig.Navigation.NISLimit-chi2Limit)<0.01;
+add('F7',sprintf(['Defaults: magnetometer gate on, NIS limit %.2f and GNSS NIS limit %.2f ' ...
+    '(chi-square 3 dof 99.9 %% = %.3f), |B| tolerance %.2f'],MEKF.mag_nis_limit, ...
+    GNSSConfig.Navigation.NISLimit,chi2Limit,MEKF.mag_norm_tol),double(defaultsOk),1,'== 1', ...
+    defaultsOk,'mekfSettings, sensorSettings');
+add('F7','Magnetometer diagnostics logged (MEKF -> 3 -> mag_updates)',double(magLogOk),1, ...
+    '== 1',magLogOk,magLogInfo);
 
 %% L. Launch detection and coarse alignment (NAV-09)
 % L1: TRIAD recovers the attitude exactly from noise-free gravity and field.
@@ -776,6 +866,17 @@ a = {1e-6,zeros(3,1),accBody,85000,magBody,h0,zeros(3,1),zeros(8,1),magRef, ...
     qIn,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),P,true,false,false,10,-1, ...
     false,false,S,[0;0],GNSSConfig,[1;-1],zeros(4,1)};
 qOut = feval(mekfName,a{:});
+end
+
+function [qOut,magDiag] = mekfMagDiag(mekfName,qIn,magBody,magRef,accBody,h0,S,headingOnly,GNSSConfig)
+% As mekfMagStep, also returning the magnetometer diagnostics
+% [NIS; accepted; |B|/|B_ref|] (NAV-24).
+S.mag_heading_only = headingOnly;
+P = zeros(16); P(1:3,1:3) = deg2rad(10)^2*eye(3);
+a = {1e-6,zeros(3,1),accBody,85000,magBody,h0,zeros(3,1),zeros(8,1),magRef, ...
+    qIn,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),P,true,false,false,10,-1, ...
+    false,false,S,[0;0],GNSSConfig,[1;-1],zeros(4,1)};
+[qOut,~,~,~,~,~,~,~,~,~,~,~,magDiag] = feval(mekfName,a{:});
 end
 
 function w = vee(R)

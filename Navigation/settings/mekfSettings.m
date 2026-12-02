@@ -64,6 +64,20 @@ MEKF.sigma_mag      = 3.0e-2; % Normalized magnetic direction uncertainty [-] (v
 MEKF.mag_heading_only   = false;
 MEKF.sigma_mag_heading  = 3.0e-2; % Heading measurement noise [rad] (heading mode).
 MEKF.mag_min_horizontal = 0.1;    % Minimum normalized horizontal field [-].
+% Magnetometer fault detection (review item NAV-24, review decision
+% 2026-12-02). A sample is skipped when its field magnitude differs from the
+% onboard model by more than mag_norm_tol (both modes; independent of the
+% attitude estimate) or, in vector mode, when the normalized innovation
+% squared exceeds mag_nis_limit (chi-square, 3 dof, 99.9 %). There is no
+% timeout or covariance reset. Scratch study (calibrated profile, injected
+% interference): a 20 uT, 50 ms pyro-like spike is removed (apogee attitude
+% 10.3 -> 3.8 deg); a 10 uT bias for 8 s gives 29 deg instead of 114 deg; a
+% 3 uT bias is absorbed as attitude error (15.6 deg) without being detected.
+% In 20 nominal Monte Carlo runs no sample was rejected (largest NIS 1.16;
+% magnitude within 4.0 % calibrated and 7.2 % stressed). false disables both.
+MEKF.mag_gate_enabled = true;
+MEKF.mag_nis_limit    = 16.27;    % Vector-update NIS limit [-].
+MEKF.mag_norm_tol     = 0.10;     % Maximum |(|B|/|B_ref|) - 1| [-].
 
 % Gyro g-sensitivity compensation (review item NAV-30). When true, the MEKF
 % subtracts gyro_gsens_matrix*(acc_b - ba) from the measured rate before the

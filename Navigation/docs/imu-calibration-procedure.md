@@ -6,7 +6,7 @@
 | Revision | A, 2026-11-30 (first issue) |
 | Applies to | BMI088 IMU on the flight avionics, configured as in `settings/sensorSettings.m` (gyro ±2000 °/s, accelerometer ±24 g) |
 | Software | `functions/aux_Calibration/` (data reduction), `tests/checkImuCalibration.m` (verification) |
-| Backlog items | VAL-01, SEN-02, SEN-04, SEN-18, SEN-20, SEN-21, NAV-18, NAV-21 (`RocketPlant/review-issues.md`) |
+| Backlog items | VAL-01, SEN-02, SEN-04, SEN-18, SEN-20, SEN-21, NAV-18, NAV-21, NAV-24 (`RocketPlant/review-issues.md`) |
 
 "Shall" marks a step required before the calibration can be used for flight. "Should" marks a recommended step.
 
@@ -16,9 +16,9 @@
 
 This procedure defines how to calibrate and characterize the gyroscope and accelerometer triads of the flight IMU, how to reduce the data, how to state the uncertainty, and how the results feed the simulation and the flight software.
 
-**Covered:** bias, scale factor, misalignment and non-orthogonality, the accelerometer second-order (quadratic) coefficient, gyro g-sensitivity, noise coefficients (Allan variance), temperature sensitivity, repeatability, the alignment of the IMU to the airframe, and the magnetometer's hard iron, soft iron and alignment to the IMU (T10, added 2026-12-01).
+**Covered:** bias, scale factor, misalignment and non-orthogonality, the accelerometer second-order (quadratic) coefficient, gyro g-sensitivity, noise coefficients (Allan variance), temperature sensitivity, repeatability, the alignment of the IMU to the airframe, and the magnetometer's hard iron, soft iron and alignment to the IMU (T10, added 2026-12-01), and a survey of the magnetic interference from the avionics' own servo, pyro and other switched currents (T11, added 2026-12-02).
 
-**Not covered:** magnetic fields from avionics and pyro currents in flight (SEN-22), the barometer, environmental qualification (vibration, shock, thermal cycling: MIL-STD-810H, RTCA DO-160G or ECSS-E-ST-10-03C type tests), and in-flight estimation by the MEKF.
+**Not covered:** magnetic fields from sources that cannot be run on the bench (the motor, eddy currents in a spinning airframe), the barometer, environmental qualification (vibration, shock, thermal cycling: MIL-STD-810H, RTCA DO-160G or ECSS-E-ST-10-03C type tests), and in-flight estimation by the MEKF.
 
 The procedure tailors the inertial-sensor test standards of section 2 to a university rocketry project. There is no accredited laboratory: traceability and records follow ISO/IEC 17025 as guidance only.
 
@@ -297,6 +297,19 @@ For all three methods, keep the IMU near the rotation centre. Centripetal accele
 - **Checks:** the estimated inclination shall agree with IGRF/WMM at the bench within 0.5° (a larger difference means a disturbed field or a wrong accelerometer frame), and the RMS \|B\| residual shall be consistent with the noise of the means.
 - **Simulation result** (`checkImuCalibration` H, stressed profile, 24 random orientations): hard iron within 1.3σ (residual 0.007 µT), residual soft iron 0.03 %, alignment residual 0.02° (reported σ ≈ 0.01°), inclination error 0.008°; the corrected field direction is within 0.06° over 500 new orientations, against 5.6° raw. Through the log path (`checkImuCalibration` I: the simulated 26-position session with the magnetometer, one heading, white, pink and random-walk noise): every estimate within 2.9σ, residual soft iron 0.07 %, rotation 0.03°, inclination 0.03°, corrected direction within 0.10°. The 100 nT pink noise makes the interval means scatter more than their white noise (χ²/dof 4, FLAG), so the a-posteriori covariance is used. A real bench adds field inhomogeneity and the accelerometer's own residual misalignment, which the magnetometer inherits.
 
+### T11 Magnetic interference survey (servo, pyro and other switched loads)
+
+- **Objective:** how much the avionics' own currents disturb the magnetometer: the airbrake servo moving and holding under load, the pyro channels firing, and any other switched load near the chip (radio transmit, camera, heaters). The navigation filter skips a magnetometer sample when the field magnitude differs from the onboard model by more than 10 % or the innovation exceeds its gate (NAV-24), but a disturbance that changes the field direction slowly is absorbed as attitude error before the innovation grows. In the scratch study of NAV-24 (calibrated profile, offset fixed in the body for 8 s of coast): 3 µT gave 15.6° of attitude error, undetected; 10 µT gave 29° with the gate (114° without); a 20 µT, 50 ms spike was rejected.
+- **Configuration:** the installed state of T10, powered from the flight batteries, in the magnetic environment of section 5, bay static.
+- **Steps:**
+  1. 60 s static baseline.
+  2. Airbrake servo: the flight deployment sequence (retracted → full → retracted) five times, then 30 s held at full deployment against a representative load (a spring or weight giving the expected hinge moment). Log the servo command and, if possible, its current.
+  3. Pyro channels: fire each channel three times into a dummy load with the flight e-match resistance and firing current (no energetic material), with the bay closed as in flight. Log the channel command.
+  4. Other switched loads: on and off three times each.
+  5. 60 s static baseline at the end.
+- **Reduction:** apply the T10 correction, subtract the static baseline, and for every event report the peak change of each component and of \|B\| [µT], its duration, the change while the servo holds, and the direction change `atan(|ΔB⊥| / |B|)` with ΔB⊥ the part perpendicular to the field. `imuLogRead` reads the log (`mx, my, mz`, Appendix B); there is no dedicated reduction tool yet.
+- **Use of the results:** record them under NAV-24 in the review ledger. A source with a sustained change above the T10 offset target (0.2 µT) should be moved away from the magnetometer, or the magnetometer updates skipped while it is active (a NAV-24 option that is not implemented).
+
 ---
 
 ## 8. Data reduction (MATLAB)
@@ -485,6 +498,7 @@ Limits are checked with the guarded decision rule of R15, with U = 2σ (Type A, 
 | Expanded uncertainty (k = 2) | accel SF ≤ 0.3 %, gyro SF ≤ 0.1 %, non-orthogonality ≤ 0.1 %, misalignment ≤ 0.2° | The `calibrated` profile with which Navigation was evaluated (SEN-04) |
 | Noise (T1) | N within 1.2× datasheet; no spectral lines | Datasheet with margin |
 | Magnetometer (T10) | inclination within 0.5° of IGRF/WMM; expanded uncertainty: offset ≤ 0.2 µT, soft iron ≤ 0.2 %, alignment ≤ 0.2° | The `calibrated` profile magnetometer values (SEN-22) |
+| Magnetic interference (T11) | sustained change (servo holding, loads on) ≤ 0.2 µT per component; transients reported with their peak and duration | The T10 offset target; NAV-24 scratch study (a 3 µT sustained offset is not detected by the filter) |
 | Repeatability (T7) | within the expanded uncertainty used in the profile | Section 11 |
 
 A failed check stops the use of the calibration for flight until it is understood. Record the cause and the corrective action.

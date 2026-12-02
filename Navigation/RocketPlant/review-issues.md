@@ -3,7 +3,7 @@
 Backlog from the gated subsystem review of `Navigation/RocketPlant/NavigationRocketPlant.slx`.
 
 - Revision reviewed: git `c53eced`, ModelVersion 1.488 (R2025b), model SHA-256 `8513642d6c2516e239a4279f153f3e6d41588a31e5f77584b041e7a9ffcf35c6`.
-- Active configuration: `irec` / `irec-baseline` / `irec-nominal` Cd, `rocketpy-airbrakes` standard weather, `MomentumModel=1`, `IncludeCoriolis=1`.
+- Active configuration: `irec` / `irec-baseline` / `irec-nominal` Cd, `rocketpy-airbrakes` standard weather, `MomentumModel=1`, `IncludeCoriolis=1`. Since 2026-12-02 the IREC preset uses `MomentumModel=0` (ENV-01).
 - Reference: RocketPy 1.13.0 (installed in `.rp-env`).
 - The review itself changed nothing. A fix phase started 2026-11-30, one subsystem at a time, each change approved first. Fixed items say so in the overview and in their section.
 - Fix phase, Sensors batch A (2026-11-30): SEN-01, SEN-07, SEN-08 (relabel), SEN-09, SEN-10 (units), SEN-11 (documented), SEN-13. Models after it: NavigationRocketPlant ModelVersion 1.489, SHA-256 `657d033089b3c4df402153642690a09a4952c5c11e6b6c2c472b91a234f73959`; Navigation.slx 1.408, SHA-256 `ca4ddbb8744f1b28079d1f70a767e09717db2d1875664792e1911783ade26b47`.
@@ -26,7 +26,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 
 | ID | Priority | Type | Issue | Treat during |
 |---|---|---|---|---|
-| ENV-01 | High | Defect (replicated) | IREC truth plant uses RocketPy's reversed CM vector sign (`MomentumModel=1`) | Enviroment fix → integration |
+| ENV-01 | High | Defect (replicated) | IREC truth plant uses RocketPy's reversed CM vector sign (`MomentumModel=1`) — **study 2026-12-02**: RocketPy fixed it on `develop` (issue #1186, PR #1196, not released yet); mode 0 matches the corrected RocketPy (≤0.33 m apogee in 8 m/s wind); Navigation metrics barely change — **fixed 2026-12-02** (your decision): IREC uses mode 0; Calisto keeps mode 1 for the RocketPy 1.13.0 comparisons; Navigation baselines rewritten | Enviroment fix → integration |
 | ENV-02 | Medium | Defect (test) | Tracked `checkRocketCdControl` fails on a stale fixture | Enviroment |
 | ENV-03 | Medium | Gap | `RocketPlant/validation/` evidence missing; `checkIrecConfiguration` fails | Enviroment |
 | ENV-04 | Medium | Defect (init) | PostLoadFcn depends on the current folder; base-workspace selectors change the vehicle silently | Model level |
@@ -186,6 +186,41 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
   - Calm air: mode 1 matches RocketPy apogee to −0.15 m; mode 0 differs by +0.31 m, with 0.37° maximum nose-direction difference.
   - 8 m/s wind toward East: mode 1 matches RocketPy to −0.03 m apogee and 0.02°; mode 0 gives +24.7 m apogee, 150 m less upwind weathercock drift at apogee (549 vs 699 m), and up to 6.2° attitude difference (3.6° in the burn).
   - Severity stays High: the choice matters in wind, which is exactly where GNC is exercised.
+- **Study (2026-12-02).** Evidence in section E.
+  - *Upstream status.* RocketPy confirmed the defect. [Issue #1186](https://github.com/RocketPy-Team/RocketPy/issues/1186) (opened 2026-08-25) makes the same diagnosis: `com_to_cdm_function` and `nozzle_to_cdm` point toward the dry CM, while `u_dot_generalized` reads them as vectors from it. [PR #1196](https://github.com/RocketPy-Team/RocketPy/pull/1196) was merged into `develop` on 2026-11-16 (merge commit `aee512f8`). It negates both vectors where they are read and flips the sign of the `r_CM ^ w_dot` term in `v_dot`. No release carries it yet: the latest is v1.13.0 (2026-07-22), and `master` is 109 commits behind `aee512f8`. The PR states that every result of the generalized equations moves; on the measured 2024 Defiance flight its apogee error goes from 0.693 % to 0.648 %. With these changes the RocketPy equations are, term by term, the mode-0 equations of `rocketPlantMomentum.m` (O at the combined dry CM). The rail law (`udot_rail1`) is unchanged.
+  - *Closed-form checks of `rocketPlantMomentum`.* Rigid body, constant mass, no gravity; m = 40 kg, I_CM = [60 60 2] kg·m², CM 0.3 m from O along +z, F = 100 N along x.
+
+    | Case | Expected | Mode 0 | Mode 1 |
+    |---|---|---|---|
+    | Force through the CM: angular acceleration about y [rad/s²] | 0 | 0 | +1.0 |
+    | Force at O, the dry CM (the issue #1186 case): angular acceleration about y [rad/s²] | −0.5 | −0.5 | +0.5 |
+    | Torque-free spin, 1 rad/s about x: acceleration of O along z [m/s²] | +0.3 (toward the CM) | +0.3 | −0.3 |
+    | Force 0.8 m aft of O, the same body described about the CM: angular acceleration about y [rad/s²] | −1.833 | −1.833 | −0.833 |
+
+    Mode 0 is exact in all four cases. Mode 1 rotates the body under a force through its CM, and its answer depends on which reference point describes the same body.
+  - *Full ascents against RocketPy.* Two RocketPy references: stock 1.13.0 (`.rp-env`), and 1.13.0 with the PR #1196 lines applied to a scratch copy of the package. RocketPy apogees, stock → patched: IREC calm 3488.12 → 3488.23 m; 8 m/s crosswind toward East 3410.91 → 3435.37 m (East at apogee −698.7 → −549.3 m); 8 m/s headwind toward South 3319.43 → 3359.40 m (North at apogee 1229.7 → 1087.2 m); Calisto calm 3305.48 → 3304.68 m. The Simulink runs use the repository model with InitFcn overrides; the table gives Simulink minus RocketPy.
+
+    | Case | Mode | vs stock 1.13.0: apogee / horizontal at apogee / max nose-direction difference | vs 1.13.0 + PR #1196: same |
+    |---|---|---|---|
+    | IREC calm | 1 | −0.15 m / 0.0 m / 0.02° | −0.26 m / 5.5 m / 0.37° |
+    | IREC calm | 0 | +0.31 m / 5.4 m / 0.38° | +0.20 m / 0.1 m / 0.01° |
+    | IREC 8 m/s crosswind | 1 | +0.03 m / 0.6 m / 0.02° | −24.43 m / 148.9 m / 6.13° |
+    | IREC 8 m/s crosswind | 0 | +24.78 m / 149.7 m / 6.17° | +0.32 m / 0.3 m / 0.03° |
+    | IREC 8 m/s headwind | 1 | +0.05 m / 0.8 m / 0.01° | −39.92 m / 141.7 m / 4.22° |
+    | IREC 8 m/s headwind | 0 | +40.29 m / 143.0 m / 4.25° | +0.33 m / 0.4 m / 0.02° |
+    | Calisto calm | 1 | −0.44 m / 0.2 m / 0.09° | +0.36 m / 5.0 m / 0.42° |
+    | Calisto calm | 0 | −0.22 m / 5.3 m / 0.27° | +0.58 m / 0.0 m / 0.08° |
+
+    Each mode matches its own RocketPy: mode 1 against stock within 0.44 m of apogee and 0.8 m of position, mode 0 against the patched copy within 0.58 m and 0.4 m (IREC within 0.33 m; the cause of the slightly larger mode-0 apogee residual was not isolated). The cross pairs differ by 24–40 m of apogee and 142–150 m of position at apogee in 8 m/s of wind. The rail-exit time differs by +0.009 s in every row, which is the 0.02 s state log, not the model. The earlier tradeoff above ("the burn phase no longer matches RocketPy exactly") no longer holds: mode 0 matches the corrected RocketPy.
+  - *Navigation Monte Carlo.* Scratch copy of `checkNavigationMonteCarlo` that overrides `Rocket.MomentumModel` in the nominal snapshot and adds truth-trajectory metrics. It flies the tracked draws, 10 runs per profile, whose dispersed weather includes the wind offset and shear of `rocketMonteCarloSettings`. Mode 1 reproduces both committed baselines (R1 worst deviation 0). Mode 0: every C1, L1 and G1 row passes. R1 passes for stressed (worst 0.63) and fails for calibrated (worst 1.50), on one metric: attitude error at burnout, 0.687° → 0.651°. Largest changes of the Navigation means, mode 1 → 0: stressed coast attitude RMS 4.68 → 4.70°, attitude at apogee 3.19 → 3.24°, apogee altitude error 0.503 → 0.507 m; calibrated attitude at apogee 0.616 → 0.630°, coast attitude RMS 0.915 → 0.924°. Every NEES mean moves by less than 0.01. Truth (the same draws in both profiles), mean over runs, mode 1 → 0, with the largest single-run change in brackets: apogee 3512.31 → 3514.00 m (9.1 m); horizontal distance at apogee 575.5 → 567.1 m (53.7 m); maximum pitch/yaw rate 23.9 → 24.3 °/s (1.2 °/s); nose tilt at burnout 5.93 → 5.81° (0.58°); rail-exit speed 25.208 → 25.248 m/s (on the rail, mode 1 uses RocketPy's axial law and mode 0 the full equations; why this offset appears in the dispersed runs and not in the nominal flight of section F was not isolated). Navigation is driven by the IMU and does not model the plant's rotational dynamics, so it hardly notices the mode. The truth trajectory, which Control and the landing dispersion will be judged against, does.
+  - *What a switch to mode 0 touches.* `settings/rocketIrecParameters.m:125`; the three Navigation Monte Carlo baselines (the calibrated one fails R1 otherwise; the stressed `'simulated'` one was not run in this study); `settings/mandioca_2024/README.md:119` and `:131` (the stated mode and the 3487.96 m baseline apogee); the reference numbers in `.claude/agents/flight-sim-analyst.md:66`; the active-configuration line at the top of this file. No other tracked check reads the IREC mode: `checkSensors` drives a harness, and the Calisto checks (`checkRocketPy*`, `checkRocketMonteCarlo`) keep mode 1.
+  - *Options (section D item 1).* (1) IREC to mode 0 now; Calisto keeps mode 1 as the RocketPy 1.13.0 replay convention; rewrite the three baselines and the documents above. (2) Keep mode 1 until a RocketPy release carries PR #1196, then move IREC and Calisto together and regenerate the RocketPy references from that release.
+- **Implemented (2026-12-02/03; your decision: option 1).** Evidence in section E.
+  - *Changes.* `settings/rocketIrecParameters.m`: `MomentumModel=0`, with a comment citing this item and RocketPy #1186/#1196. Documentation only: the `rocketPlantMomentum.m` header (mode 1 = RocketPy ≤ 1.13.0 with the reversed vectors; mode 0 = RocketPy with PR #1196); `settings/mandioca_2024/README.md` (the mode, and the new baseline flight next to the archived mode-1 one); `settings/rocketpy_calisto/README.md` (the upstream fix; Calisto stays in mode 1); the reference numbers in `.claude/agents/flight-sim-analyst.md` and `rocketpy-reference.md`. The model is unchanged (SHA-256 `9e571afd…`). Calisto and every Calisto check keep mode 1.
+  - *Nominal IREC flight* (default initialization, StopTime 300 s): mode 0 reaches 3488.425845 m AGL at 26.36 s after ignition, Mach 0.937753, landing 225.04 s after ignition (N 656.2 m, E −6.5 m), 0 warnings, no airbrake commands. The same script with a mode-1 override reproduces the earlier README values exactly (3487.962907 m, Mach 0.937856, 225.02 s).
+  - *Baselines rewritten* (`checkNavigationMonteCarlo`, `UpdateBaseline = true`, 10 runs each; model `9e571afd…`, recorded commit `1dc1234`, uncommitted change): stressed + calibrated 26 PASS, 0 FAIL, 30 INFO; stressed + `'simulated'` 13 PASS, 0 FAIL, 15 INFO. All C1, L1 and G1 rows pass. The new stressed and calibrated baselines equal the study's mode-0 campaign on all 240 per-run values each (worst difference 0). Largest mean changes, old → new, in units of the R1 tolerance: calibrated attitude at burnout 0.687 → 0.651° (1.50), attitude at apogee 0.616 → 0.630° (0.63); stressed attitude at apogee 3.19 → 3.24° (0.63), boost velocity NEES/3 0.416 → 0.422 (0.33); stressed `'simulated'` attitude at burnout 0.455 → 0.431° (1.26), attitude at apogee 0.621 → 0.629° (0.35). Every other mean moves by at most 0.33 of the tolerance.
+  - *Verification against the new baselines* (`checkNavigationMonteCarlo`, default options and `'simulated'`): stressed + calibrated 28 PASS, 0 FAIL, 28 INFO; stressed + `'simulated'` 14 PASS, 0 FAIL, 14 INFO; R1 worst deviation 0 against all three. Not rerun: `checkNavigation` (isolated MEKF code, independent of the plant), `checkSensors` (harness), and the Calisto and plant unit checks, which set their own momentum mode.
+  - *Still open:* Calisto moves to mode 0 with regenerated RocketPy references once a RocketPy release carries PR #1196 (section D item 1). Section F's IREC numbers are mode 1 and stay as the record of that review.
 
 ### ENV-02 (Medium): tracked `checkRocketCdControl` fails on a stale fixture
 
@@ -1280,7 +1315,7 @@ Requested after the integration review. These are not repeats of the items above
 
 ## D. Decisions and approvals pending
 
-1. **Momentum model** for GNC truth (ENV-01).
+1. **Momentum model** for GNC truth (ENV-01). Options of the 2026-12-02 study (section A, ENV-01): (1) IREC to mode 0 now, Calisto keeps mode 1 as the RocketPy 1.13.0 replay; (2) keep mode 1 until a RocketPy release carries the upstream fix (PR #1196), then switch IREC and Calisto together. ~~Pending~~ **Decided 2026-12-02 (your decision): option 1**, implemented the same day. Open: move Calisto to mode 0 and regenerate its RocketPy references once a RocketPy release carries PR #1196.
 2. **Test fixture edit** (ENV-02).
 3. **Where to persist** evidence and scripts in the repo (ENV-03). SEN-13 resolved 2026-11-30: Sensors checks live in `Navigation/tests/checkSensors.m`.
 4. ~~**Sensor error intent:** calibrated vs stressed IMU (SEN-04); intended accel bias (SEN-03); gyro random walk source (SEN-02); GNSS dynamics gate (SEN-05).~~ Decided and implemented 2026-11-30 (Sensors batch B). Still open: real calibration and Allan data (VAL-01).
@@ -1383,6 +1418,13 @@ The evidence currently lives in a temporary scratchpad and may be deleted:
 - Fault matrix: `run_faults.m`, `run_faults2.m` → `faults\*.mat` (logs `faults_A.txt` … `faults_D.txt`), `ana_faults.m` → `ana_faults_cal.txt`, `ana_faults_mag.txt`; `dig24.m` (time series of selected cases).
 - GNSS dynamics-limit scenario: `run_dyn.m` → `dyn_stressed.mat`, `dyn_calibrated.mat` (logs `dyn_*.txt`).
 - Repository edit: `edit_nav24.m` (MEKF code before/after `mekf_before_nav24.m`, `mekf_after_nav24.m`), `cmp_models.m` (chart code, blocks and parameters against the committed model); `checknav.txt` (`checkNavigation`); `mc_none.txt`, `mc_sim.txt` and `mc_none\`, `mc_sim\` (`checkNavigationMonteCarlo` against the baselines).
+
+**ENV-01 momentum model study and switch (2026-12-02/03).** The study changed nothing tracked; the switch's tracked files are listed in section A (ENV-01, "Implemented"). Scratch (temporary) `C:\Users\wujia\AppData\Local\Temp\claude\ef3eaf5a5464b4c7\36d4b215-ecb1-4f39-9cdf-bb1ef0628fe0\scratchpad\env01`:
+- Upstream: `pr1196.json`, `pr1196files.json`, `issue1186.json` (GitHub API responses, with the PR patch).
+- RocketPy: `patch1196.py` applies the PR #1196 lines to `rp_patched\rocketpy` (a copy of the installed 1.13.0 package); `rp_env01.py` flies IREC calm, 8 m/s crosswind, 8 m/s headwind and Calisto calm in both variants → `rp_stock.json`, `rp_patched.json` (`rp_stock.log`).
+- `int_env01.m`: the closed-form checks of `rocketPlantMomentum` and the Simulink ascents in modes 1 and 0 against both references → `int_env01.mat`, log `log_int.txt`.
+- `mc_env01.m` (a copy of `checkNavigationMonteCarlo` with a `RocketOverride` option and truth-trajectory metrics; it never writes baselines) and `run_env01.m` → `out_m0\`, `out_m1\` (`navigation-montecarlo-checks.json`), logs `log_m0.txt`, `log_m1.txt`; `paired.py`: per-run comparison of the two campaigns. `find_mm.m`: the model blocks that call `rocketPlantLoads`.
+- Implementation (`impl\`): `base_none.txt`, `base_sim.txt` and `base_none\`, `base_sim\` (the baseline rewrite); `nominal_flight.m` → `nominal.txt` (the README numbers, both modes); `old_*.json` (the previous baselines, from `HEAD`); `ver_none.txt`, `ver_sim.txt` and `ver_none\`, `ver_sim\` (the verification against the new baselines).
 
 **NAV-21 rail attitude update (2026-12-02).** Tracked: the MEKF block, `settings/mekfSettings.m`, `rocketPlantMain.m`, `tests/checkNavigation.m` J6 and group H. Scratch (temporary) `C:\Users\wujia\AppData\Local\Temp\claude\ef3eaf5a5464b4c7\e5962196-a56c-401e-a7c1-e0519fee8214\scratchpad\nav21`: `make_proto21.m` → `NRP21.slx` (`smoke21.m`); `mc21.m` (harness with the pad-end metrics); `run21.m` → `cal_off.mat`, `cal_r050.mat`, `cal_r025.mat`, `str_off.mat`, `str_r050.mat`, `sim_off.mat`, `sim_r050.mat` (logs `run_A.txt`, `run_B.txt`), `sum21.m` → `sum21.txt`; `edit_nav21.m` (MEKF code before/after `mekf_before_nav21.m`, `mekf_after_nav21.m`), `cmp_models.m`; `checknav.txt`; `bitid21.m` → `repo_on.mat` (repository vs prototype); `mc_none.txt`, `mc_sim.txt` and `mc_none\`, `mc_sim\` (default against the baselines).
 

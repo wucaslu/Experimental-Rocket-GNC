@@ -115,8 +115,12 @@ documented recovery-model difference, not an exact RocketPy flight replay.
 No new launch conditions were supplied. The analysis retains standard
 atmosphere at 1400 m MSL, latitude 32.990254°, longitude -106.974998°, heading
 0°, inclination 85° and the prior launch roll. Navigation feedback, sensor
-calibration and MEKF tuning remain unchanged. The current plant uses the
-existing RocketPy-compatible momentum mode 1 and Earth-rotation treatment.
+calibration and MEKF tuning remain unchanged. The plant uses the physical
+momentum equations (`MomentumModel=0`, since review item ENV-01 on
+2026-12-02) and RocketPy's Earth-rotation treatment. Mode 0 matches RocketPy
+with the CM-vector sign fix of
+[PR #1196](https://github.com/RocketPy-Team/RocketPy/pull/1196) (on `develop`,
+not in 1.13.0). Mode 1 replays RocketPy 1.13.0 and remains selectable.
 
 ## Validation
 
@@ -128,8 +132,11 @@ re-preparation. `runIrecValidation` performs one full coupled baseline flight;
 reports and input plots are in
 [mandioca-static-fire-v1](../../RocketPlant/validation/mandioca-static-fire-v1).
 
-The coupled baseline reached **3487.962907 m AGL**, Mach **0.937856**, and
-landed **225.02 s after ignition**, with zero execution warnings and no
-airbrake commands. See the [flight analysis](../../RocketPlant/validation/mandioca-static-fire-v1/Analysis.md).
+With momentum mode 0 (the default since 2026-12-02) the coupled baseline
+reaches **3488.425845 m AGL** at 26.36 s after ignition, Mach **0.937753**,
+and lands **225.04 s after ignition**, with zero execution warnings and no
+airbrake commands. The archived run below used mode 1 and reached
+3487.962907 m AGL, Mach 0.937856, landing 225.02 s after ignition; a mode-1
+override still reproduces those values exactly. See the [flight analysis](../../RocketPlant/validation/mandioca-static-fire-v1/Analysis.md).
 
 ![Supplied thrust and aerodynamic inputs](../../RocketPlant/validation/mandioca-static-fire-v1/inputs.png)

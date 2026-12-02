@@ -160,6 +160,11 @@ free-flight Earth rotation; accelerometer truth removes that coordinate term.
 independent conservation checks. The native executable and published
 derivation differ in some eccentric-reference limits; the selected native
 mode is explicitly a comparison convention, not a physical-accuracy claim.
+RocketPy confirmed the difference as a sign error
+([issue #1186](https://github.com/RocketPy-Team/RocketPy/issues/1186)) and fixed
+it on `develop` ([PR #1196](https://github.com/RocketPy-Team/RocketPy/pull/1196),
+not in 1.13.0); mode 0 matches that fix. The IREC vehicle uses mode 0 (review
+item ENV-01); Calisto keeps mode 1 until a RocketPy release carries the fix.
 
 Credit belongs to the [RocketPy Team and contributors](https://github.com/RocketPy-Team/RocketPy).
 `RocketPy-LICENSE.txt` preserves their upstream MIT copyright/license notice.

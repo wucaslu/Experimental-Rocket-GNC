@@ -15,7 +15,9 @@ function [accelerationBody,angularAccelerationBody] = ...
 % Mode 1 reproduces native com_to_cdm/nozzle_to_cdm vector directions and
 % the native translation-angular coupling together. Physical geometry is
 % not changed. This compatibility convention differs from RocketPy's
-% published fixed-origin derivation in some offset-CM analytic limits.
+% published fixed-origin derivation in some offset-CM analytic limits:
+% RocketPy <= 1.13.0 reverses both vectors (RocketPy issue #1186). Mode 0
+% equals RocketPy with that fix (PR #1196, on develop after 1.13.0).
 % No frame conversion, constraints, Earth rotation or hidden state is used.
 % https://docs.rocketpy.org/en/latest/_modules/rocketpy/simulation/flight.html
 % https://docs.rocketpy.org/en/latest/technical/equations_of_motion_v1.html

@@ -40,6 +40,7 @@ You produce RocketPy reference numbers and compare them with the MATLAB/Simulink
   - Calisto with the RocketPy airbrake law: 3000.42 m.
 
   If your RocketPy number differs from these, find out why before comparing anything else.
+- These are stock RocketPy 1.13.0, which reverses the CM and nozzle vectors in `u_dot_generalized` (issue #1186; fixed on `develop` by PR #1196). Simulink momentum mode 1 replays 1.13.0. Mode 0, the IREC default since ENV-01 (2026-12-02), matches 1.13.0 with the PR #1196 lines applied (IREC no wind: 3488.23 m). Compare mode-0 runs against a fixed RocketPy, or against stock 1.13.0 with a `Rocket.MomentumModel=1` override; never mix the pairs (8 m/s of wind gives 25–40 m of apogee difference). The ledger's ENV-01 study shows how the patched copy was built.
 
 ## Method
 

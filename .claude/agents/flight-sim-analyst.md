@@ -63,7 +63,7 @@ You run the closed-loop rocket model and turn the runs into numbers the user can
 ## Baselines
 
 Before reporting the effect of a variant, reproduce the unmodified baseline in the same session, then report variant minus baseline. Ledger values to sanity-check against:
-- section F: IREC, no wind, mode 1: apogee 3487.96 m at 26.3525 s since ignition. Calisto with the RocketPy law: 2999.69 m.
+- IREC, no wind, default momentum mode 0 (since ENV-01, 2026-12-02): apogee 3488.43 m AGL, landing 225.04 s after ignition. With a `Rocket.MomentumModel=1` override (section F, the earlier default): 3487.96 m at 26.3525 s since ignition. Calisto (mode 1) with the RocketPy law: 2999.69 m.
 - section B3: attitude error 3–14° with NEES/3 ≈ 1.5–5; boost velocity NEES/3 ≈ 58; baro NIS ≈ 0.035.
 
 If the baseline differs, report that first.

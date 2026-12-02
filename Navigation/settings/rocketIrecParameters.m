@@ -122,7 +122,10 @@ assert(physicalRailLength>railExitOffset,'RocketIrec:RailLength', ...
 tailPositionSource=2.8367;
 tailLength=0.052;
 RocketParameters=struct();
-RocketParameters.MomentumModel=1;
+% Physical momentum equations (review item ENV-01, 2026-12-02). Mode 1
+% replays RocketPy <= 1.13.0, whose CM and nozzle vectors are reversed
+% (RocketPy issue #1186, fixed on develop by PR #1196).
+RocketParameters.MomentumModel=0;
 RocketParameters.IncludeCoriolis=1;
 RocketParameters.DryMass=airframeMass;
 RocketParameters.DryInertia=airframeInertia;

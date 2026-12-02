@@ -6,6 +6,8 @@ function log = imuLogRead(source,options)
 %   log.Gyro         3xN [rad/s]
 %   log.Temperature  1xN [degC] or []
 %   log.Label        1xN string ("" where unlabeled) or []
+%   log.Mag          3xN [T] or [] (magnetometer, test T10); NaN where a row
+%                    has no magnetometer sample
 %   log.Info         source, sample period, jitter, gaps, conversions
 % source is a .csv/.txt file (header row with column names), a .mat file
 % (a variable "log" in this format, or a table), a table, or a log struct
@@ -17,7 +19,13 @@ function log = imuLogRead(source,options)
 %                Temperature ['temp'], Label ['label'], GyroTime [''] (a
 %                separate gyro time column: the accelerometer and
 %                temperature are then interpolated onto the gyro times,
-%                since the BMI088 accel and gyro are separate dies)
+%                since the BMI088 accel and gyro are separate dies),
+%                Mag [{'mx','my','mz'}] (read when all three exist; an
+%                error if set explicitly and missing), MagTime [''] (a
+%                separate magnetometer time column: its valid samples are
+%                interpolated linearly onto the log time base, NaN outside
+%                their span). Without MagTime the magnetometer columns are
+%                taken row by row; empty cells (no fresh reading) stay NaN.
 %   TimeUnit     's' (default), 'ms', 'us' or 'ns'
 %   AccUnit      'm/s^2' (default), 'g' (x 9.80665) or 'counts'
 %   GyroUnit     'rad/s' (default), 'deg/s' or 'counts'
@@ -25,8 +33,17 @@ function log = imuLogRead(source,options)
 %                24, 1365 LSB/g); or AccSensitivity [LSB/g] directly
 %   GyroRange    BMI088 gyro range [deg/s] for counts: 125 ... 2000 (default
 %                2000, 16.384 LSB/(deg/s)); or GyroSensitivity [LSB/(deg/s)]
-%   AxisMap      3x3 signed permutation applied to both triads (chip axes ->
-%                board/body axes), or AccAxisMap / GyroAxisMap separately
+%   MagUnit      'T' (default), 'uT', 'nT', 'gauss', 'mgauss' or 'counts'
+%   MagRange     LIS3MDL range [gauss] for counts: 4, 8, 12, 16 (default 16,
+%                1711 LSB/gauss, as Sensor.Mag.Sensitivity in
+%                sensorSettings.m); or MagSensitivity [LSB/gauss] directly
+%   AxisMap      3x3 signed permutation applied to both BMI088 triads (chip
+%                axes -> board/body axes), or AccAxisMap / GyroAxisMap
+%                separately
+%   MagAxisMap   the same for the magnetometer, a separate chip: it does NOT
+%                follow AxisMap (default identity). T10 estimates the rotation
+%                to the accelerometer frame anyway; a wrong map shows up as a
+%                large rotation in the calibration report.
 %   TimeRange    [t0 t1] keep only this window, in seconds from the first
 %                sample (e.g. [600 inf] drops a 10 min warm-up)
 % Duplicate timestamps are removed. Backward time steps are an error (an
@@ -38,12 +55,14 @@ if nargin<2
 end
 g0 = 9.80665;
 columns = struct('Time','t','Acc',{{'ax','ay','az'}},'Gyro',{{'gx','gy','gz'}}, ...
-    'Temperature','temp','Label','label','GyroTime','');
+    'Temperature','temp','Label','label','GyroTime','','Mag',{{'mx','my','mz'}},'MagTime','');
+magColumnsGiven = false;
 if isfield(options,'Columns')
     names = fieldnames(options.Columns);
     for i = 1:numel(names)
         columns.(names{i}) = options.Columns.(names{i});
     end
+    magColumnsGiven = isfield(options.Columns,'Mag') && ~isempty(options.Columns.Mag);
 end
 
 info = struct('Source','','Conversion','');
@@ -58,7 +77,9 @@ if isstruct(source) && isfield(source,'Acc')
     gyro = log.Gyro;
     temperature = getField(log,'Temperature');
     label = getField(log,'Label');
+    mag = getField(log,'Mag');
     tGyro = [];
+    tMag = [];
 else
     T = toTable(source,columns.Label);
     if ischar(source) || isstring(source)
@@ -83,6 +104,14 @@ else
     if ~isempty(columns.GyroTime)
         tGyro = column(T,columns.GyroTime).';
     end
+    mag = [];
+    tMag = [];
+    if magColumnsGiven || all(ismember(columns.Mag,T.Properties.VariableNames))
+        mag = [column(T,columns.Mag{1}) column(T,columns.Mag{2}) column(T,columns.Mag{3})].';
+        if ~isempty(columns.MagTime)
+            tMag = column(T,columns.MagTime).';
+        end
+    end
 end
 
 % Units.
@@ -91,6 +120,7 @@ timeUnit = opt(options,'TimeUnit','s');
 assert(isfield(timeScale,timeUnit),'imuLogRead:TimeUnit','Unknown TimeUnit ''%s''.',timeUnit);
 t = t*timeScale.(timeUnit);
 tGyro = tGyro*timeScale.(timeUnit);
+tMag = tMag*timeScale.(timeUnit);
 conversion = {};
 switch lower(opt(options,'AccUnit','m/s^2'))
     case {'m/s^2','m/s2','si'}
@@ -139,6 +169,44 @@ gyro = gyroMap*gyro;
 if ~isequal(accMap,eye(3)) || ~isequal(gyroMap,eye(3))
     conversion{end+1} = 'axis map applied';
 end
+if ~isempty(mag)
+    assert(size(mag,1)==3,'imuLogRead:Mag','log.Mag must be 3xN.');
+    gaussToT = 1e-4;
+    switch lower(opt(options,'MagUnit','T'))
+        case {'t','si'}
+        case {'ut','microtesla'}
+            mag = mag*1e-6;
+            conversion{end+1} = 'mag uT -> T';
+        case 'nt'
+            mag = mag*1e-9;
+            conversion{end+1} = 'mag nT -> T';
+        case 'gauss'
+            mag = mag*gaussToT;
+            conversion{end+1} = 'mag gauss -> T';
+        case 'mgauss'
+            mag = mag*1e-3*gaussToT;
+            conversion{end+1} = 'mag mgauss -> T';
+        case 'counts'
+            magRanges = [4 8 12 16; 6842 3421 2281 1711];   % LIS3MDL [gauss; LSB/gauss]
+            sensitivity = opt(options,'MagSensitivity',[]);
+            if isempty(sensitivity)
+                range = opt(options,'MagRange',16);
+                assert(any(magRanges(1,:)==range),'imuLogRead:MagRange', ...
+                    'MagRange must be 4, 8, 12 or 16 gauss.');
+                sensitivity = magRanges(2,magRanges(1,:)==range);
+            end
+            mag = mag/sensitivity*gaussToT;
+            conversion{end+1} = sprintf('mag counts / %g LSB/gauss',sensitivity);
+        otherwise
+            error('imuLogRead:MagUnit','Unknown MagUnit ''%s''.',options.MagUnit);
+    end
+    magMap = opt(options,'MagAxisMap',eye(3));
+    checkAxisMap(magMap,'MagAxisMap');
+    mag = magMap*mag;
+    if ~isequal(magMap,eye(3))
+        conversion{end+1} = 'magnetometer axis map applied';
+    end
+end
 
 % Separate gyro time base: interpolate the accelerometer onto it.
 if ~isempty(tGyro)
@@ -146,6 +214,7 @@ if ~isempty(tGyro)
     acc = acc(:,keep);
     if ~isempty(temperature), temperature = temperature(keep); end
     if ~isempty(label), label = label(keep); end
+    if ~isempty(mag) && isempty(tMag), mag = mag(:,keep); end
     [tGyro,keepGyro] = uniqueIncreasing(tGyro);
     gyro = gyro(:,keepGyro);
     inside = tGyro >= t(1) & tGyro <= t(end);
@@ -154,8 +223,20 @@ if ~isempty(tGyro)
     acc = interp1(t,acc.',tGyro,'linear').';
     if ~isempty(temperature), temperature = interp1(t,temperature,tGyro,'linear'); end
     if ~isempty(label), label = label(interp1(t,1:numel(t),tGyro,'nearest')); end
+    if ~isempty(mag) && isempty(tMag), mag = interp1(t,mag.',tGyro,'linear').'; end
     t = tGyro;
     conversion{end+1} = 'accelerometer interpolated onto gyro times';
+end
+% Separate magnetometer time base: interpolate its valid samples onto the
+% log times (NaN outside their span).
+if ~isempty(mag) && ~isempty(tMag)
+    valid = isfinite(tMag) & all(isfinite(mag),1);
+    [tValid,keepMag] = uniqueIncreasing(tMag(valid));
+    magValid = mag(:,valid);
+    magValid = magValid(:,keepMag);
+    assert(numel(tValid) >= 2,'imuLogRead:Mag','Fewer than two valid magnetometer samples.');
+    mag = interp1(tValid,magValid.',t,'linear',NaN).';
+    conversion{end+1} = 'magnetometer interpolated onto the log times';
 end
 
 % Time checks: duplicates removed, backward steps rejected.
@@ -171,6 +252,7 @@ acc = acc(:,keep);
 gyro = gyro(:,keep);
 if ~isempty(temperature), temperature = temperature(keep); end
 if ~isempty(label), label = label(keep); end
+if ~isempty(mag), mag = mag(:,keep); end
 if isfield(options,'TimeRange') && ~isempty(options.TimeRange)
     elapsed = t - t(1);
     inside = elapsed >= options.TimeRange(1) & elapsed <= options.TimeRange(2);
@@ -179,6 +261,10 @@ if isfield(options,'TimeRange') && ~isempty(options.TimeRange)
     gyro = gyro(:,inside);
     if ~isempty(temperature), temperature = temperature(inside); end
     if ~isempty(label), label = label(inside); end
+    if ~isempty(mag), mag = mag(:,inside); end
+end
+if ~isempty(mag)
+    assert(size(mag,2)==numel(t),'imuLogRead:Mag','log.Mag must have one column per sample.');
 end
 assert(numel(t) > 10 && all(isfinite(acc),'all') && all(isfinite(gyro),'all'), ...
     'imuLogRead:Data','Too few samples or non-finite IMU values.');
@@ -192,7 +278,12 @@ log.Acc = acc;
 log.Gyro = gyro;
 log.Temperature = temperature;
 log.Label = label;
+log.Mag = mag;
 info.Samples = numel(t);
+info.MagSamples = 0;
+if ~isempty(mag)
+    info.MagSamples = nnz(all(isfinite(mag),1));
+end
 info.Duration = t(end) - t(1);
 info.Ts = Ts;
 info.Jitter = std(dt)/Ts;
@@ -236,6 +327,11 @@ switch lower(extension)
             end
             if isfield(L,'Label') && ~isempty(L.Label)
                 T.label = string(L.Label(:));
+            end
+            if isfield(L,'Mag') && ~isempty(L.Mag)
+                T.mx = L.Mag(1,:).';
+                T.my = L.Mag(2,:).';
+                T.mz = L.Mag(3,:).';
             end
         else
             tables = names(cellfun(@(n) istable(S.(n)),names));

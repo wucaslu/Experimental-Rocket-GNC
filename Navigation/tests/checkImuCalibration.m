@@ -23,6 +23,11 @@ function report = checkImuCalibration(outputDirectory)
 %      against the injected errors, and the real-data path (CSV read back,
 %      raw counts with renamed columns, microsecond time and chip axes, a
 %      skipped position with and without labels, a logging gap).
+%   I  the magnetometer (T10) through runImuCalibration and the log path:
+%      simulated session with the magnetometer, CSV read back, raw counts
+%      with a chip axis map and a slower magnetometer (rows without a reading,
+%      or its own time column), a separate T10 log, the required field
+%      magnitude, and the hand-off to NavCalibrationSource = 'file'.
 % report = checkImuCalibration(outputDirectory) also writes
 % imu-calibration-checks.json. Synthetic noise uses fixed seeds, so results
 % are deterministic. Runtime is about 70 s. The simulator reproduces
@@ -582,6 +587,135 @@ add('H4','Mag residual hard iron [uT] vs calibrated placeholder', ...
     1e6*max(abs(calM.K\(X.Bias - calM.Bias))),1e6*max(abs(placeholder.Bias)),'info',[], ...
     sprintf('reported sigma %s uT',mat2str(1e6*calM.Std.Bias.',2)));
 
+%% I. Magnetometer (T10) through runImuCalibration and the log path
+% The default simulated bench session with the magnetometer in the same
+% positions and turns, in the bench field of group H.
+magConfig = simConfig;
+magConfig.Name = 'simmag';
+magConfig.Simulation = struct('MagField',fieldNED);
+calMagSim = runImuCalibration('simulate',magConfig);
+dAccGyro = max(abs([calMagSim.Calibration.Acc.K(:) - calSim.Calibration.Acc.K(:); ...
+    calMagSim.Calibration.Acc.Bias - calSim.Calibration.Acc.Bias; ...
+    calMagSim.Calibration.Gyro.K(:) - calSim.Calibration.Gyro.K(:); ...
+    calMagSim.Calibration.Gyro.Bias - calSim.Calibration.Gyro.Bias; ...
+    calMagSim.Calibration.Gyro.G(:) - calSim.Calibration.Gyro.G(:)]));
+add('I1','Magnetometer added to the simulated session: accelerometer and gyro results change by', ...
+    dAccGyro,0,'== 0',dAccGyro == 0,'magnetometer simulated with its own seed');
+tMag = calMagSim.Truth.Mag;
+add('I2','runImuCalibration T10 (simulated session): max |error|/sigma (hard iron, soft iron, alignment, inclination)', ...
+    tMag.MaxZ,0,sprintf('< %g',zLimit),tMag.MaxZ < zLimit,'imuMagCalibrate on the static intervals');
+shapeLog = 100*max(abs([tMag.ScaleFactorError; tMag.NonOrthogonalityError]));
+rotationLog = rad2deg(norm(tMag.MountingRotationError));
+limits = [100*max(abs(placeholder.ScaleFactor)) rad2deg(norm(placeholder.MountingRotation))];
+add('I2a','T10 residual soft iron [%] and rotation [deg] < calibrated placeholders', ...
+    [shapeLog rotationLog],limits,'< placeholders',all([shapeLog rotationLog] < limits), ...
+    sprintf('inclination error %.4f deg',tMag.InclinationErrorDeg));
+saved = load(calMagSim.Files.Calibration);
+hasCalMag = isfield(saved,'calMag');
+angleLog = NaN(1,500);
+if hasCalMag
+    for k = 1:500
+        Cbn = randomRotation(stream);
+        Bb = Cbn.'*fieldNED;
+        yk = imuCalibrationSimulate(X,Bb,noNoiseMag);
+        angleLog(k) = vectorAngle(saved.calMag.K\(yk - saved.calMag.Bias),Bb);
+    end
+end
+add('I3','Saved calMag: corrected field direction error, max over 500 orientations [deg]', ...
+    rad2deg(max(angleLog)),0,'< 0.2',hasCalMag && rad2deg(max(angleLog)) < 0.2, ...
+    '<Name>.mat holds cal, report and calMag');
+magRows = calMagSim.Acceptance(startsWith({calMagSim.Acceptance.Check},'Mag'));
+inclinationRow = magRows(contains({magRows.Check},'inclination'));
+magFails = nnz(strcmp({magRows.Result},'FAIL'));
+add('I4','T10 acceptance rows: number of rows, FAIL rows; inclination row passes', ...
+    [numel(magRows) magFails],[10 0],'10 rows, 0 FAIL, inclination PASS', ...
+    numel(magRows) == 10 && magFails == 0 && strcmp(inclinationRow.Result,'PASS'), ...
+    strjoin(cellfun(@(r,v) sprintf('%s %s',r,v),{magRows.Result}, ...
+    cellfun(@(x) num2str(x,3),{magRows.Value},'UniformOutput',false),'UniformOutput',false),'; '));
+% Real-data path: the simulated CSV (with mx, my, mz) processed as a real log.
+magCsv = fullEarth;
+magCsv.Mag = struct('FieldMagnitude',fieldMagnitude,'Inclination',rad2deg(inclination));
+calMagCsv = runImuCalibration(calMagSim.Files.SimulatedLog,magCsv);
+dMagCsv = [max(abs(calMagCsv.Magnetometer.K - calMagSim.Magnetometer.K),[],'all') ...
+    1e6*max(abs(calMagCsv.Magnetometer.Bias - calMagSim.Magnetometer.Bias))];
+add('I5','T10 real-data path (CSV read back): max |K| and |offset| [uT] difference vs in-memory run', ...
+    dMagCsv,[0 0],'< 1e-9',all(dMagCsv < 1e-9),'imuLogWrite / imuLogRead magnetometer columns');
+errorId = '';
+try
+    runImuCalibration(calMagSim.Files.SimulatedLog,fullEarth);
+catch err
+    errorId = err.identifier;
+end
+withoutMag = fullEarth;
+withoutMag.Mag = struct('Enabled',false);
+calNoMag = runImuCalibration(calMagSim.Files.SimulatedLog,withoutMag);
+fieldOk = strcmp(errorId,'runImuCalibration:MagFieldMagnitude') && isempty(calNoMag.Magnetometer);
+add('I6','Log with magnetometer data and no field magnitude: stops; Mag.Enabled = false skips T10', ...
+    double(fieldOk),1,'== 1',fieldOk,'no silent default field');
+% Raw counts (LIS3MDL, 1711 LSB/gauss), the chip turned on the board, and a
+% magnetometer read every 5th row: empty cells, or its own time column.
+LM = imuLogRead(calMagSim.Files.SimulatedLog);
+B = [0 -1 0; 1 0 0; 0 0 1];                     % magnetometer chip -> body axes
+chipMag = B.'*LM.Mag;
+lsb = 1e-4/1711;                                % [T]
+fresh = mod(0:numel(LM.Time)-1,5) == 0;
+magCounts = NaN(3,numel(LM.Time));
+magCounts(:,fresh) = round(chipMag(:,fresh)/lsb);
+magTime = NaN(1,numel(LM.Time));
+magTime(fresh) = LM.Time(fresh);
+TM = table(LM.Time.',LM.Acc(1,:).',LM.Acc(2,:).',LM.Acc(3,:).',LM.Gyro(1,:).', ...
+    LM.Gyro(2,:).',LM.Gyro(3,:).',magCounts(1,:).',magCounts(2,:).',magCounts(3,:).', ...
+    magTime.',LM.Label.','VariableNames',{'t','ax','ay','az','gx','gy','gz', ...
+    'mag_x','mag_y','mag_z','mag_t','label'});
+magCountsFile = fullfile(toolFolder,'mag-counts.csv');
+writetable(TM,magCountsFile);
+readMag = struct('Columns',struct('Mag',{{'mag_x','mag_y','mag_z'}}), ...
+    'MagUnit','counts','MagRange',16,'MagAxisMap',B);
+R1 = imuLogRead(magCountsFile,readMag);
+readMagTime = readMag;
+readMagTime.Columns.MagTime = 'mag_t';
+R2 = imuLogRead(magCountsFile,readMagTime);
+countError = max(abs(R1.Mag(:,fresh) - LM.Mag(:,fresh)),[],'all');
+timeError = max(abs(R2.Mag(:,fresh) - LM.Mag(:,fresh)),[],'all');
+readOk = countError <= 0.5*lsb*(1 + 1e-9) && timeError <= 0.5*lsb*(1 + 1e-9) && ...
+    R1.Info.MagSamples == nnz(fresh) && R2.Info.MagSamples >= numel(LM.Time) - 5;
+add('I7','Raw-count magnetometer (chip axes, every 5th row): max |error| [LSB] with empty cells / own time column; samples', ...
+    [countError/lsb timeError/lsb R1.Info.MagSamples R2.Info.MagSamples], ...
+    [0.5 0.5 nnz(fresh) numel(LM.Time)],'<= 0.5 LSB',readOk, ...
+    'MagUnit counts, MagRange, MagAxisMap, Columns.Mag / MagTime');
+countsConfig = magCsv;
+countsConfig.Read = readMag;
+calMagCounts = runImuCalibration(magCountsFile,countsConfig);
+zCounts = max(abs(calMagCounts.Magnetometer.Bias - calMagCsv.Magnetometer.Bias)./ ...
+    calMagCounts.Magnetometer.StdBias);
+dRotation = rad2deg(norm(imuCalibrationDecompose(calMagCounts.Magnetometer.K\ ...
+    calMagCsv.Magnetometer.K).MountingRotation));
+add('I7a','T10 from the raw-count log (1/5 of the samples) vs full rate: offset |difference|/sigma; rotation difference [deg]', ...
+    [zCounts dRotation],[0 0],sprintf('< %g, < 0.05',zLimit),zCounts < zLimit && dRotation < 0.05, ...
+    'same calibration within its uncertainty');
+% A separate T10 log (here the twenty-six positions at another heading, a
+% different noise draw) with the accelerometer and gyro from the main log.
+[sepLog,sepTruth] = imuCalibrationSimulateLog(S,pinkFilter,struct('Design','twentysix', ...
+    'Sequence','forward','Heading',120,'Seed',91,'MagField',fieldNED, ...
+    'Latitude',labLatitude,'Height',labHeight));
+sepConfig = fullEarth;
+sepConfig.Mag = struct('Log',sepLog,'FieldMagnitude',fieldMagnitude, ...
+    'Inclination',rad2deg(inclination));
+calSep = runImuCalibration(calSim.Files.SimulatedLog,sepConfig);
+mSep = calSep.Magnetometer;
+staticSep = sepTruth.StaticMask;
+zSep = max(abs(mSep.K\(mean(sepTruth.MagBias(:,staticSep),2) - mSep.Bias)./mSep.StdBias));
+rotSep = rad2deg(imuCalibrationDecompose(mSep.K\Ktrue).MisalignmentAngle);
+add('I8','Separate T10 log: source; hard iron max |error|/sigma; residual rotation [deg]', ...
+    [zSep rotSep],[0 0],sprintf('< %g, < %.2f',zLimit,limits(2)), ...
+    strcmp(mSep.Source,'separate T10 log') && zSep < zLimit && rotSep < limits(2), ...
+    sprintf('%d intervals',mSep.Positions));
+% Hand-off: NavCalibrationSource = 'file' with the saved .mat.
+Cfile = navCalibrationFromFile(navigationDirectory,calMagSim.Files.Calibration);
+handOff = hasCalMag && isequal(Cfile.Mag.K,saved.calMag.K) && isequal(Cfile.Mag.Bias,saved.calMag.Bias(:));
+add('I9','NavCalibrationSource ''file'' with the saved calibration: magnetometer K and offset loaded', ...
+    double(handOff),1,'== 1',handOff,'navCalibrationSettings.m -> imuNavigationCalibration');
+
 %% Report
 results = {rows.Result};
 failed = strcmp(results,'FAIL');
@@ -639,6 +773,17 @@ assert(report.Passed,'ImuCalibrationCheck:Failed','IMU calibration checks failed
 end
 
 %% Local functions
+function C = navCalibrationFromFile(navigationDirectory,file)
+% navCalibrationSettings.m with NavCalibrationSource = 'file', in this workspace
+% (rocketPlantMain.m puts aux_MEKF on the path; the caller restores the path).
+addpath(fullfile(navigationDirectory,'functions','aux_MEKF'));
+rocketNavigationDir = navigationDirectory; %#ok<NASGU> used by navCalibrationSettings.m
+NavCalibrationSource = 'file'; %#ok<NASGU>
+NavCalibrationFile = file; %#ok<NASGU>
+evalc('run(fullfile(navigationDirectory,''settings'',''navCalibrationSettings.m''))');
+C = eval('NavCalibration');
+end
+
 function cal = trueCalibration(S)
 cal.Acc.Bias = S.Acc.Bias;
 cal.Acc.K = diag(1 + S.Acc.ScaleFactor)*S.Acc.OR;

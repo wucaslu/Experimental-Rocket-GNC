@@ -293,9 +293,9 @@ For all three methods, keep the IMU near the rotation centre. Centripetal accele
 - **Objective:** the magnetometer offset b (sensor offset plus hard iron), the 3×3 matrix K (scale factor, soft iron, cross-axis) and the rotation of the magnetometer to the calibrated accelerometer frame, so that the corrected field `K\(y − b)` is in the frame the navigation filter uses. Uncalibrated, the stressed profile's 1 µT hard iron, 1 % soft iron and 2° chip mounting give a field-direction error of up to 5.6°, which the full-vector magnetometer update turns into attitude error (NAV-07, NAV-32).
 - **Configuration:** the **installed** state. Hard and soft iron come from the batteries, screws, connectors and wiring around the chip, so calibrate the avionics bay (or the sled with its batteries and wiring) as it flies, powered as in flight. Repeat after any change near the magnetometer.
 - **Steps:** in the magnetic environment of section 5, take ≥ 24 static orientations (10 s each) spread over the whole sphere of field directions. Vary the heading as well as the tilt: for example the twenty-six-position fixture at three headings about 120° apart, or a hand rotation with stops in random orientations. Log the magnetometer and the accelerometer together. A known fixture heading is **not** needed.
-- **Reduction:** `imuMagCalibrate(magMean, struct('FieldMagnitude', |B|, 'Up', up, 'Sigma', magStd))`, where `up` is the unit specific force of the **calibrated** accelerometer in each position (T2, or T2 + T8 for the body frame). Step 1 is an ellipsoid fit with \|B\| equal to the local field (b and K up to a rotation). Step 2 finds the rotation to the accelerometer frame from the dot-product invariant: at one site the angle between gravity and the field is the same in every orientation, so u·(R h) = −sin(inclination) for every position.
+- **Reduction:** log the magnetometer as columns `mx, my, mz` next to the accelerometer and gyro (Appendix B) and run `runImuCalibration` with `config.Mag.FieldMagnitude` (and `config.Mag.Inclination` for the acceptance check), either on the T2 session itself or with a separate T10 log in `config.Mag.Log` (section 8.1). The tool takes the mean field of every static interval and the up direction of the **calibrated** accelerometer in it (T2, or T2 + T8 for the body frame) and calls `imuMagCalibrate(magMean, struct('FieldMagnitude', |B|, 'Up', up, 'Sigma', magStd))`. Step 1 is an ellipsoid fit with \|B\| equal to the local field (b and K up to a rotation). Step 2 finds the rotation to the accelerometer frame from the dot-product invariant: at one site the angle between gravity and the field is the same in every orientation, so u·(R h) = −sin(inclination) for every position.
 - **Checks:** the estimated inclination shall agree with IGRF/WMM at the bench within 0.5° (a larger difference means a disturbed field or a wrong accelerometer frame), and the RMS \|B\| residual shall be consistent with the noise of the means.
-- **Simulation result** (`checkImuCalibration` H, stressed profile, 24 random orientations): hard iron within 1.3σ (residual 0.007 µT), residual soft iron 0.03 %, alignment residual 0.02° (reported σ ≈ 0.01°), inclination error 0.008°; the corrected field direction is within 0.06° over 500 new orientations, against 5.6° raw. A real bench adds field inhomogeneity and the accelerometer's own residual misalignment, which the magnetometer inherits.
+- **Simulation result** (`checkImuCalibration` H, stressed profile, 24 random orientations): hard iron within 1.3σ (residual 0.007 µT), residual soft iron 0.03 %, alignment residual 0.02° (reported σ ≈ 0.01°), inclination error 0.008°; the corrected field direction is within 0.06° over 500 new orientations, against 5.6° raw. Through the log path (`checkImuCalibration` I: the simulated 26-position session with the magnetometer, one heading, white, pink and random-walk noise): every estimate within 2.9σ, residual soft iron 0.07 %, rotation 0.03°, inclination 0.03°, corrected direction within 0.10°. The 100 nT pink noise makes the interval means scatter more than their white noise (χ²/dof 4, FLAG), so the a-posteriori covariance is used. A real bench adds field inhomogeneity and the accelerometer's own residual misalignment, which the magnetometer inherits.
 
 ---
 
@@ -323,6 +323,22 @@ noise = runImuAllan('logs/static_6h.csv',struct( ...
         'Gyro',{{'gyr_x','gyr_y','gyr_z'}},'Temperature','temperature'), ...
         'TimeUnit','us','AccUnit','counts','GyroUnit','counts', ...
         'AccRange',24,'GyroRange',2000,'AxisMap',[0 1 0; -1 0 0; 0 0 1])));
+
+% Real bench session with the magnetometer (T2 + T10 in one log): the field at
+% the bench from IGRF/WMM (example values), magnetometer columns in uT
+report = runImuCalibration('logs/bench_2026-12-05.csv',struct( ...
+    'Latitude',-22.0,'Height',850,'OutputDirectory','calibration/2026-12-05', ...
+    'Name','imu-SN123-2026-12-05','Read',struct('MagUnit','uT'), ...
+    'Mag',struct('FieldMagnitude',23.5e-6,'Inclination',-38.0)));   % [T], [deg] positive down
+
+% T10 as a separate hand-rotation log (starts with 60 s at rest), with the
+% accelerometer calibrated from the T2 session
+report = runImuCalibration('logs/bench_2026-12-05.csv',struct( ...
+    'Mag',struct('Log','logs/mag_2026-12-05.csv','FieldMagnitude',23.5e-6,'Inclination',-38.0)));
+
+% Rehearsal of T10 with simulated data in the same field
+report = runImuCalibration('simulate',struct('Simulation',struct('MagField', ...
+    23.5e-6*[cosd(-38)*cosd(-21); cosd(-38)*sind(-21); sind(-38)])));
 ```
 
 **`runImuCalibration`** (tests T2, T3, T4b/T4c):
@@ -334,8 +350,9 @@ noise = runImuAllan('logs/static_6h.csv',struct( ...
 | Accelerometer | `imuAccelCalibrate`, linear model by default. If χ²/dof > 2 (drift or colored noise, as with the current 5 mg/√h bias random walk), it refits with the a-posteriori covariance and says so. |
 | Gyro bias, G | `imuGyroStaticCalibrate`. `EarthRate 'vertical'` (default for real logs) removes only the heading-free vertical Earth rate. `'full'` (default for simulations, which follow the design heading) needs every position set with the design heading. In the simulation, leaving the horizontal part in moved the gyro bias by 7.7 °/h. |
 | Gyro K | `imuGyroRotationCalibrate`. `GyroMethod 'gravity'` (default, T4c) works for any heading. `'rotation'` (T4b) needs an indexed fixture. Turns smaller than 10° or across a time gap are not used. The real sample times are integrated, so jitter is handled. |
-| Acceptance | Section 10 checks with the guarded decision rule, plus the k = 2 Type A uncertainty against the `calibrated` targets. `report.Passed` is false if any row FAILs. |
-| Outputs | `<Name>-report.json`, `<Name>.mat` (`cal` struct for `imuCalibrationApply`), `<Name>-suggested-settings.txt` (`calibrated` profile magnitudes and the correction parameters, **not applied**), `<Name>-segments.png`, `<Name>-residuals.png`; a simulated run adds `<Name>-simulated-log.csv` and `report.Truth` (errors against the injected parameters). |
+| Magnetometer (T10) | Runs when the log, or `config.Mag.Log`, has magnetometer data (`config.Mag.Enabled` `'auto'`/`true`/`false`), and then needs `config.Mag.FieldMagnitude` (it stops rather than assume a field). Per static interval with at least `MinSamples` (10) readings: the mean field and the calibrated accelerometer's up direction, then `imuMagCalibrate`; ≥ 10 intervals are needed, 18 or more recommended. If χ²/dof > 2 (pink noise, an inhomogeneous field, held readings of a slower magnetometer) it refits with the a-posteriori covariance and says so. A separate T10 log uses its own static intervals and the accelerometer calibration of the main log. |
+| Acceptance | Section 10 checks with the guarded decision rule, plus the k = 2 Type A uncertainty against the `calibrated` targets. With T10: intervals used, field-direction coverage (3 × smallest eigenvalue of the scatter of the corrected directions ≥ 0.3, and the length of their mean ≤ 0.5: project heuristics for a well-conditioned ellipsoid fit; a single plane of rotation or one hemisphere fails them), inclination against `config.Mag.Inclination` (0.5°), χ²/dof, \|B\| residual, rotation to the accelerometer frame (INFO; tens of degrees means a wrong `MagAxisMap`), and the offset, soft-iron and alignment uncertainties. `report.Passed` is false if any row FAILs. |
+| Outputs | `<Name>-report.json`, `<Name>.mat` (`cal` struct for `imuCalibrationApply`, `report`, and `calMag` when T10 ran: `NavCalibrationSource 'file'` loads it), `<Name>-suggested-settings.txt` (`calibrated` profile magnitudes and the correction parameters, **not applied**), `<Name>-segments.png`, `<Name>-residuals.png`; a simulated run adds `<Name>-simulated-log.csv` and `report.Truth` (errors against the injected parameters, including the magnetometer when `Simulation.MagField` is set). |
 
 **`runImuAllan`** (test T1):
 
@@ -483,7 +500,7 @@ A failed check stops the use of the calibration for flight until it is understoo
 1. **Calibration record** (section 13): the parameters with covariance, the uncertainty budget, the χ²/dof and verification results, and the hashes of the raw logs.
 2. **Flight software (NAV-18):** apply `imuCalibrationApply` (K⁻¹, b, K2, G, thermal models) before the MEKF, and the magnetometer correction `K\(y − b)` of T10. Put the calibration ID in telemetry. The MEKF bias states then carry only the residual bias.
    **In the simulation** the same correction runs in the `Calibration Correction` block before the MEKF (`navCalibrationCorrect`, the per-sample form of `imuCalibrationApply` plus the magnetometer and the T8 rotation; no temperature model). Select it with `NavCalibrationSource` before `rocketPlantMain.m`:
-   - `'file'` with `NavCalibrationFile`: a `.mat` holding `cal` and `report` as saved by `runImuCalibration`, optionally `calMag` (T10) and `bodyRotation` (T8). `imuNavigationCalibration` builds the block parameters and copies the uncertainties.
+   - `'file'` with `NavCalibrationFile`: a `.mat` holding `cal` and `report` as saved by `runImuCalibration`, with `calMag` (T10) when the log had magnetometer data, and optionally `bodyRotation` (T8). `imuNavigationCalibration` builds the block parameters and copies the uncertainties.
    - `'simulated'`: `imuSimulatedBenchCalibration` calibrates the simulated sensors themselves (T2/T3/T4 with `runImuCalibration`, then T10), about 10 s; Monte Carlo recalibrates every dispersed sensor set.
    - `'none'` (default): no correction, the raw outputs reach the MEKF.
    With a correction on, `rocketPlantMain.m` takes the MEKF error budget (accelerometer and gyro error coefficients, accelerometer-bias prior) from the calibration's standard uncertainties, and switches off the MEKF's own g-sensitivity compensation.
@@ -526,7 +543,7 @@ Store the record and raw logs under version control or the team's archive, not o
 
 ## 14. Software verification
 
-`tests/checkImuCalibration.m` runs the reduction functions on synthetic data from `imuCalibrationSimulate`, which reproduces the Sensors block law (checked against the blocks by `tests/checkSensors.m` S1–S3) with the `stressed` BMI088 profile. Result on 2026-12-01: **45 PASS, 0 FAIL, 28 INFO** in about 70 s.
+`tests/checkImuCalibration.m` runs the reduction functions on synthetic data from `imuCalibrationSimulate`, which reproduces the Sensors block law (checked against the blocks by `tests/checkSensors.m` S1–S3) with the `stressed` BMI088 profile. Result on 2026-12-02: **56 PASS, 0 FAIL, 28 INFO** in about 2 min.
 
 | Area | What is shown |
 |---|---|
@@ -538,6 +555,7 @@ Store the record and raw logs under version control or the team's archive, not o
 | F | Full-noise end-to-end run of the recommended sequence: residuals far below the `calibrated` placeholders (section 9), and the 1 g tumble cannot resolve K2 (hence T5). |
 | G | The tools. The simulated session recovers the injected errors within 2.4σ and writes all six outputs. The real-data path reproduces the in-memory result exactly: a CSV read back, and raw counts with renamed columns, µs time and a rotated chip agree to within 1e-12. A skipped position is assigned correctly from the labels and stops the tool without them. The hand-tumble design stays within 2.2σ. `runImuAllan` recovers N to 0.3 %, analyses the CSV identically, and uses the longest stretch around a 5 s gap. |
 | H | Magnetometer (T10), stressed profile, 24 random orientations: the ellipsoid fit recovers the hard iron within 1.3σ and the soft iron to 0.03 %; the dot-product alignment recovers the rotation to the accelerometer frame to 0.02° and the inclination to 0.008°; the corrected field direction is within 0.06° over 500 new orientations (5.6° raw). |
+| I | Magnetometer (T10) through `runImuCalibration` and the log path. Adding the magnetometer to the simulated session leaves the accelerometer and gyro results bit-identical. The session's T10 recovers every injected term within 2.9σ (residual soft iron 0.07 %, rotation 0.03°, inclination 0.03°), and the saved `calMag` corrects 500 new orientations to 0.10°. All ten acceptance rows are present with no FAIL. The CSV read back gives the same result to 1e-11. A field magnitude is required (the tool stops without one), and `Mag.Enabled = false` skips T10. Raw LIS3MDL counts with a chip axis map and a reading on every 5th row are read to the LSB, both as empty cells and with their own time column, and calibrate within 1.8σ of the full-rate result. A separate T10 log (another heading and noise draw) recovers the hard iron within 1.6σ and the rotation to 0.10°. `NavCalibrationSource = 'file'` loads the saved magnetometer correction. |
 
 The simulator draws noise from MATLAB's generator, not the Simulink seeds: the data is statistically equivalent to the model's output, not bit-identical. Real logs remain the open item of VAL-01.
 
@@ -563,6 +581,7 @@ One CSV per session (header row), one row per sample. This is the default that `
 | `t` | s | MCU timestamp, monotonic |
 | `ax, ay, az` | m/s² | Accelerometer |
 | `gx, gy, gz` | rad/s | Gyroscope |
+| `mx, my, mz` | T | Magnetometer (optional; T10). Leave a cell empty, or NaN, in rows without a fresh reading |
 | `temp` | °C | BMI088 temperature register (optional) |
 | `label` | text | Position label while static, empty during turns (optional, recommended) |
 
@@ -572,11 +591,11 @@ One CSV per session (header row), one row per sample. This is the default that `
 
 | Option | Use |
 |---|---|
-| `Columns` | Other column names (`Time`, `Acc`, `Gyro`, `Temperature`, `Label`), and `GyroTime` for a separate gyro time base (accelerometer interpolated onto it) |
+| `Columns` | Other column names (`Time`, `Acc`, `Gyro`, `Temperature`, `Label`, `Mag`), `GyroTime` for a separate gyro time base (accelerometer interpolated onto it), and `MagTime` for a separate magnetometer time base (its valid readings interpolated onto the log times) |
 | `TimeUnit` | `'s'`, `'ms'`, `'us'`, `'ns'` |
-| `AccUnit`, `GyroUnit` | `'m/s^2'`/`'g'`/`'counts'`, `'rad/s'`/`'deg/s'`/`'counts'` |
-| `AccRange`, `GyroRange` | BMI088 ranges for counts (3–24 g → 10920–1365 LSB/g; 125–2000 °/s → 262.144–16.384 LSB/(°/s)), or `AccSensitivity`/`GyroSensitivity` directly |
-| `AxisMap`, `AccAxisMap`, `GyroAxisMap` | Signed permutation from chip axes to board/body axes; a left-handed map is warned about |
+| `AccUnit`, `GyroUnit`, `MagUnit` | `'m/s^2'`/`'g'`/`'counts'`, `'rad/s'`/`'deg/s'`/`'counts'`, `'T'`/`'uT'`/`'nT'`/`'gauss'`/`'mgauss'`/`'counts'` |
+| `AccRange`, `GyroRange`, `MagRange` | BMI088 ranges for counts (3–24 g → 10920–1365 LSB/g; 125–2000 °/s → 262.144–16.384 LSB/(°/s)); LIS3MDL (4–16 gauss → 6842–1711 LSB/gauss); or `AccSensitivity`/`GyroSensitivity`/`MagSensitivity` directly |
+| `AxisMap`, `AccAxisMap`, `GyroAxisMap`, `MagAxisMap` | Signed permutation from chip axes to board/body axes; a left-handed map is warned about. `AxisMap` covers the BMI088 only; the magnetometer is a separate chip and has its own `MagAxisMap` |
 | `TimeRange` | Window in seconds from the first sample |
 
 The reader removes duplicate timestamps, rejects backward time steps (unwrap a wrapping counter first), and reports gaps longer than 1.5 samples and the timing jitter. A `.mat` file may hold a variable `log` in the reader's format, or a table with the columns above. Keep the raw counts, or the conversion constants, so the data can be reprocessed.

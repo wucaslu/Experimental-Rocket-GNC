@@ -17,10 +17,15 @@ function [log,truth] = imuCalibrationSimulateLog(Sensor,pinkFilter,options)
 %   TurnTime 4 s, Duration 3600 s, StaticUp [0;0;-1],
 %   Latitude -22 deg, Height 850 m, Heading 0 deg (see imuCalibrationDesign),
 %   Seed 1, Noise {'White','Pink','Brown'}, Temperature 25 degC (constant),
-%   Labels true, Ts Sensor.Acc.Ts.
+%   Labels true, Ts Sensor.Acc.Ts,
+%   MagField [] or the local field in NED [T] (3x1): when given, the
+%   magnetometer Sensor.Mag is simulated in the same positions and turns
+%   (log.Mag, test T10), with its own seed (Seed + 2), so the accelerometer
+%   and gyro data are the same as without it.
 % truth: Sensor, Gravity, Latitude, Up (3xP), Rotation (3x3xP), Label
 %   (1xP), Rate and SpecificForce (3xN true inputs), AccBias / GyroBias (3xN,
-%   Bias + Brown), StaticMask (1xN).
+%   Bias + Brown), StaticMask (1xN); with MagField also MagField (3x1 NED),
+%   MagBody (3xN true field in the fixture frame) and MagBias (3xN).
 % Earth rate is included in the true angular rate. Noise uses MATLAB's
 % generator (imuCalibrationSimulate), statistically equivalent to the blocks.
 if nargin<3
@@ -34,6 +39,10 @@ seed = opt(options,'Seed',1);
 Ts = opt(options,'Ts',Sensor.Acc.Ts);
 g = imuLocalGravity(latitude,height);
 earthNED = imuEarthRate(latitude);
+fieldNED = opt(options,'MagField',[]);
+fieldNED = fieldNED(:);
+assert(isempty(fieldNED) || numel(fieldNED)==3,'imuCalibrationSimulateLog:MagField', ...
+    'MagField must be a 3x1 NED field [T].');
 
 switch mode
     case 'tumble'
@@ -50,9 +59,9 @@ switch mode
         rotations = D.Rotation(:,:,order);
         up = D.Up(:,order);
         labels = string(D.Label(order));
-        [w,f,staticMask,positionIndex] = tumble(rotations, ...
+        [w,f,staticMask,positionIndex,bBody] = tumble(rotations, ...
             opt(options,'InitialDwell',120),opt(options,'Dwell',30), ...
-            opt(options,'TurnTime',4),Ts,g,earthNED);
+            opt(options,'TurnTime',4),Ts,g,earthNED,fieldNED);
     case 'static'
         upStatic = opt(options,'StaticUp',[0;0;-1]);
         D = imuCalibrationDesign('custom',struct('Up',upStatic(:),'Heading',heading));
@@ -65,6 +74,10 @@ switch mode
         f = (C.'*[0; 0; -g]).*ones(1,n);
         staticMask = true(1,n);
         positionIndex = ones(1,n);
+        bBody = [];
+        if ~isempty(fieldNED)
+            bBody = (C.'*fieldNED).*ones(1,n);
+        end
     otherwise
         error('imuCalibrationSimulateLog:Mode','Unknown mode ''%s''.',mode);
 end
@@ -85,15 +98,29 @@ if abs(Ts - Sensor.Acc.Ts) > 1e-12
     XG.Noise.Brown.Variance = XG.Noise.Brown.Sigma.^2*Ts;
 end
 [yAcc,truthAcc] = imuCalibrationSimulate(XA,f,simulation);
+magSimulation = simulation;
 simulation.Seed = seed + 1;
 simulation.SpecificForce = f;
 [yGyro,truthGyro] = imuCalibrationSimulate(XG,w,simulation);
+yMag = [];
+if ~isempty(fieldNED)
+    XM = Sensor.Mag;
+    if abs(Ts - XM.Ts) > 1e-12
+        % White noise is an RMS per sample (sensorSettings.m); the random walk
+        % keeps its density.
+        XM.Noise.Brown.Variance = XM.Noise.Brown.Sigma.^2*Ts;
+    end
+    XM.Ts = Ts;
+    magSimulation.Seed = seed + 2;
+    [yMag,truthMag] = imuCalibrationSimulate(XM,bBody,magSimulation);
+end
 
 N = size(w,2);
 log.Time = (0:N-1)*Ts;
 log.Acc = yAcc;
 log.Gyro = yGyro;
 log.Temperature = opt(options,'Temperature',25)*ones(1,N);
+log.Mag = yMag;
 log.Label = [];
 if opt(options,'Labels',true)
     log.Label = strings(1,N);
@@ -115,15 +142,25 @@ truth.SpecificForce = f;
 truth.AccBias = truthAcc.Bias;
 truth.GyroBias = truthGyro.Bias;
 truth.StaticMask = staticMask;
+if ~isempty(fieldNED)
+    truth.MagField = fieldNED;
+    truth.MagBody = bBody;
+    truth.MagBias = truthMag.Bias;
+end
 end
 
-function [w,f,staticMask,positionIndex] = tumble(rotations,initialDwell,dwell,turnTime,Ts,g,earthNED)
+function [w,f,staticMask,positionIndex,bBody] = tumble(rotations,initialDwell,dwell,turnTime,Ts,g,earthNED,fieldNED)
 P = size(rotations,3);
 nTurn = round(turnTime/Ts);
 nStatic = round([initialDwell dwell*ones(1,P-1)]/Ts);
 N = sum(nStatic) + (P-1)*nTurn;
 w = zeros(3,N);
 f = zeros(3,N);
+withField = ~isempty(fieldNED);
+bBody = [];
+if withField
+    bBody = zeros(3,N);
+end
 staticMask = false(1,N);
 positionIndex = zeros(1,N);
 k = 0;
@@ -132,6 +169,9 @@ for p = 1:P
     index = k + (1:nStatic(p));
     w(:,index) = (C.'*earthNED).*ones(1,nStatic(p));
     f(:,index) = (C.'*[0; 0; -g]).*ones(1,nStatic(p));
+    if withField
+        bBody(:,index) = (C.'*fieldNED).*ones(1,nStatic(p));
+    end
     staticMask(index) = true;
     positionIndex(index) = p;
     k = k + nStatic(p);
@@ -148,6 +188,9 @@ for p = 1:P
             Ct = C*expSO3(a*theta);
             w(:,k+i) = a*thetaDot + Ct.'*earthNED;
             f(:,k+i) = Ct.'*[0; 0; -g];
+            if withField
+                bBody(:,k+i) = Ct.'*fieldNED;
+            end
         end
         k = k + nTurn;
     end

@@ -39,7 +39,10 @@ function cal = imuMagCalibrate(yMean,options)
 % cal fields: Bias (3x1, T), K (3x3), L (3x3, step 1), Alignment (3x3, R;
 %   identity without Up), Aligned (logical), DipDot (c), Inclination (rad),
 %   FieldMagnitude (T), Frame, CovarianceBias (3x3), Std.Bias (3x1, T),
-%   Std.Alignment (3x1, rad, rotation vector), Std.DipDot, Residual (1xP,
+%   Std.Alignment (3x1, rad, rotation vector), Std.DipDot, Std.Inclination
+%   (rad), CovarianceK (9x9, vec(K) column-major, from the step-1 shape and
+%   the step-2 rotation taken as independent; for imuCalibrationDecompose),
+%   Residual (1xP,
 %   field-magnitude residual, T), RmsResidual (T), DipResidual (1xP, rad,
 %   angle residual of step 2), Dof, ChiSquarePerDof, Iterations, Converged.
 if nargin<2
@@ -102,6 +105,9 @@ cal.Converged = info.Converged;
 
 % ---- Step 2: alignment to the accelerometer frame (dot-product invariant)
 R = eye(3);
+R0 = eye(3);
+qRotation = zeros(3,1);
+covRotation = zeros(3);
 c = NaN;
 cal.Std.Alignment = NaN(3,1);
 cal.Std.DipDot = NaN;
@@ -137,6 +143,8 @@ if isfield(options,'Up') && ~isempty(options.Up)
     cov2 = info2.Covariance*info2.Cost/max(dof2,1);
     cal.Std.Alignment = sqrt(diag(cov2(1:3,1:3)));
     cal.Std.DipDot = sqrt(cov2(4,4));
+    qRotation = q(1:3);
+    covRotation = cov2(1:3,1:3);
     cosine = sum(u.*(R*h),1);
     cal.DipResidual = acos(min(1,max(-1,cosine))) - acos(min(1,max(-1,c)));
     cal.Aligned = true;
@@ -145,7 +153,26 @@ end
 cal.Alignment = R;
 cal.DipDot = c;
 cal.Inclination = asin(min(1,max(-1,-c)));
+cal.Std.Inclination = cal.Std.DipDot/max(cos(cal.Inclination),eps);
 cal.K = inv(R*L);
+% Covariance of vec(K): numerical Jacobian of K = inv(R0*exp(q)*L) over the
+% six L entries (step 1) and the rotation vector q (step 2, when aligned).
+theta = [L(lowerIndex).'; qRotation];
+Kof = @(th) inv(R0*calExpSO3(th(7:9))*lowerMatrix(th(1:6),lowerIndex));
+J = zeros(9,9);
+step = 1e-7;
+for j = 1:9
+    d = zeros(9,1);
+    d(j) = step;
+    J(:,j) = (reshape(Kof(theta + d),9,1) - reshape(Kof(theta - d),9,1))/(2*step);
+end
+covarianceTheta = blkdiag(covariance(4:9,4:9),covRotation);
+cal.CovarianceK = J*covarianceTheta*J.';
+end
+
+function L = lowerMatrix(values,lowerIndex)
+L = zeros(3);
+L(lowerIndex) = values;
 end
 
 function [r,J] = radialResidual(x,y,Bref,w,lowerIndex)

@@ -113,6 +113,16 @@ MEKF.gyro_rate_noise_k = 0;         % [-], set from the sensor profile by rocket
 % (SEN-16). false restores the end-point rule.
 MEKF.gyro_trapezoid_enabled = true;
 
+% Order of the covariance transition (review item NAV-13). Phi is the Taylor
+% series of expm(F*dt) up to (F*dt)^phi_order/phi_order!. 1 is I + F*dt.
+% 2 adds (F*dt)^2/2, which brings in the position<-attitude block
+% -0.5*C_nb*skew(f)*dt^2, the position<-accelerometer-bias block
+% -0.5*C_nb*dt^2 and the rotation terms of the attitude and velocity rows.
+% The process noise Qd stays first order. Positive integer.
+MEKF.phi_order = 1;
+assert(MEKF.phi_order >= 1 && MEKF.phi_order == round(MEKF.phi_order), ...
+    'MEKFSettings:PhiOrder','MEKF.phi_order must be a positive integer.');
+
 % Thrust-scaled accelerometer process noise (review items NAV-22/NAV-08).
 % When true, the accelerometer diffusion becomes
 %   sigma_a^2 + ((k*|f|)^2 + (c*|f|^2)^2)*tau,

@@ -5,7 +5,8 @@ function report = checkNavigation(outputDirectory)
 % NavigationRocketPlant into a temporary folder and checks:
 %   C  conventions (quaternion, Hamilton product, LLA/NED round trips, geoid);
 %   J  measurement and reset Jacobians against finite differences;
-%   P  the covariance transition of the code against finite differences;
+%   P  the covariance transition of the code against finite differences,
+%      including the Taylor order MEKF.phi_order (NAV-13);
 %   S  strapdown accuracy against a high-accuracy integration (information);
 %   T  trapezoidal attitude step and its rate memory (NAV-07 follow-up);
 %   G  onboard gravity against the truth plant's WGS-84 law (NAV-14/23);
@@ -487,15 +488,11 @@ S.gyro_gsens_compensation = false;    % ideal gyro inputs: no g-sensitivity
 S.acc_force_noise_enabled = false;    % Phi is read from P after one step
 S.gyro_rate_noise_enabled = false;
 S.baro_scale_enabled = false;
+S.phi_order = 1;                      % P1/P2: the first-order transition
 dt = 0.02; gyro = [0.2; -0.1; 3]; bg = [1e-3; -2e-3; 5e-4];
 args = @(qq,vv,ppp,bgg,baa,P) {dt,gyro,acc,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...
     qq,vv,ppp,bgg,baa,P,false,false,false,10,-1,false,false,S,[0;0],GNSSConfig,[1;-1],zeros(4,1)};
-PhiCode = zeros(15);
-for i=1:15
-    P = zeros(16); P(i,i) = 1e-6; a = args(q,v,pp,bg,ba,P);
-    [~,~,~,~,~,Po] = feval(fn.mekf,a{:});
-    PhiCode(:,i) = Po(1:15,i)/sqrt(Po(i,i)*1e-6);
-end
+PhiCode = mekfTransition(fn.mekf,args,q,v,pp,bg,ba);
 a = args(q,v,pp,bg,ba,zeros(16)); [qn,vn,pnn] = feval(fn.mekf,a{:});
 PhiFd = zeros(15); hh = 1e-6;
 for i=1:15
@@ -510,7 +507,29 @@ add('P1','Phi velocity<-attitude at boost (|f| = 150, |w| = 3): code vs FD (rel)
     '< 10% (first-order Phi, NAV-13)',velAtt<0.10,'regression guard');
 add('P2','Phi position<-attitude: code vs FD (abs) [m/rad]', ...
     norm(PhiCode(7:9,1:3)-PhiFd(7:9,1:3)),norm(PhiFd(7:9,1:3)),'info',[], ...
-    '0.5 C skew(f) dt^2 omitted (NAV-13)');
+    '0.5 C skew(f) dt^2 omitted at phi_order 1 (NAV-13)');
+% P3: MEKF.phi_order (NAV-13). The same boost step with the Taylor series of
+% expm(F*dt) to orders 1-3; relative error of three blocks against the finite
+% differences of the code's own propagation. Order 2 must improve each block.
+phiBlocks = {'velocity<-attitude',4:6,1:3; 'position<-attitude',7:9,1:3; ...
+    'position<-accelerometer bias',7:9,13:15};
+orderError = zeros(size(phiBlocks,1),3);
+for order = 1:3
+    SO = S; SO.phi_order = order;
+    argsOrder = @(qq,vv,ppp,bgg,baa,P) {dt,gyro,acc,85000,[1;0;0],LLA0(3),zeros(3,1), ...
+        zeros(8,1),[1;0;0],qq,vv,ppp,bgg,baa,P,false,false,false,10,-1,false,false,SO, ...
+        [0;0],GNSSConfig,[1;-1],zeros(4,1)};
+    PhiOrder = mekfTransition(fn.mekf,argsOrder,q,v,pp,bg,ba);
+    for ib = 1:size(phiBlocks,1)
+        rr = phiBlocks{ib,2}; cc = phiBlocks{ib,3};
+        orderError(ib,order) = norm(PhiOrder(rr,cc)-PhiFd(rr,cc))/norm(PhiFd(rr,cc));
+    end
+end
+for ib = 1:size(phiBlocks,1)
+    add('P3',sprintf('Phi %s vs FD (rel), phi_order 1 / 2 / 3',phiBlocks{ib,1}),orderError(ib,:), ...
+        NaN,'order 2 < order 1',orderError(ib,2) < orderError(ib,1),'MEKF.phi_order');
+end
+add('P4','Default MEKF.phi_order',MEKF.phi_order,1,'== 1',MEKF.phi_order==1,'mekfSettings');
 
 %% S. Strapdown accuracy (noise-free point samples, information)
 cases = {'constant rate and force (boost)',@(t)[0.3;-0.2;4],@(t)[0.5;-0.3;150]; ...
@@ -866,6 +885,17 @@ a = {1e-6,zeros(3,1),accBody,85000,magBody,h0,zeros(3,1),zeros(8,1),magRef, ...
     qIn,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),P,true,false,false,10,-1, ...
     false,false,S,[0;0],GNSSConfig,[1;-1],zeros(4,1)};
 qOut = feval(mekfName,a{:});
+end
+
+function PhiCode = mekfTransition(mekfName,args,q,v,p,bg,ba)
+% Columns 1-15 of the code's transition matrix, read from one step of the
+% covariance with a single nonzero diagonal entry (no process noise).
+PhiCode = zeros(15);
+for i=1:15
+    P = zeros(16); P(i,i) = 1e-6; a = args(q,v,p,bg,ba,P);
+    [~,~,~,~,~,Po] = feval(mekfName,a{:});
+    PhiCode(:,i) = Po(1:15,i)/sqrt(Po(i,i)*1e-6);
+end
 end
 
 function [qOut,magDiag] = mekfMagDiag(mekfName,qIn,magBody,magRef,accBody,h0,S,headingOnly,GNSSConfig)

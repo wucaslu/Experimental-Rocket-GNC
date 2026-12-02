@@ -90,7 +90,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | NAV-10 | Medium | Defect (dead code) | Accelerometer-tilt update can never execute (its two gates now come from the Launch Detector output; still identical) — **fixed 2026-12-01: branch and `use_acc_tilt` input removed**; the accelerometer is used for attitude only on the pad (your decision); flights bit-identical; the pad phase keeps ending at the 1.5 g launch threshold (1.1 g tested in Monte Carlo, not adopted) | Navigation |
 | NAV-11 | Medium | Tuning | Baro NIS 0.035: pressure variance overstated ≈30× — **retuned 2026-12-01** (5/8 Pa, neutral); NIS is not a valid check for this slow noise | Navigation |
 | NAV-12 | Low | Consistency | GNSS correlated errors fused as white; position NEES/3 ≈ 6 in coast — **fixed 2026-12-01** (`MEKF.gnss_correlated_enabled`, 3 s window): vertical NEES 5.2 → 1.05–1.16 | Navigation |
-| NAV-13 | Low | Approx | First-order Phi and strapdown (end-of-interval DCM, no coning/sculling) — **2026-12-01: the end-of-step rate leaves several degrees of roll error during the spin-up (NAV-07 study); a trapezoidal step was prototyped, not adopted** — **trapezoidal attitude step adopted 2026-12-02** (NAV-07 follow-up, your decision); second-order Phi and coning/sculling open | Navigation |
+| NAV-13 | Low | Approx | First-order Phi and strapdown (end-of-interval DCM, no coning/sculling) — **2026-12-01: the end-of-step rate leaves several degrees of roll error during the spin-up (NAV-07 study); a trapezoidal step was prototyped, not adopted** — **trapezoidal attitude step adopted 2026-12-02** (NAV-07 follow-up, your decision); second-order Phi and coning/sculling open — **2026-12-02: transition order is a setting** (`MEKF.phi_order`, default 1, bit-identical); order 2 measured: burnout attitude −20 to −24 %, coast attitude RMS −5 to −15 %, consistency unchanged; **default kept at 1 (your decision 2026-12-02)**; coning/sculling open | Navigation |
 | NAV-14 | Low | Approx | Constant g0 (0.0153 m/s² off) and no Coriolis/Earth rate in the filter — **gravity fixed 2026-12-01** (WGS-84 at the estimated height); Coriolis/Earth rate open | Navigation |
 | NAV-15 | Low | Approx | Gyro bias frozen in flight (≈1.5 °/s error at landing with current random walk) — **closed 2026-12-01**: resolved by SEN-02; the residual is g-sensitivity (NAV-30) | Navigation / Sensors |
 | NAV-16 | Low | Gap | No touchdown or stationary re-detection after landing | Navigation |
@@ -771,6 +771,25 @@ Added 2026-11-30 at your request. These are missing modeling effects, not defect
 - *Checks:* `checkNavigation` 60 PASS, 0 FAIL, 13 INFO (from 52/0/13). New group F: F1 a 5° residual is accepted and the reported NIS equals r'S⁻¹r (relative difference 0); F2 a 60° residual (NIS 302) is rejected and leaves the attitude; F3 \|B\| 15 % high rejected, 5 % accepted, ratio reported; F4 the magnitude check in heading-only mode; F5 disabled, the same samples are fused (42.7°); F6 the GNSS gate accepts a fix 5 m off and rejects one 50 m off from a 10 m prior; F7 the defaults (16.27 = χ² 3 dof 99.9 %, 16.266) and the log wiring. `checkNavigationMonteCarlo` (new G1 rows: rejected magnetometer, GNSS and barometer updates in flight must be 0): stressed + calibrated 28 PASS, 0 FAIL, 28 INFO; stressed + `'simulated'` 14 PASS, 0 FAIL, 14 INFO; every G1 = 0 and R1 worst deviation 0 against all three baselines, so nominal flights are bit-identical and the baselines stand.
 - *Open:* slowly varying magnetometer interference of a few µT is absorbed as attitude error without detection; skipping the magnetometer during known events (options 2/3) once T11 shows which matter; sensor dropout and validity flags (SEN-10); a Navigation health output for Control (CTL-12).
 
+**NAV-13 (2026-12-02): order of the covariance transition as a setting.** NavigationRocketPlant after it: SHA-256 `5810aef3bcff93c8e33b0fabecc0b86196ef64d8801dd9979ff5d995816eee7e`.
+- *Block:* `Phi` is the Taylor series of expm(F·dt) up to `MEKF.phi_order` terms (a loop over k = 2…order adding (F·dt)^k/k!). Order 1 is the former I + F·dt; order 2 adds (F·dt)²/2, which brings in the position←attitude block −½·C_nb·skew(f)·dt², the position←accelerometer-bias block −½·C_nb·dt² and the rotation terms of the attitude and velocity rows. Qd stays first order. Edit by script (`edit_nav13.m`): only the MEKF code changed (29 code blocks compared, no block added, no dialog parameter changed).
+- *Settings:* `mekfSettings.m`: `phi_order = 1` (default, the former transition), asserted to be a positive integer. The legacy `Navigation.slx` does not read it.
+- *Checks:* `checkNavigation` 64 PASS, 0 FAIL, 13 INFO (from 60/0/13). P1/P2 now set order 1 explicitly; new P3 compares orders 1 / 2 / 3 on the boost step of P1 (|f| = 150 m/s², |ω| = 3 rad/s, dt = 0.02 s) against finite differences of the code's own propagation: velocity←attitude 6.0 / 3.0 / 3.0 %, position←attitude 100 / 6.0 / 4.0 %, position←accelerometer bias 100 / 0.011 / 0.011 % (the remaining 3 % comes from the nonlinear strapdown, not the series); P4 records the default. `checkNavigationMonteCarlo` at the default: stressed + calibrated 28 PASS, 0 FAIL, 28 INFO; stressed + `'simulated'` 14 PASS, 0 FAIL, 14 INFO; R1 worst deviation 0 against all three baselines (bit-identical).
+- *Order 2 by Monte Carlo* (scratch `mc_att.m` with `phi_order = 2`, the same 10 draws per configuration; means, order 1 → order 2):
+
+  | Metric | `stressed` | `calibrated` | `stressed` + `'simulated'` |
+  |---|---|---|---|
+  | Burnout attitude | 4.41° → 3.54° | 0.69° → 0.54° | 0.46° → 0.34° (worst run 0.66° → 0.83°) |
+  | Coast attitude RMS | 4.68° → 4.44° | 0.92° → 0.77° | 0.90° → 0.77° |
+  | Apogee attitude | 3.19° → 3.28° | 0.616° → 0.625° | 0.621° → 0.623° |
+  | Coast velocity RMS | 0.66 → 0.62 m/s | 0.35 → 0.33 m/s | 0.33 → 0.32 m/s |
+  | Attitude NEES/3, boost / coast | 1.28 / 1.29 → 1.28 / 1.30 | 0.138 / 0.092 → 0.141 / 0.092 | 0.044 / 0.041 → 0.045 / 0.041 |
+  | Coast velocity NEES/3 | 0.145 → 0.141 | 0.080 → 0.077 | 0.077 → 0.075 |
+
+  Position, vertical position, boost velocity, apogee altitude (RMS 1.92 / 1.87 / 1.85 m), GNSS and barometer NIS and pad-end attitude change by less than 1.2 %. Consistency is unchanged; the gain is in the boost-to-coast attitude, where the rates and the specific force are large.
+- *Cost of order 2:* one dense 16×16 product per step (4,096 multiply-adds; one in-flight step has about 37,000 by count, so ≈ 11 %). Compiled C on the development PC (MEX of the block code, 25 interleaved rounds of 4,000 steps): 36.96 → 37.51 µs per step, median paired difference +0.6 µs (interquartile range −0.8 to +1.3 µs, within noise); Simulink run time not measurably different. On the target the cost depends on float32 vs software double (NAV-26). F has 30 and F² 51 nonzero entries: hand-coding the second-order blocks would take about 100 operations instead of 4,096 (scratch `time_phi.m`, `time_mex2.m`).
+- *Options (for your decision):* (1) keep the default at 1; (2) set the default to 2 and rewrite the three baselines. Coning and sculling corrections remain separate open items. **Your decision (2026-12-02): option 1, default 1**; order 2 stays available through `MEKF.phi_order`; baselines unchanged.
+
 Evidence comes from isolated checks of the model's embedded filter code (`nav_isolated.m`) and one full-flight whole-model run (`nav_fullsim.m`: default IREC configuration, fixed seeds, a single noise realization). Statistical conclusions from one realization are indicative, not proof.
 
 ### NAV-07 (High): attitude estimate inaccurate and overconfident
@@ -840,6 +859,7 @@ Evidence comes from isolated checks of the model's embedded filter code (`nav_is
 - **Proposed action:** second-order Phi or Van Loan; midpoint/trapezoidal rotation; coning/sculling with increment sensors (SEN-16).
 - **State (2026-12-01):** unchanged (`Phi = eye(16) + F*dt`, no position←attitude or position←accelerometer-bias block, end-of-interval rotation). `checkNavigation` P1 guards the velocity←attitude error at < 10 % (currently 6.0 %).
 - **State (2026-12-02):** the attitude step is trapezoidal (`MEKF.gyro_trapezoid_enabled`, NAV-07 follow-up; `checkNavigation` T1–T6). Still open: second-order Phi, the position←attitude and position←accelerometer-bias blocks, the coning correction (1/12)(ω_prev × ω)dt² and sculling (T4: 0.0064° after 4 s of 2 Hz coning).
+- **State (2026-12-02, later):** the transition order is `MEKF.phi_order` (Taylor series of expm(F·dt); order 2 includes the position←attitude and position←accelerometer-bias blocks; `checkNavigation` P3/P4). Default 1 (your decision 2026-12-02; block "NAV-13 (2026-12-02)" at the top of this section). Still open: Van Loan Qd, the coning correction and sculling.
 
 ### NAV-14 (Low): simplified gravity and Earth rotation
 
@@ -1266,6 +1286,7 @@ Requested after the integration review. These are not repeats of the items above
 | Magnetic field / `NEU to LLA` absolute accuracy | needs a requirement | 0.58%, 0.33° / up to 5.65 m |
 
 13. **Navigation fault detection (NAV-24).** Options of the 2026-12-02 study (section B3): (1) gates now (magnetometer NIS gate + field-magnitude check, GNSS gate, barometer unchanged, bench interference survey added to the procedure); (2) gates plus an input that skips the magnetometer during known events (servo, pyro); (3) that input only; (4) record and defer. **Decided 2026-12-02 (your decision): option 1**, implemented the same day. Measured and not recommended: accepting after a rejection timeout with covariance rescaling, and soft gating (R scaled by NIS). Open: options 2/3 after the T11 survey.
+14. **Default transition order (NAV-13).** (1) keep `MEKF.phi_order` = 1; (2) set 2 and rewrite the three Monte Carlo baselines (section B3, block "NAV-13 (2026-12-02)"). ~~Pending~~ **Decided 2026-12-02 (your decision): option 1, keep 1.**
 
 ## E. Evidence and reproduction
 
@@ -1334,6 +1355,8 @@ The evidence currently lives in a temporary scratchpad and may be deleted:
 - Fault matrix: `run_faults.m`, `run_faults2.m` → `faults\*.mat` (logs `faults_A.txt` … `faults_D.txt`), `ana_faults.m` → `ana_faults_cal.txt`, `ana_faults_mag.txt`; `dig24.m` (time series of selected cases).
 - GNSS dynamics-limit scenario: `run_dyn.m` → `dyn_stressed.mat`, `dyn_calibrated.mat` (logs `dyn_*.txt`).
 - Repository edit: `edit_nav24.m` (MEKF code before/after `mekf_before_nav24.m`, `mekf_after_nav24.m`), `cmp_models.m` (chart code, blocks and parameters against the committed model); `checknav.txt` (`checkNavigation`); `mc_none.txt`, `mc_sim.txt` and `mc_none\`, `mc_sim\` (`checkNavigationMonteCarlo` against the baselines).
+
+**NAV-13 transition order (2026-12-02).** Tracked: the MEKF block, `settings/mekfSettings.m`, `tests/checkNavigation.m` P3/P4. Scratch (temporary) `C:\Users\wujia\AppData\Local\Temp\claude\ef3eaf5a5464b4c7\e5962196-a56c-401e-a7c1-e0519fee8214\scratchpad\nav13`: `edit_nav13.m` (MEKF code before/after `mekf_before_nav13.m`, `mekf_after_nav13.m`), `cmp_models.m`; `checknav.txt`; `run_o2.m` → `o2_stressed.mat`, `o2_calibrated.mat`, `o2_stressedsim.mat` (harness `..\nav07r\mc_att.m`, log `o2.txt`), `cmp_o2.m` → `cmp_o2.txt`; `mc_none.txt`, `mc_sim.txt` and `mc_none\`, `mc_sim\` (order 1 against the baselines).
 
 **NAV-17 (2026-12-01).** Tracked: `Navigation/tests/checkNavigationMonteCarlo.m` and `Navigation/tests/baselines/navigation-montecarlo-{stressed,calibrated}.json`; it supersedes the scratch harnesses `mc_nees.m` and `mc_padend.m` for regression. Verification logs (temporary): `...\scratchpad\nav17\` (`smoke.txt`, `base_*.txt`, `cmp_*.txt`).
 

@@ -240,7 +240,7 @@ matlab -batch "cd('Navigation'); addpath('tests'); report = checkNavigation();"
 
 | Check | Covers | Approx. runtime |
 |---|---|---|
-| `checkNavigation` | The embedded MEKF and helpers extracted from the model: conventions, Jacobians against finite differences, covariance transition, gravity and magnetic references, gyro g-sensitivity, thrust-scaled noise, GNSS inflation, launch detection and alignment, calibration correction, barometric scale | 1–2 min |
+| `checkNavigation` | The embedded MEKF and helpers extracted from the model: conventions, Jacobians against finite differences, covariance transition, trapezoidal attitude step, gravity and magnetic references, gyro g-sensitivity, thrust-scaled noise, GNSS inflation, launch detection and alignment, calibration correction, barometric scale | 1–2 min |
 | `checkNavigationMonteCarlo` | Statistical consistency (mean NEES per degree of freedom by flight phase), launch detection, and regression against the JSON baselines in `tests/baselines/`. Options: `Profiles`, `Runs`, `Calibration`, `UpdateBaseline` | 15–20 min for 10 runs on both profiles |
 | `checkSensors` | The Sensors subsystem in a temporary harness: error law, saturation, quantization, noise statistics, GNSS faults | about 1 min |
 | `checkImuCalibration` | Recovery of injected errors by the calibration tools, including the real-data input paths | about 70 s |

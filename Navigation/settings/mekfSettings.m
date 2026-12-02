@@ -17,7 +17,21 @@
 % 4.84 deg, attitude NEES/3 0.9 -> 1.3. Lower values degrade the boost: the
 % end-of-step strapdown leaves several degrees of roll error during the
 % spin-up (NAV-13), which the magnetometer must still absorb.
+% sigma_g is the value for uncalibrated sensors. With the trapezoidal step
+% (gyro_trapezoid_enabled, below), calibrated sensors (the 'calibrated'
+% profile or any onboard calibration, NAV-18) take sigma_g_calibrated, set by
+% rocketPlantMain.m (review item NAV-07 follow-up, 2026-12-02; 10-run Monte
+% Carlo): apogee attitude 1.61 -> 0.62 deg (calibrated profile) and 1.78 ->
+% 0.62 deg (stressed + simulated calibration), coast attitude RMS 1.55 -> 0.92
+% and 1.63 -> 0.90 deg; position, velocity and apogee altitude unchanged. 0.02
+% with sigma_mag from the magnetometer budget (0.0106) made the attitude NEES
+% consistent (NEES/3 0.6-0.9) but cost accuracy (apogee 1.2 deg, worst run
+% 3.9-4.4 deg); review decision 2026-12-02: 0.05. The attitude covariance stays pessimistic (NEES/3
+% about 0.04-0.1): sigma_g and sigma_mag are margins for correlated errors
+% the filter does not model. Uncalibrated (stressed) sensors keep 0.1:
+% trapezoidal step alone gives apogee 3.45 -> 3.19 deg, NEES/3 1.28/1.29.
 MEKF.sigma_g  = 1.0e-1;
+MEKF.sigma_g_calibrated = 5.0e-2;
 % sigma_a = 0.3 since NAV-12 (2026-12-01). With the thrust-scaled term (below)
 % it no longer covers the boost, and with the correlated GNSS inflation it no
 % longer has to absorb the GNSS slow error. 10-run Monte Carlo (both
@@ -70,6 +84,20 @@ MEKF.gyro_gsens_matrix = zeros(3);  % [rad/s per m/s^2], set by rocketPlantMain.
 MEKF.gyro_rate_noise_enabled = true;
 MEKF.gyro_rate_noise_tau = 1.0;     % [s]
 MEKF.gyro_rate_noise_k = 0;         % [-], set from the sensor profile by rocketPlantMain.m
+
+% Trapezoidal attitude step (review item NAV-07 follow-up, 2026-12-02). The
+% strapdown rotates the attitude by the integral of the body rate over each
+% step. The gyro sample is the rate at the end of the step, so the end-point
+% rule omega_k*dt over-rotates by dt^2/2 times the angular acceleration: in
+% total dt/2 times the rate change of a spin-up (about 5.7 deg of roll for
+% the IREC 0 -> 577 deg/s burn, mostly about the magnetic-field direction,
+% which the magnetometer cannot see). When true, the step uses the mean of
+% the previous and current corrected rates (exact for a linearly varying
+% rate); the previous rate is explicit memory (Gyro_Rate_State Unit Delay).
+% This assumes near-instantaneous gyro samples, as in the plant; with a
+% sensor filter group delay close to dt/2 the end-point rule is the right one
+% (SEN-16). false restores the end-point rule.
+MEKF.gyro_trapezoid_enabled = true;
 
 % Thrust-scaled accelerometer process noise (review items NAV-22/NAV-08).
 % When true, the accelerometer diffusion becomes

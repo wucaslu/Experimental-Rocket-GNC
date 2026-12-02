@@ -127,6 +127,13 @@ MEKF.acc_force_noise_nl = Sensor.Acc.NonLinearity/Sensor.Acc.UpperLim;
 % Carlo keeps this nominal value.
 MEKF.gyro_rate_noise_k = sqrt(max(abs(mekfGyroError.ScaleFactor))^2 + ...
     max(abs(mekfGyroError.NonOrthogonality))^2);
+% Gyro process noise by calibration state (review item NAV-07 follow-up):
+% calibrated sensors (the 'calibrated' profile or an onboard calibration) take
+% MEKF.sigma_g_calibrated; uncalibrated sensors keep MEKF.sigma_g. The values
+% and their Monte Carlo evidence are in mekfSettings.m.
+if strcmp(Sensor.ErrorProfile,'calibrated') || NavCalibration.Enabled
+    MEKF.sigma_g = MEKF.sigma_g_calibrated;
+end
 % Correlated GNSS error inflation (review item NAV-12): the correlated share
 % of the receiver's variance per NED axis and the N-fix averaging factor.
 gnssCorrelatedVariance = GNSSConfig.Correlated.Sigma.^2;

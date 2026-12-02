@@ -7,6 +7,7 @@ function report = checkNavigation(outputDirectory)
 %   J  measurement and reset Jacobians against finite differences;
 %   P  the covariance transition of the code against finite differences;
 %   S  strapdown accuracy against a high-accuracy integration (information);
+%   T  trapezoidal attitude step and its rate memory (NAV-07 follow-up);
 %   G  onboard gravity against the truth plant's WGS-84 law (NAV-14/23);
 %   R  onboard magnetic and barometric reference models against truth;
 %   M  magnetometer update modes (NAV-32);
@@ -95,6 +96,21 @@ for k = 1:size(feeds,1)
     port = chartK.find('-isa','Stateflow.Data','Scope','Input','Name',feeds{k,2}).Port;
     ph = get_param(feeds{k,1},'PortHandles');
     feedSource{k} = get_param(get_param(get_param(ph.Inport(port),'Line'),'SrcBlockHandle'),'Name');
+end
+% Trapezoidal attitude step (NAV-07 follow-up): the previous corrected rate is
+% explicit memory, MEKF output gyro_rate_out -> Gyro_Rate_State -> gyro_rate_in.
+rateIn = mekfChart.find('-isa','Stateflow.Data','Scope','Input','Name','gyro_rate_in');
+rateOut = mekfChart.find('-isa','Stateflow.Data','Scope','Output','Name','gyro_rate_out');
+rateMemoryOk = false; rateMemoryInfo = 'gyro_rate_in/gyro_rate_out not found';
+if numel(rateIn)==1 && numel(rateOut)==1
+    phM = get_param(mekfBlock,'PortHandles');
+    memorySource = get_param(get_param(phM.Inport(rateIn.Port),'Line'),'SrcBlockHandle');
+    memoryTarget = get_param(get_param(phM.Outport(rateOut.Port),'Line'),'DstBlockHandle');
+    rateMemoryOk = isscalar(memoryTarget) && memorySource == memoryTarget && ...
+        strcmp(get_param(memorySource,'BlockType'),'UnitDelay') && ...
+        strcmp(get_param(memorySource,'InitialCondition'),'zeros(4,1)');
+    rateMemoryInfo = sprintf('input %d <- %s (IC %s) <- output %d',rateIn.Port, ...
+        get_param(memorySource,'Name'),get_param(memorySource,'InitialCondition'),rateOut.Port);
 end
 if ~modelWasLoaded, close_system(modelName,0); end
 addpath(workFolder);
@@ -209,7 +225,7 @@ for j=1:2
     for k=1:100
         a = {0.02,G*fBoost,fBoost,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...
             qe,ve,pe,zeros(3,1),zeros(3,1),zeros(16),false,false,false,10,-1, ...
-            false,false,SK,[0;0],GNSSConfig,[1;-1]};
+            false,false,SK,[0;0],GNSSConfig,[1;-1],zeros(4,1)};
         [qe,ve,pe] = feval(fn.mekf,a{:});
     end
     drift(j) = rad2deg(norm(navRotation(qTrue,qe)));
@@ -237,7 +253,7 @@ for j=1:2
     SQ.acc_force_noise_enabled = j==1;
     a = {0.02,zeros(3,1),fBoost,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...
         qTrue,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),zeros(16),false,false,false, ...
-        10,-1,false,false,SQ,[0;0],GNSSConfig,[1;-1]};
+        10,-1,false,false,SQ,[0;0],GNSSConfig,[1;-1],zeros(4,1)};
     [~,~,~,~,~,Pq] = feval(fn.mekf,a{:});
     Pv = Pq(4:6,4:6)/0.02;
     velocityDiffusion(j) = trace(Pv)/3;
@@ -270,7 +286,7 @@ for j=1:2
     SY.gyro_rate_noise_enabled = j==1;
     a = {0.02,wRoll,fBoost,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...
         qTrue,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),zeros(16),false,false,false, ...
-        10,-1,false,false,SY,[0;0],GNSSConfig,[1;-1]};
+        10,-1,false,false,SY,[0;0],GNSSConfig,[1;-1],zeros(4,1)};
     [~,~,~,~,~,Py] = feval(fn.mekf,a{:});
     Pa = Py(1:3,1:3)/0.02;
     attitudeDiffusion(j) = trace(Pa)/3;
@@ -311,7 +327,7 @@ for j=1:2
     P = zeros(16); P(7:9,7:9) = priorVariance*eye(3);
     a = {1e-6,zeros(3,1),-quatToDcm(qTrue).'*gravityVector,85000,[1;0;0],LLA0(3), ...
         [1;1;1],fixInfo,[1;0;0],qTrue,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),P, ...
-        false,false,true,10,-1,false,false,SW,[0;0],GNSSConfig,[1;-1]};
+        false,false,true,10,-1,false,false,SW,[0;0],GNSSConfig,[1;-1],zeros(4,1)};
     [~,~,~,~,~,Pw] = feval(fn.mekf,a{:});
     appliedR(:,j) = 1./(1./diag(Pw(7:9,7:9))-1/priorVariance);
 end
@@ -336,7 +352,7 @@ add('L1','TRIAD alignment, 50 random attitudes, exact inputs: worst error [deg]'
 SL = SM; SL.acc_force_noise_enabled = false;
 a = {1e-6,zeros(3,1),-Cn.'*gravityVector,85000,Cn.'*fieldPad,LLA0(3),zeros(3,1),zeros(8,1), ...
     fieldPad,zeros(4,1),zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),zeros(16),false,false, ...
-    false,10,-1,false,false,SL,[0;0],GNSSConfig,[1;-1]};
+    false,10,-1,false,false,SL,[0;0],GNSSConfig,[1;-1],zeros(4,1)};
 qAligned = feval(fn.mekf,a{:});
 alignError = rad2deg(norm(navRotation(qAligned,qTrue)));
 add('L2','MEKF first step from the zero quaternion: error to true attitude [deg]', ...
@@ -383,7 +399,7 @@ S.gyro_rate_noise_enabled = false;
 S.baro_scale_enabled = false;
 dt = 0.02; gyro = [0.2; -0.1; 3]; bg = [1e-3; -2e-3; 5e-4];
 args = @(qq,vv,ppp,bgg,baa,P) {dt,gyro,acc,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...
-    qq,vv,ppp,bgg,baa,P,false,false,false,10,-1,false,false,S,[0;0],GNSSConfig,[1;-1]};
+    qq,vv,ppp,bgg,baa,P,false,false,false,10,-1,false,false,S,[0;0],GNSSConfig,[1;-1],zeros(4,1)};
 PhiCode = zeros(15);
 for i=1:15
     P = zeros(16); P(i,i) = 1e-6; a = args(q,v,pp,bg,ba,P);
@@ -421,7 +437,7 @@ for c=1:size(cases,1)
         tk = (k-1)*dt;
         a = {dt,wf(tk),ff(tk),85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0],qe,ve,pe, ...
             zeros(3,1),zeros(3,1),zeros(16),false,false,false,10,-1,false,false,S, ...
-            [0;0],GNSSConfig,[1;-1]};
+            [0;0],GNSSConfig,[1;-1],zeros(4,1)};
         [qe,ve,pe] = feval(fn.mekf,a{:});
     end
     qt = Y(end,1:4).'; qt = qt/norm(qt); dq = quatMultiply([-qe(1:3); qe(4)],qt);
@@ -432,6 +448,81 @@ for c=1:size(cases,1)
     add('S3',sprintf('Strapdown after 4 s, %s: position error [m]',cases{c,1}), ...
         norm(pe-Y(end,8:10).'),0,'info',[],'');
 end
+
+%% T. Trapezoidal attitude step (NAV-07 follow-up)
+% T1: a spin-up about a fixed axis with the rate rising linearly from 0 to
+% 10 rad/s in 4 s (about the IREC burn), from a stationary start with the rate
+% memory fed back. The rotation is exactly alpha*T^2/2 = 20 rad. The
+% trapezoidal step is exact for a linear rate; the end-point rule over-rotates
+% by dt/2 times the rate change, exactly 0.1 rad.
+ST = S;   % noise-free, ideal-sensor settings of group P
+axisT = [0.3; -0.2; 1]/norm([0.3; -0.2; 1]); alphaT = 2.5; TT = 4;
+angleT = 0.5*alphaT*TT^2;
+qTrueT = quatMultiply(qStart,[sin(angleT/2)*axisT; cos(angleT/2)]);
+spinError = zeros(1,2); spinMemory = zeros(4,2);
+for j=1:2
+    ST.gyro_trapezoid_enabled = j==1;
+    qe = qStart; ve = zeros(3,1); pe = zeros(3,1); memory = [zeros(3,1); 1];
+    for k=1:round(TT/dt)
+        a = {dt,alphaT*k*dt*axisT,[0;0;0],85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...
+            qe,ve,pe,zeros(3,1),zeros(3,1),zeros(16),false,false,false,10,-1,false,false,ST, ...
+            [0;0],GNSSConfig,[1;-1],memory};
+        [qe,ve,pe,~,~,~,~,~,~,~,~,memory] = feval(fn.mekf,a{:});
+    end
+    dq = quatMultiply([-qe(1:3); qe(4)],qTrueT);
+    spinError(j) = 2*asin(min(1,norm(dq(1:3))));
+    spinMemory(:,j) = memory;
+end
+add('T1','Spin-up 0 -> 10 rad/s in 4 s, trapezoidal step: attitude error [rad]',spinError(1),0, ...
+    '< 1e-9',spinError(1)<1e-9,'MEKF.gyro_trapezoid_enabled');
+add('T1','Same spin-up, end-point rule: attitude error = dt/2 x rate change [rad]',spinError(2), ...
+    0.5*dt*alphaT*TT,'rel 1e-9',abs(spinError(2)/(0.5*dt*alphaT*TT)-1)<1e-9,'NAV-13');
+% T2: the memory output is the corrected rate of the step and a valid flag.
+bgT = [1e-3; -2e-3; 5e-4]; wT = [0.2; -0.1; 3];
+a = {dt,wT,[0;0;0],85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0],qStart,zeros(3,1), ...
+    zeros(3,1),bgT,zeros(3,1),zeros(16),false,false,false,10,-1,false,false,S,[0;0], ...
+    GNSSConfig,[1;-1],zeros(4,1)};
+[~,~,~,~,~,~,~,~,~,~,~,memoryT] = feval(fn.mekf,a{:});
+add('T2','Rate memory output = [gyro - bg; 1]',norm(memoryT-[wT-bgT; 1]),0,'== 0', ...
+    isequal(memoryT,[wT-bgT; 1]),'gyro_rate_out');
+% T3: with no valid previous rate (first step) the trapezoidal option takes
+% the current rate, so the step equals the end-point rule bit for bit.
+qOn = zeros(4,2);
+for j=1:2
+    ST.gyro_trapezoid_enabled = j==1;
+    a = {dt,wT,[0;0;0],85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0],qStart,zeros(3,1), ...
+        zeros(3,1),zeros(3,1),zeros(3,1),zeros(16),false,false,false,10,-1,false,false,ST,[0;0], ...
+        GNSSConfig,[1;-1],zeros(4,1)};
+    qOn(:,j) = feval(fn.mekf,a{:});
+end
+add('T3','First step (memory invalid): trapezoidal option = end-point rule',norm(qOn(:,1)-qOn(:,2)), ...
+    0,'== 0',isequal(qOn(:,1),qOn(:,2)),'gyro_rate_in(4) = 0');
+% T4 (information): the coning case of group S with both rules. The step has
+% no coning correction (1/12)(w_prev x w)dt^2, so a fast-precessing axis keeps
+% a residual error.
+wf = cases{2,2}; ff = cases{2,3};
+ode = @(t,y) [0.5*[y(4)*wf(t)+cross(y(1:3),wf(t)); -dot(y(1:3),wf(t))]; ...
+    rocketPlantRotation(y(1:4))*ff(t)+[0;0;gravityAt(y(10))]; y(5:7)];
+[~,Y] = ode45(ode,0:dt:TT,[qStart;0;0;0;0;0;0],odeset('RelTol',1e-12,'AbsTol',1e-12));
+qt = Y(end,1:4).'; qt = qt/norm(qt); coningError = zeros(1,2);
+for j=1:2
+    ST.gyro_trapezoid_enabled = j==1;
+    qe = qStart; ve = zeros(3,1); pe = zeros(3,1); memory = [wf(0); 1];
+    for k=2:size(Y,1)
+        a = {dt,wf((k-1)*dt),ff((k-1)*dt),85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...
+            qe,ve,pe,zeros(3,1),zeros(3,1),zeros(16),false,false,false,10,-1,false,false,ST, ...
+            [0;0],GNSSConfig,[1;-1],memory};
+        [qe,ve,pe,~,~,~,~,~,~,~,~,memory] = feval(fn.mekf,a{:});
+    end
+    dq = quatMultiply([-qe(1:3); qe(4)],qt); coningError(j) = rad2deg(2*norm(dq(1:3)));
+end
+add('T4',sprintf('Strapdown after 4 s, %s: attitude error, trapezoidal / end-point [deg]',cases{2,1}), ...
+    coningError,0,'info',[],'no coning correction');
+% T5: default and model wiring.
+add('T5','Default: trapezoidal attitude step on',double(MEKF.gyro_trapezoid_enabled),1,'== 1', ...
+    logical(MEKF.gyro_trapezoid_enabled),'mekfSettings');
+add('T6','Rate memory wired through a Unit Delay with zero initial state',double(rateMemoryOk),1, ...
+    '== 1',rateMemoryOk,rateMemoryInfo);
 
 %% G. Onboard gravity vs the truth plant (NAV-14/23)
 heights = [LLA0(3), LLA0(3)+3500];
@@ -450,7 +541,7 @@ fRest = -quatToDcm(qStart).'*gTruth;
 for k=1:500
     a = {dt,zeros(3,1),fRest,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0],qe,ve,pe, ...
         zeros(3,1),zeros(3,1),zeros(16),false,false,false,10,-1,false,false,S, ...
-        [0;0],GNSSConfig,[1;-1]};
+        [0;0],GNSSConfig,[1;-1],zeros(4,1)};
     [qe,ve,pe] = feval(fn.mekf,a{:});
 end
 add('G2','Unaided MEKF at rest for 10 s with truth gravity: velocity [m/s]',norm(ve),0, ...
@@ -505,7 +596,7 @@ for j=1:2
     onPad = j==2;
     a = {1e-6,zeros(3,1),fSeen,85000,[1;0;0],LLA0(3),zeros(3,1),zeros(8,1),[1;0;0], ...
         qTrue,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),PA,false,false,false,10,-1, ...
-        onPad,onPad,SA,[0;0],GNSSConfig,[1;-1]};
+        onPad,onPad,SA,[0;0],GNSSConfig,[1;-1],zeros(4,1)};
     qA = feval(fn.mekf,a{:});
     moved(j) = rad2deg(norm(navRotation(qTrue,qA)));
 end
@@ -592,6 +683,18 @@ floorExpected = [kAccFloor kGyroFloor priorFloor];
 add('N6','Calibration on, tiny uncertainties: k_acc, k_gyro, bias prior [m/s^2] = calibrated-profile floor', ...
     floorValues,floorExpected,'rel 1e-12',max(abs(floorValues./floorExpected - 1)) < 1e-12, ...
     'rocketPlantMain error budget');
+% T7: gyro process noise by calibration state (NAV-07 follow-up): uncalibrated
+% sensors keep sigma_g; a loaded calibration selects sigma_g_calibrated.
+rawMekf = rawMekfSettings(navigationDirectory);
+expectedDefault = rawMekf.sigma_g;
+if strcmp(Sensor.ErrorProfile,'calibrated') || navCalibration.Enabled
+    expectedDefault = rawMekf.sigma_g_calibrated;
+end
+sigmaGValues = [MEKF.sigma_g mekfFromFile.sigma_g];
+sigmaGExpected = [expectedDefault rawMekf.sigma_g_calibrated];
+add('T7',sprintf('sigma_g: default (%s profile, calibration %d), file calibration [rad/sqrt(s)]', ...
+    Sensor.ErrorProfile,navCalibration.Enabled),sigmaGValues,sigmaGExpected,'== ', ...
+    isequal(sigmaGValues,sigmaGExpected),'rocketPlantMain, mekfSettings');
 
 %% B. Barometer-scale estimator and its MEKF integration
 try
@@ -659,6 +762,11 @@ mekf = eval('MEKF');
 P0 = eval('P0');
 end
 
+function MEKF = rawMekfSettings(navigationDirectory)
+% mekfSettings.m alone, before rocketPlantMain.m adapts it.
+run(fullfile(navigationDirectory,'settings','mekfSettings.m'));
+end
+
 function qOut = mekfMagStep(mekfName,qIn,magBody,magRef,accBody,h0,S,headingOnly,GNSSConfig)
 % One MEKF step (dt = 1 microsecond) with only the magnetometer update active,
 % an isotropic 10 deg attitude covariance and no other uncertainty.
@@ -666,7 +774,7 @@ S.mag_heading_only = headingOnly;
 P = zeros(16); P(1:3,1:3) = deg2rad(10)^2*eye(3);
 a = {1e-6,zeros(3,1),accBody,85000,magBody,h0,zeros(3,1),zeros(8,1),magRef, ...
     qIn,zeros(3,1),zeros(3,1),zeros(3,1),zeros(3,1),P,true,false,false,10,-1, ...
-    false,false,S,[0;0],GNSSConfig,[1;-1]};
+    false,false,S,[0;0],GNSSConfig,[1;-1],zeros(4,1)};
 qOut = feval(mekfName,a{:});
 end
 

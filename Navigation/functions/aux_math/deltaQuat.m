@@ -1,4 +1,7 @@
 function q = deltaQuat(dtheta)
+%DELTAQUAT Quaternion of a rotation vector (rad), scalar last.
+% Unit length only to rounding: no normalisation here. Every caller
+% multiplies the result into an attitude and renormalises that product.
 
     angle = norm3(dtheta);
     
@@ -20,7 +23,5 @@ function q = deltaQuat(dtheta)
              cos(half_angle)];
     
     end
-    
-    q = quatNormalize(q);
 
 end

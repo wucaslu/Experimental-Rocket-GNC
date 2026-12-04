@@ -11,8 +11,21 @@ function [vars,sample] = rocketMonteCarloSample(nominal,options,runId)
 % (bias, scale factor, non-orthogonality, mounting rotation, gyro
 % g-sensitivity, barometer bias) are drawn around the active
 % SensorErrorProfile when u.SensorSystematicRelative > 0.
-stream=RandStream('Threefry','Seed',options.Seed);
-stream.Substream=runId;
+% options.Sampling='sobol' (default 'pseudorandom') serves every continuous
+% draw from run RUNID of an Owen-scrambled Sobol sequence instead of the
+% Threefry stream, in the order of the calls below (the draw order is the Sobol
+% dimension order unless options.SobolOrder permutes it). The integer noise and
+% calibration seeds still come from the Threefry stream. The default path makes
+% exactly the draws of earlier versions.
+rawStream=RandStream('Threefry','Seed',options.Seed);
+rawStream.Substream=runId;
+sobol=isfield(options,'Sampling') && strcmp(char(options.Sampling),'sobol');
+point=[];
+if sobol
+    point=rocketMonteCarloSobolPoint(options.Seed,options.SobolReplicate,runId, ...
+        options.SobolDimensions,options.SobolOrder);
+end
+stream=rocketMonteCarloUniforms(rawStream,point);
 u=options.Uncertainty;
 distribution=struct('Family','normal-lognormal','Bound',options.TruncationSigma);
 if isfield(options,'UncertaintyDistribution')
@@ -203,6 +216,10 @@ sample.Motor=motorInfo;
 sample.PropellantGeometryEnabled=R.Motor.Properties.GrainInertiaEnabled>.5;
 sample.FuelMassScaleActive=~sample.PropellantGeometryEnabled;
 sample.OxidizerMassScaleActive=R.Motor.Properties.OxidizerInitialMass>0;
+if sobol
+    sample.SobolReplicate=options.SobolReplicate;
+    sample.SobolDimensionsUsed=stream.Used;
+end
 end
 
 function value=normal(stream,sigma,distribution)

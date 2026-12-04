@@ -33,6 +33,21 @@ options.MotorDataset='';       % optional guarded dataset, e.g. mandioca-2024
 options.MotorImportOptions=struct(); % explicit column mapping/endpoint policy
 options.MotorType=[];
 options.MotorProperties=[];
+% Sampling: 'pseudorandom' (default, the Threefry draws of every earlier
+% campaign) or 'sobol' (quasi Monte Carlo: runs 1..N are the first N points of
+% an Owen-scrambled Sobol sequence mapped through the same inverse CDFs).
+% Use N = 2^m runs. The scrambling is drawn from Seed and SobolReplicate:
+% independent replicates give independent randomizations, and the spread of
+% a statistic across replicates is its error (the iid Student-t limits of the
+% analysis do not apply to one Sobol campaign). SobolDimensions bounds the
+% number of continuous draws per run (about 120 are used; needs the Statistics
+% and Machine Learning Toolbox). SobolOrder ([] = call order of the sampler) is
+% a permutation of 1:SobolDimensions that moves the most influential draws to
+% the best-distributed Sobol dimensions.
+options.Sampling='pseudorandom';
+options.SobolReplicate=1;
+options.SobolDimensions=256;
+options.SobolOrder=[];
 
 u.DryMassRelative=.02;
 u.DryInertiaRelative=.05;

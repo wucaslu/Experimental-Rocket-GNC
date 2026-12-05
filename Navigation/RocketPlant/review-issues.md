@@ -79,7 +79,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | ENV-22 | Low | Enhancement | Parachute opening loads | Enviroment |
 | ENV-23 | Low | Enhancement | Rail friction and rail-button drag | Enviroment |
 | NAV-01 | — | Closed | Quaternion and datum conventions consistent with truth (checks C1–C4) | — |
-| NAV-02 | Low | Approx | Baro profile model vs truth atmosphere: ≤6.6 m at s=1; the scale state absorbs it (0.9 m residual) | Navigation |
+| NAV-02 | Low | Approx | Baro profile model vs truth atmosphere: ≤6.6 m at s=1; the scale state absorbs it (0.9 m residual); on a real forecast day the single-exponent residual is 11 m (NAV-33, 2026-12-05) | Navigation |
 | NAV-03 | Medium | Approx | Onboard IGRF degree 3 vs truth degree 13: 2.4° reference-direction error — **fixed 2026-12-01** (onboard degree 13) | Navigation |
 | NAV-04 | — | Closed | LLA mapping round trip | — |
 | NAV-05 | — | Closed | GNSS R uses the per-fix reported sigma (incl. multipath) plus a latency term | — |
@@ -110,6 +110,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | NAV-30 | Medium | Gap | Gyro g-sensitivity (SEN-15) is not compensated: the pad bias absorbs its 1 g value (0.058 °/s); up to ≈1 °/s in the burn — **compensation added 2026-12-01** (`MEKF.gyro_gsens_compensation`, default on) | Navigation |
 | NAV-31 | Low | Decision | `Navigation.slx` carries an older, diverged MEKF (15 states, GNSS velocity input, no barometer scale) — **decided 2026-12-01: legacy replay model**, documented in `main.m`; fixes not ported | Navigation / model level |
 | NAV-32 | High | Decision | Full-vector magnetometer update corrects tilt, so field-model and magnetometer errors tilt the attitude — **heading-only update tried 2026-12-01 and rejected for flight** (attitude diverged to 33–46° at apogee); full-vector update kept, heading-only option kept off (your decision 2026-12-01); the remaining remedy (magnetometer calibration or error states) is tracked in NAV-07 | Navigation |
+| NAV-33 | Medium | Approx | Vertical channel after GNSS loss: the barometer scale `s` freezes at its last value; apogee error −24 m (GNSS lost at 8 s), −12 m (14 s), −2.6 m (20 s), −0.4 m (never) on one forecast day, mean of 6 GNSS seeds; the additive legacy path had −186 m on a +15 K day — **measured 2026-12-05**, nothing changed | Navigation / Monte Carlo |
 | ENV-17 | Low | Approx | Ground impact resets velocity with no specific-force impulse, so the IMU never sees touchdown | Enviroment / integration |
 | CTL-01 | High | Gap | IREC has no airbrake drag data: controller disabled and plant ignores deployment, so the active closed loop is untestable | Control / Actuator / Enviroment |
 | CTL-02 | — | Closed | Raw `f_meas` only drives burnout inference; thresholds have wide margin (checks F1–F6) | — |
@@ -911,7 +912,7 @@ Evidence comes from isolated checks of the model's embedded filter code (`nav_is
 - **Evidence:** mean pressure NIS in flight is 0.035 (expected ≈1 if consistent): the variance is ≈30× larger than the actual innovations. The barometer therefore contributes little, and the vertical channel leans on GNSS.
 - **Risk:** during a GNSS outage (not exercised in the run) the vertical channel would be weakly constrained.
 - **Proposed action:** retune using an outage scenario; consider a correlated-error state for the profile mismatch instead of large white noise.
-- **Status: retuned 2026-12-01** (see the NAV-12/NAV-11 block above): `sigma_baro_p` 10 → 5 Pa and `baro_scale_pressure_model_sigma` 30 → 8 Pa. Neutral for accuracy and vertical NEES in a 10-run Monte Carlo. The pressure NIS stays ≈ 0.13–0.2 because the pink noise is slow and the filter follows it, so the vertical position NEES, not the NIS, is the consistency check. The GNSS-outage scenario was not run, so the vertical channel without GNSS is still unchecked.
+- **Status: retuned 2026-12-01** (see the NAV-12/NAV-11 block above): `sigma_baro_p` 10 → 5 Pa and `baro_scale_pressure_model_sigma` 30 → 8 Pa. Neutral for accuracy and vertical NEES in a 10-run Monte Carlo. The pressure NIS stays ≈ 0.13–0.2 because the pink noise is slow and the filter follows it, so the vertical position NEES, not the NIS, is the consistency check. The GNSS-outage scenario was not run, so the vertical channel without GNSS is still unchecked. *Update 2026-12-05:* the outage scenario has now been run for one forecast day (apogee error −24 m for a loss at 8 s, −2.6 m at 20 s); see NAV-33.
 
 ### NAV-12 (Low): GNSS correlated error fused as white
 
@@ -997,6 +998,30 @@ The full records are the dated blocks at the top of this section; these entries 
 - **NAV-31 (Low): `Navigation.slx` carries an older MEKF.** *Status: decided 2026-12-01* (legacy replay model; fixes not ported; `main.m` header and warning `Navigation:LegacyModel`). Remaining facts: it shares `sensorSettings.m` and `mekfSettings.m` with the RocketPlant model, and `main.m` calls a personal toolkit (`satk_initialize`, `shareMATLABSession`), so it only initializes on the author's setup.
 - **NAV-32 (High): the full-vector magnetometer update tilts the attitude.** *Status: decided 2026-12-01.* The heading-only update (`MEKF.mag_heading_only`) diverged in flight and is kept off; the full-vector update stays because it is the only tilt reference after liftoff. The remaining remedy (magnetometer calibration or error states) is tracked in NAV-07.
 
+### NAV-33 (Medium): vertical channel after GNSS loss; the scale `s` freezes early
+
+- **What:** the barometric profile `P(D,s) = Ppad·(P_ISA(h0−D)/P_ISA(h0))^s` (`baroScalePressure.m`, MEKF state 16) is learned only while a fresh GNSS fix is available (gates: |Down| ≥ 100 m, fix age ≤ 0.5 s, GNSS σ ≤ 20 m, rate cap 0.05/s, bounds 0.7–1.3, initial σ 0.10). When GNSS is lost, `s` freezes. The vertical channel then relies on the barometer with that value, so the apogee error depends on *when* GNSS is lost. This closes the open point of NAV-11 ("vertical channel without GNSS unchecked") for one atmosphere and one scenario family.
+- **Set-up (2026-12-05, all run-time overrides; model and settings unchanged):** truth atmosphere = Open-Meteo GFS forecast for the IREC site valid 2026-12-06 20:00 UTC (pad +603 Pa and +3.4 K versus the standard atmosphere; temperature difference +0.5 to +5.8 K up to 3.5 km AGL), `stressed` sensor profile, 30 s flights, GNSS outage `[t 60]` s after ignition, weather dispersions off. Error = Navigation vertical position minus truth at apogee (truth apogee 4845.5 m MSL).
+- **Evidence 1: freeze error versus outage start** (nominal flight, 6 random GNSS seeds):
+
+  | GNSS lost at | `s` when frozen (sd) | apogee error mean (sd) | worst |
+  |---|---|---|---|
+  | 8 s | 0.9986 (0.0016) | −24.3 m (5.3) | −30.0 m |
+  | 14 s | 0.9949 (0.0010) | −11.8 m (3.3) | −15.6 m |
+  | 20 s | 0.9922 (0.0007) | −2.6 m (2.2) | −5.4 m |
+  | never | 0.9914 (0.0004) | −0.4 m (1.4) | −1.7 m |
+
+  The error comes from stopping early (low altitude: small log pressure ratio, `s` near 1 and noisy), not from the single-exponent profile model: by 20 s it is within 2–3 m of the healthy flight. Best single exponent over the whole forecast profile is 0.9949 (max residual 11 m; NAV-02 gave 0.9 m on the standard atmosphere); on a +15 K day it is 0.9414 (residual 11 m).
+- **Evidence 2: `s` on versus off** (4-run Monte Carlo per case, `stressed`, forecast atmosphere): healthy GNSS coast RMS 1.6 m (`s` on) vs 7.5 m (off); apogee +0.2 vs +1.6 m. GNSS lost at 8 s: `s` on −24.9 m (forecast), −28.2 m (+15 K); `s` off (legacy additive ISA plus pad offset) +1.6 m on the forecast day (the additive fit happens to suit it) but **−186 m on the +15 K day**. So `s` bounds the error whatever the day; the additive path does not.
+- **Evidence 3: why one nominal flight and the Monte Carlo mean differ** (GNSS lost at 8 s): the deterministic nominal seeds give −12 m and s(8 s) = 0.9947; the Monte Carlo means are −25 m and 0.9993. A seed sweep attributes it to the **GNSS noise seeds**: six random GNSS seed sets alone give s(8 s) 0.9965–1.0004 and apogee −17 to −30 m; Monte Carlo draws with the GNSS seeds reset to nominal give 0.9954–0.9967 and −10 to −15 m (all other dispersions together: sd 0.0006 in `s`, ≈ 1 m); barometer seeds alone give 0.9944–0.9953, ≈ 1 m. Over the six seeds s(8 s) correlates −1.00 with the GNSS height error in 3–8 s (−0.0009 in `s` and +2.9 m of apogee error per metre); across all 18 runs the apogee error is −3.2 m per +0.001 in s(8 s) (corr −0.93). The nominal seeds are a favourable draw (fresh-fix height error ≈ +3.4 m versus an *estimated* ≈ −0.6 m for the random seeds). **A single nominal flight understates the early-outage error by about a factor of two.**
+- **Measurement pitfall (fixed in my analysis, worth keeping):** the logged held GNSS output (Sensors output 5) is a 10 Hz sample-and-hold, so comparing it with the truth at the poll time shows an apparent −9 m "GNSS low in boost" (up to 0.1 s × 300 m/s). The MEKF uses fresh fixes only, at age 0 (`Sensor.GPS.Delay = 0`), and the receiver model has no speed-dependent error. Compared with the truth at the acquisition epoch (`fix_info` row 3), the GNSS height error is +2.9 to +4.2 m (sd 1.3–1.9 m) from the pad to 20 s. Always compare at the acquisition epoch.
+- **Risk:** an early GNSS loss (first ≈ 15 s) leaves a −10 to −30 m apogee-prediction error that the airbrake law cannot see; it adds to CTL-03. Not covered: dynamic, port and transonic barometer errors (SEN-06, which `s` would partly absorb in a real flight), other outage lengths or windows, reacquisition, other forecast days, calibrated sensors, N larger than 4–6.
+- **Proposed action:** (1) set a requirement for the apogee error after GNSS loss (no requirements document exists); (2) test options that could cut the 8 s case, none tried yet: a prior on `s` from the launch-time forecast (the pad-temperature prior, `s ≈ T_ISA/T_pad`, was judged too coarse for the healthy case, 0.003–0.007 against what is learned by 8 s, but was not tried for an outage), or a two-parameter profile (`s` plus an additive offset); (3) have Control widen its apogee uncertainty or hold deployment after GNSS loss (CTL-03); (4) repeat with calibrated sensors, larger N and a second forecast day. Delaying the learning gate cannot help an outage (`s` would never be learned), so that option is dropped.
+- **Decision recorded:** `s` stays in the MEKF as state 16 (recommendation of 2026-12-05; a separate filter would either loop through the MEKF altitude or double-use GNSS). No code, setting or baseline was changed.
+- **Also noted:** MATLAB `webread` of the Open-Meteo API timed out after 30 s on this machine while `curl` returned in 0.28 s, so `refreshRocketWeatherForecast` may fail on some networks (cause not identified). The tracked cache `RocketPlant/weather/open-meteo-forecast.mat` is a Calisto-site file and was not overwritten; the IREC forecast cache and the harnesses (`seed_test.m`, `seed_late.m`, `mc_s.m`, `fly_cases.m`, `irecForecastWeather.m`) were scratch files outside the repository.
+- **Linked:** NAV-02 (profile model), NAV-11 (baro variance), NAV-12 (GNSS correlated error), NAV-21, CTL-03, SEN-06, ENV-06/ENV-07 (weather table and inputs).
+- **Status: measured 2026-12-05**, one forecast day, no change made.
+
 ---
 
 ## B4. Control issues (subsystem approved; issues open)
@@ -1026,7 +1051,7 @@ Evidence comes from isolated checks of the model's embedded Control code (`ctl_i
   | 74 | 49.1° | −0.3 m | −0.2 m | −0.4 m |
 
   In the Calisto closed loop, the minimum-peak prediction at gate opening was 3043.3 m vs 3050.65 m realized (−7.4 m).
-- **Linked:** NAV-08 (boost/early-coast velocity error).
+- **Linked:** NAV-08 (boost/early-coast velocity error); NAV-33 (after a GNSS loss the apogee-prediction error is −24 m for a loss at 8 s and −2.6 m at 20 s on one forecast day).
 
 ### CTL-04 (Medium): deployment gate makes the target unreachable
 

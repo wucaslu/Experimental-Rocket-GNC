@@ -12,6 +12,11 @@ function report = checkNavigationMonteCarlo(options)
 %   L  launch detection: no run latches before liftoff;
 %   G  fault detection (review item NAV-24): no magnetometer, GNSS or
 %      barometer update is rejected by its gate in nominal flight;
+%   P  flight phase (review item NAV-34): the logged phase of the Flight Phase
+%      block never decreases, BOOST never starts before liftoff, COAST starts
+%      before the true apogee and DESCENT after it (hard checks); the
+%      transition times against the truth (liftoff, burnout, apogee) are
+%      INFO rows;
 %   A  accuracy (attitude, velocity, position, apogee), INFO: no
 %      requirement exists yet;
 %   R  regression: every metric mean matches the stored baseline
@@ -86,7 +91,8 @@ for ip = 1:numel(o.Profiles)
         'Gnss',blockVariable(modelName,'Navigation/State Estimation/GNSS_Update_Log'), ...
         'Baro',blockVariable(modelName,'Navigation/State Estimation/Baro_Scale_Diagnostics'), ...
         'Mag',blockVariable(modelName,'Navigation/State Estimation/Mag_Update_Log'), ...
-        'State',blockVariable(modelName,'Enviroment/Rocket_dynamics/Log_rocket_state'));
+        'State',blockVariable(modelName,'Enviroment/Rocket_dynamics/Log_rocket_state'), ...
+        'Phase',blockVariable(modelName,'Flight Phase/Flight_phase_log'));
     workspaceInfo = whos(get_param(modelName,'ModelWorkspace'));
     modelWorkspaceNames = {workspaceInfo.name};
     M = nan(o.Runs,numel(metricInfo));
@@ -183,6 +189,25 @@ assert(report.Passed,'NavigationMonteCarlo:Failed','Navigation Monte Carlo check
         latency = M(complete,strcmp({metricInfo.Name},'latchMinusLift'));
         add('L2',sprintf('%s launch latched after liftoff, mean [s]',tag),mean(latency,'omitnan'), ...
             NaN,'info',[],sprintf('min %.3g, max %.3g',min(latency),max(latency)));
+        % Flight phase (NAV-34): hard checks on the ordering, times as information
+        col = @(name) M(complete,strcmp({metricInfo.Name},name));
+        invalid = col('phaseInvalid'); bm = col('boostMinusLift');
+        cma = col('coastMinusApogee'); dma = col('descentMinusApogee');
+        add('P1',sprintf('%s runs whose logged phase decreases or leaves 0..3',tag),sum(invalid),0, ...
+            '== 0',sum(invalid)==0,'Flight Phase block');
+        add('P2',sprintf('%s runs with BOOST before the true liftoff',tag),nnz(bm < 0),0, ...
+            '== 0',nnz(bm < 0)==0,'Flight Phase block; truth state 14');
+        add('P3',sprintf('%s runs where COAST does not start before the true apogee',tag),nnz(~(cma < 0)),0, ...
+            '== 0',nnz(~(cma < 0))==0,'airbrake permission needs COAST before apogee');
+        add('P4',sprintf('%s runs with DESCENT before the true apogee',tag),nnz(dma < 0),0, ...
+            '== 0',nnz(dma < 0)==0,'Flight Phase block');
+        add('P5',sprintf('%s runs that reach DESCENT before the run ends (ignition + 30 s)',tag), ...
+            nnz(isfinite(dma)),size(M,1),'info',[],'');
+        for m = find(strcmp({metricInfo.Kind},'phase') & ~strcmp({metricInfo.Name},'phaseInvalid'))
+            x = M(complete,m);
+            add('P6',sprintf('%s %s: mean, std, min, max',tag,metricInfo(m).Label), ...
+                [mean(x,'omitnan') std(x,'omitnan') min(x) max(x)],NaN,'info',[],'');
+        end
         % Fault detection: nominal flights must not trip any gate
         for m = find(strcmp({metricInfo.Kind},'gate'))
             rejected = M(complete,m);
@@ -271,11 +296,19 @@ d = { ...
     'baroNis',        'barometer NIS (slow noise: not a consistency test)', 'diagnostic'
     'latchMinusLift', 'launch latched after liftoff [s]',      'launch'
     'earlyLatch',     'launch latched before liftoff',         'launch'
+    'boostMinusLift', 'BOOST started after the true liftoff [s]', 'phase'
+    'coastMinusBurnout', 'COAST started after the nominal burnout [s]', 'phase'
+    'coastMinusApogee', 'COAST started after the true apogee [s]', 'phase'
+    'descentMinusApogee', 'DESCENT started after the true apogee [s]', 'phase'
+    'phaseInvalid',   'logged phase decreases or leaves 0..3', 'phase'
     'magRejected',    'magnetometer updates rejected in flight', 'gate'
     'gnssRejected',   'GNSS fixes rejected in flight',         'gate'
     'baroRejected',   'barometer updates rejected in flight',  'gate'};
 info = struct('Name',d(:,1),'Label',d(:,2),'Kind',d(:,3),'MayBeNaN',false);
 info(strcmp({info.Name},'latchMinusLift')).MayBeNaN = true;   % detection disabled
+for name = {'boostMinusLift','coastMinusBurnout','coastMinusApogee','descentMinusApogee'}
+    info(strcmp({info.Name},name{1})).MayBeNaN = true;           % phase not reached in the run
+end
 end
 
 function m = runMetrics(out,mdl,logNames,vars,sample,info)
@@ -324,6 +357,13 @@ v.burnoutAttDeg = rad2deg(norm(eAtt(:,find(t >= tBo,1))));
 v.padEndAttDeg = rad2deg(norm(eAtt(:,max(1,find(t >= tIgn,1) - 1))));
 v.gnssNis = mean(gl(3,gpsOk)); v.baroNis = mean(bl(10,baroOk));
 v.latchMinusLift = tLatch - tLift; v.earlyLatch = double(tLatch < tLift);
+% Flight Phase block (NAV-34): first sample of each phase against the truth.
+phaseLog = out.get(logNames.Phase); tPhase = phaseLog.Time(:).'; phaseValue = phaseLog.Data(:).';
+firstTime = @(level) firstOrNaN(tPhase(phaseValue >= level));
+v.boostMinusLift = firstTime(1) - tLift; v.coastMinusBurnout = firstTime(2) - tBo;
+v.coastMinusApogee = firstTime(2) - tApo; v.descentMinusApogee = firstTime(3) - tApo;
+v.phaseInvalid = double(any(phaseValue ~= round(phaseValue) | phaseValue < 0 | phaseValue > 3) ...
+    || any(diff(phaseValue) < 0));
 ml = toMat(out.get(logNames.Mag));   % [NIS; accepted; field ratio], ratio 0 = no attempt
 v.magRejected = nnz(ml(3,:) > 0 & ml(2,:) < 0.5 & flight);
 v.gnssRejected = nnz(gl(1,:) > 0.5 & gl(2,:) < 0.5 & flight);
@@ -378,6 +418,10 @@ end
 
 function name = blockVariable(mdl,block)
 name = get_param([mdl '/' block],'VariableName');
+end
+
+function x = firstOrNaN(a)
+if isempty(a), x = NaN; else, x = a(1); end
 end
 
 function M = toMat(ts)

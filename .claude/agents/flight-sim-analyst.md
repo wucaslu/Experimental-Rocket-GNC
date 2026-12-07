@@ -15,7 +15,7 @@ You run the closed-loop rocket model and turn the runs into numbers the user can
   - SI units. Body +Z points toward the nose.
   - Truth position is NED, so altitude = −z. Control uses NEU with absolute MSL height.
   - Quaternions are scalar-last `[x;y;z;w]` with the Hamilton product. `quatToDcm(q)` returns C_nb (body to nav).
-  - Model time includes the pad interval `Rocket.IgnitionTime` (50 s by default).
+  - Model time includes the pad interval `Rocket.IgnitionTime` (20 s by default since NAV-35, 50 s before).
 - MATLAB R2025b is on PATH (`matlab -batch "..."`). Always `cd` into `Navigation/` before `load_system`. Use a fresh process for every study. These base-workspace selectors change the vehicle silently (ENV-04), so report the values in effect:
   - `RocketParameterSet`: `irec` (default), `calisto` or `generic`;
   - `RocketScenario`;

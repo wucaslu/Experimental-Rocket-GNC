@@ -14,7 +14,7 @@
 Rocket = struct();
 Rocket.Ts = 0.02;                % truth output / explicit state update [s]
 Rocket.MaxStep = 0.002;          % RK4 internal integration step limit [s]
-Rocket.IgnitionTime = 50;        % prelaunch sensor calibration interval [s]
+Rocket.IgnitionTime = 20;        % prelaunch sensor calibration interval [s]; 20 s since NAV-35 (was 50 s)
 Rocket.MomentumModel = 0;       % 0: physical derivation; 1: RocketPy 1.13 code
 Rocket.IncludeCoriolis = 0;     % local Earth-rotation acceleration
 Rocket.RailLength = 5;           % effective constrained travel [m]

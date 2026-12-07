@@ -11,7 +11,7 @@ You produce RocketPy reference numbers and compare them with the MATLAB/Simulink
 ## Project ground rules
 
 - Repo root is the folder that holds `Navigation/` and `.rp-env/`. The model is `Navigation/RocketPlant/NavigationRocketPlant.slx`. The issue ledger is `Navigation/RocketPlant/review-issues.md`.
-- Conventions: SI units. Body +Z points toward the nose. The local navigation frame is NED; Control works in NEU with absolute MSL height. Quaternions are scalar-last `[x;y;z;w]`. Model time includes the pad interval `Rocket.IgnitionTime` (50 s by default); RocketPy time 0 is ignition.
+- Conventions: SI units. Body +Z points toward the nose. The local navigation frame is NED; Control works in NEU with absolute MSL height. Quaternions are scalar-last `[x;y;z;w]`. Model time includes the pad interval `Rocket.IgnitionTime` (20 s by default since NAV-35, 50 s before); RocketPy time 0 is ignition.
 - MATLAB R2025b is on PATH (`matlab -batch "..."`). Always `cd` into `Navigation/` before loading the model. Start from a fresh process, because leftover base-workspace selectors change the vehicle silently (ENV-04).
 - Never edit, save or `set_param` the model, and never edit files under `Navigation/`. Scripts, JSON and plots go in the session scratchpad directory if your environment names one, otherwise in `%TEMP%\rocket-gnc\rocketpy\`.
 

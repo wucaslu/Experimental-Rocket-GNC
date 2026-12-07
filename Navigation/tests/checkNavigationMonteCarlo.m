@@ -37,9 +37,10 @@ function report = checkNavigationMonteCarlo(options)
 %                   'simulated' (onboard calibration of each run's sensors,
 %                   review item NAV-18; about 10 s more per run). Its
 %                   baselines are navigation-montecarlo-<profile>-<calibration>.json.
-% Runtime: about 15-20 min for both profiles at 10 runs (30-60 s per run;
-% the first run also compiles the model). Two MATLAB sessions, one profile
-% each, halve the wall time.
+% Runtime: about 3 min for both profiles at 10 runs: about 3 s per run, plus
+% 30-80 s for the first run of a MATLAB session, which builds the model
+% (review item NAV-35; every chart parameter that changes between runs is
+% tunable, so new draws do not rebuild charts).
 %
 % The model is loaded but never modified or saved, and closed again if it
 % was not loaded before. The Simulink cache goes to a temporary folder; the

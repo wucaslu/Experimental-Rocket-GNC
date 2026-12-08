@@ -33,7 +33,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | ENV-05 | Low | Gap (doc) | Known deviations from RocketPy are undocumented | Enviroment |
 | ENV-06 | Low | Suspected | Weather table covers 1200–7400 m MSL; an assert aborts the run outside it | Enviroment / Monte Carlo |
 | ENV-07 | Low | Gap | IREC placeholder site, attitude, IMU station, recovery inputs; Calisto weather file | Enviroment |
-| ENV-08 | Low | Approx | Magnetic field: spherical-Earth IGRF-13 at 2020.0, no secular variation | Enviroment / Navigation |
+| ENV-08 | Low | Approx | Magnetic field: spherical-Earth IGRF-13 at 2020.0, no secular variation — **measured 2026-12-08**: the table is 0.63° and +1.9 % off WMM2025 and IGRF-14 at the IREC pad, which agree with each other to 0.013° | Enviroment / Navigation |
 | ENV-09 | Low | Approx | `NEU to LLA` small-area mapping (metre-level vs exact geodesy) | Enviroment |
 | ENV-10 | Low | Approx | Rail exit not localized within the RK4 substep | Enviroment |
 | ENV-11 | Low | Cleanup | Duplicated plant code in blocks; dead and commented-out blocks; unconnected inputs not reported | Enviroment |
@@ -272,9 +272,32 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 - **Where:** `Enviroment/Magnetic Field Model/Magnetic Field Model`; `settings/environment/IGRF13.m`.
 - **What:**
   - Geodetic latitude is used as geocentric, with r = 6371 km + h and reference radius 6371 km instead of 6371.2 km.
-  - Against `igrfmagm` (IGRF-13, 2020.0): 0.58% magnitude, inclination +0.33°, declination +0.065°.
+  - Against `igrfmagm` (IGRF-13, 2020.0) at the IREC pad: total intensity +0.25 % (+117 nT), inclination +0.33°, declination +0.065°, direction 0.335°. The 0.58 % written here until 2026-12-08 matches the difference of the vertical component (+239 nT of 41.3 µT), not of the total intensity.
   - Against IGRF-14 at 2026.9: 0.63° direction, about 2% magnitude.
   - The `t` and `alpha_G_0` inputs are unconnected.
+- **Comparison with WMM2025 and IGRF-14 (2026-12-08).** Nothing tracked changed; evidence in section E.
+  - *Method.* MATLAB R2025b `wrldmagm(h,lat,lon,t,'2025')` and `igrfmagm(h,lat,lon,t,14)`. "Table" is the code of the onboard `Navigation/Magnetic Field Model` block with the `IGRF13.m` coefficients at degree 13 (`checkNavigation` R1 holds it equal to the truth block). Date 2026-12-08 (2026.934); MSL heights used as geodetic heights.
+  - *Field at the IREC pad* (32.990254° N, 106.974998° W, 1400 m):
+
+    | Field | X (N) [nT] | Y (E) [nT] | Z (D) [nT] | F [nT] | Declination | Inclination |
+    |---|---|---|---|---|---|---|
+    | WMM2025 | 23337.8 | 3162.4 | 40586.4 | 46924.5 | 7.717° | 59.875° |
+    | IGRF-14 | 23333.4 | 3150.8 | 40576.4 | 46912.9 | 7.690° | 59.875° |
+    | Table (IGRF-13 coefficients at 2020.0) | 23352.7 | 3420.7 | 41584.4 | 47815.4 | 8.334° | 60.422° |
+
+  - *Differences*, also at the generic-block pad (31.044839° N, 103.536106° W, 901 m):
+
+    | Pair, site | Direction | F | Declination | Inclination |
+    |---|---|---|---|---|
+    | WMM2025 − IGRF-14, IREC pad | 0.013° | +11.6 nT (+0.025 %) | +0.027° | −0.0001° |
+    | WMM2025 − IGRF-14, generic pad | 0.012° | +15.4 nT (+0.033 %) | +0.019° | +0.006° |
+    | Table − IGRF-14, IREC pad | 0.634° | +902.5 nT (+1.92 %) | +0.643° | +0.547° |
+    | Table − IGRF-14, generic pad | 0.647° | +925.9 nT (+2.01 %) | +0.630° | +0.559° |
+    | Table − WMM2025, IREC pad | 0.628° | +890.9 nT (+1.90 %) | +0.617° | +0.548° |
+
+  - *Height and date.* At pad + 3.5 km (near apogee) every difference is within 0.1 nT and 0.001° of its pad value. Over the WMM2025 interval at the IREC pad, WMM2025 − IGRF-14 grows from 0.008° (2025.0) to 0.022° (2030.0): the two secular-variation forecasts differ mainly in declination (−4.55 vs −4.89 arcmin/yr). Table − IGRF-14: 0.540° / +1.43 % (2025.0), 0.637° / +1.94 % (2027.0), 0.789° / +2.72 % (2030.0), about +0.05° per year (the field changes by −119 nT/yr in F, −4.9 arcmin/yr in declination, −2.0 arcmin/yr in inclination).
+  - *Split of the table error at the IREC pad.* The approximations above give 0.335° (same coefficients, against `igrfmagm` IGRF-13 at 2020.0); the field's change since 2020.0 gives 0.360° (`igrfmagm` IGRF-13 at 2020.0 against IGRF-14 at 2026.934). Together 0.634°.
+  - *Reading.* The choice between WMM2025 and IGRF-14 is negligible: their heading references differ by 0.027°. The table's error is about 50 times larger. In simulation the truth and onboard blocks share the table, so the MEKF sees none of it; on a real flight the onboard reference would be off by about 0.6°. For T10 the bench field must come from WMM2025 or IGRF-14 at the session date, not from the table: its inclination error (+0.55°) exceeds the 0.5° acceptance check, and its magnitude error (+1.9 %) would scale the fitted soft-iron matrix (`imuMagCalibrate` fixes |B| to `FieldMagnitude`) by ten times the 0.2 % requirement.
 
 ### ENV-09 (Low): `NEU to LLA` small-area mapping
 
@@ -1678,6 +1701,8 @@ Pitfall: base-workspace selectors persist between runs in one MATLAB session; th
 **NAV-34 global retune, fresh-seed, descent and interference test (2026-12-08).** Nothing tracked changed. Scratch (temporary) `C:\Users\wujia\AppData\Local\Temp\claude\s\241008023044\scratchpad\d17`: `make_proto17.m` → `NRP17.slx` (the scratch model: multipliers on σ_mag, σ_g and the NIS limit for pad and flight, and a magnetometer fault window; the repository model is never saved), `mkcfg.m` (configurations), `mc17.m` (the Monte Carlo harness, written from the metric definitions of `checkNavigationMonteCarlo`; a draw's noise seeds all come from `options.Seed`, here 20261208), `pilot17.m` with `pilot_repo.*`, `pilot_proto.*` and `pilotF_*` (bit-identity and fault sanity), `job1.m` (stage 1a → `p1a_calibrated.*`, `p1a_stressed.*`), `job2.m` (stage 2 → `p2_<profile>_<fault>.*`; it stalled once, in the stressed 20 µT cell, with MATLAB idle for 50 min and about 0.5 GB of free RAM, and was stopped; `job23.m` reran the two missing cells and then stage 1b), `job3.m` (the stage 1b settings, run through `job23.m` → `p1b_<profile>.*`), the analyses `analyze17.py` → `analysis_1a.txt`, `analyze_p2.py` → `analysis_p2.txt`, `analyze_1b.py` → `analysis_1b.txt`, logs `job1.log`, `job2.log`, `job23.log`, and `mekf_current.m` (the MEKF code at f5c2b06 used as the reference). Python with the `.rp-env` interpreter, `-I`.
 
 **NAV-34 step 3 design, barometer apogee detectors (2026-12-08).** Nothing tracked changed. Scratch (temporary) `C:\Users\wujia\AppData\Local\Temp\claude\s\203333752605\scratchpad\baro_apogee`: `run_flights.m` (20 flights, seeds 7000 + 10k + 1..3 for `Sensor.Baro.Noise.Brown/White/Pink`, passed with `setVariable('Sensor',S)`; logs `Sensors` output 3 as `PressMeas`, the truth and the flight phase; the model is loaded and never saved; `Simulink.fileGenControl` keeps `slprj` in `cache\`) → `flights.mat`, `run_flights.log`; `analyse.m` (boxcar sweep, windows 0.1, 0.25, 0.5, 1 s, drops 0.5 to 5 m; ISA altitude referenced to the mean pad pressure) → `analyse.log`; `kf_analyse.m` (2-state and 3-state Kalman detectors against the boxcar, with and without the 5 kPa, 0.3 s spike 10 s before apogee, with and without an innovation gate) → `kf_analyse.log`.
+
+**ENV-08 field-model comparison (2026-12-08).** Nothing tracked changed. Scratch (temporary) `C:\Users\wujia\AppData\Local\Temp\claude\s\158802564070\scratchpad\magcmp`: `magcmp.m` (loads the model without saving it, writes the `Navigation/Magnetic Field Model` block code to `magcmp_onboard.m`, evaluates it with `IGRF13.m` against `wrldmagm` WMM2025 and `igrfmagm` IGRF-14 at both pads and pad + 3.5 km, on 2026-12-08 and from 2025.0 to 2030.0, and checks the model's SHA-256 is unchanged); `env08split.m` (the table against `igrfmagm` IGRF-13 at 2020.0, per component, at both pads and at height 0) → `magcmp.log`.
 
 **NAV-24 fault detection (2026-12-02).** Tracked: the MEKF block, `settings/mekfSettings.m`, `settings/sensorSettings.m`, `tests/checkNavigation.m` group F, `tests/checkNavigationMonteCarlo.m` G1, `docs/imu-calibration-procedure.md` T11. Scratch (temporary) `C:\Users\wujia\AppData\Local\Temp\claude\ef3eaf5a5464b4c7\e5962196-a56c-401e-a7c1-e0519fee8214\scratchpad\nav24`:
 - `make_proto24.m` → `NRP24.slx` (scratch copy: barometer and magnetometer fault injection, magnetometer NIS and magnitude diagnostics, gates with timeout, soft and mask options behind extra `MEKF` fields; defaults reproduce the repository model, `smoke24.m`); `mc24.m`: the harness (same draws as `checkNavigationMonteCarlo`, per-run time series).

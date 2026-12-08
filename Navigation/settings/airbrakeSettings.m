@@ -65,7 +65,7 @@ end
 if strcmp(RocketParameterSet,'calisto') && exist('RocketScenario','var') && ...
         strcmp(RocketScenario,'rocketpy-airbrakes')
     Airbrake.Enabled=1;
-    Airbrake.ControlLawMode=4;
+    Airbrake.ControlLawMode=5;
     Airbrake.ControllerPeriod=Airbrake.MPC.ControllerPeriod;
     Airbrake.LaunchAltitudeMSL=1400;
     Airbrake.MaxLevelRate=Airbrake.MPC.MaxDeploymentRate;

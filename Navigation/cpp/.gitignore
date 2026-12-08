@@ -1,0 +1,4 @@
+# Local build output of the self-tests
+build/
+*.exe
+*.o

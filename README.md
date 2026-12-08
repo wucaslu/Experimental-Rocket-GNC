@@ -65,7 +65,7 @@ at top level; the review folded it into Enviroment.
 | Enviroment | RK4 6-DOF dynamics with a time-varying centre of mass and inertia, solid-motor model (BATES grain regression), Mach/Cd aerodynamics, wind and gusts, Earth rotation, IGRF magnetic field, parachutes | `functions/aux_Rocket`, `functions/aux_Motor` |
 | Sensors | Datasheet-based error models: bias, scale factor, non-orthogonality, mounting rotation, gyro g-sensitivity, nonlinearity, quantization, latency, white/pink/Brown noise, GNSS errors and faults | `settings/sensorSettings.m`, `settings/sensorBuildErrors.m` |
 | Navigation | Onboard calibration correction, launch detector, coarse alignment, and a 16-state MEKF: attitude error, velocity, position, gyro bias, accelerometer bias and a barometric atmosphere-scale state | `functions/aux_MEKF`, `functions/aux_GNSS`, `settings/mekfSettings.m` |
-| Control | Airbrake guidance laws, selected by `Airbrake.ControlLawMode`: 0 apogee predictor, 1 RocketPy's documented law, 2 legacy constrained law, 3 finite-horizon LQR, 4 constrained MPC | `functions/aux_Rocket/rocketAirbrake*.m`, `settings/airbrake*.m` |
+| Control | Airbrake guidance laws, selected by `Airbrake.ControlLawMode`: 0 apogee predictor, 1 RocketPy's documented law, 2 legacy constrained law, 3 finite-horizon LQR, 4 constrained MPC, 5 reference curves; deployment only below `Airbrake.MaxMach` | `functions/aux_Rocket/rocketAirbrake*.m`, `settings/airbrake*.m`; C++ of mode 5 in `cpp/` |
 | Actuator | Command rate limit and physical deployment, which feeds the drag lookup | model blocks |
 | Performance Analysis | Estimate-minus-truth error signals for attitude, velocity, position and biases, feeding scopes and the Monte Carlo metrics (`rocketMonteCarloMetrics.m`) | model blocks |
 
@@ -247,6 +247,7 @@ matlab -batch "cd('Navigation'); addpath('tests'); report = checkNavigation();"
 | `checkImuCalibration` | Recovery of injected errors by the calibration tools, including the real-data input paths | about 70 s |
 | `checkRocketPlant`, `checkRocketAerodynamics`, `checkRocketMotor`, `checkRocketCenterOfMass`, `checkRocketWeather*` | Plant physics against closed-form mechanics and invariants | seconds to minutes |
 | `checkRocketAirbrake*`, `checkAirbrakeLQR`, `checkAirbrakeMPCState`, `checkRocketCd*` | Control laws, actuator and drag lookup | seconds to minutes |
+| `checkAirbrakeCurvesExport` | Mode 5 C++ export: tables and CRC read back from the generated header, float32 rounding, compiles and runs the C++ self-test in `cpp/` with g++ (INFO without g++) | about 30 s |
 | `checkRocketPy*`, `checkMandiocaMotorData`, `checkIrecConfiguration` | Comparison with RocketPy 1.13.0 and the supplied vehicle data | varies |
 
 The checks load the model but never save it, and they restore the path, the
@@ -286,6 +287,7 @@ failed.
 │   ├── settings/                         all parameters, including vehicle data sets
 │   ├── tests/                            check*.m and baselines/
 │   ├── docs/                             IMU calibration procedure and its figures
+│   ├── cpp/                              C++17 flight code checked against MATLAB (mode 5 airbrake law)
 │   └── flight_data*.csv                  RocketPy trajectory used by the legacy model
 ├── .claude/agents/                       Claude Code subagents for review and analysis tasks
 └── LICENSE

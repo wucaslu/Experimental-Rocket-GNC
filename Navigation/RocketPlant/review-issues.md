@@ -43,7 +43,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | SEN-03 | Medium | Provenance | Accel bias value (0.1 mg) contradicts its comment (±400 mg) — **fixed 2026-11-30** (per profile: 20 mg / 2 mg, BMI088) | Sensors |
 | SEN-04 | Medium | Decision | "Stressed" uncalibrated IMU errors: 10.2% accel scale factor, multi-degree misalignment — **fixed 2026-11-30** (`SensorErrorProfile`, default stressed) | Sensors / Navigation |
 | SEN-05 | Medium | Suspected | GNSS dynamics limit (4 g) not enforced; fix stays valid through the ≈17 g boost — **scenario added 2026-11-30**; nominal unchanged by decision | Sensors |
-| SEN-06 | Medium | Gap | Barometer sees ideal static pressure at O: no port position, dynamic, transonic or thermal effects | Sensors |
+| SEN-06 | Medium | Gap | Barometer sees ideal static pressure at O: no port position, dynamic, transonic or thermal effects — **measured 2026-12-08**: a port error Cp·q leaves the apogee altitude intact while GNSS is healthy but corrupts the coast velocity and apogee prediction (tens of metres, up to 184 m at |Cp| = 0.01) and locks the barometer out above about 450–900 Pa; freezing the `s` learning above about 100 m/s removes it (decision 21) | Sensors |
 | SEN-07 | Low | Defect | Barometer saturation block is commented through (no 10–1200 mbar clamp) — **fixed 2026-11-30** | Sensors |
 | SEN-08 | Low | Defect (doc) | Misalignment angles mislabelled: real rotation is √3 × the setting, plus a first-order scale distortion — **labels fixed, then geometry replaced by SEN-20, 2026-11-30** | Sensors |
 | SEN-09 | Low | Approx | Baro LSB 0.007 Pa vs MS5611 output resolution 1 Pa — **fixed 2026-11-30** | Sensors |
@@ -455,6 +455,128 @@ After batch B: `checkSensors` 78 PASS, 0 FAIL, 7 INFO (about 2 min; adds profile
 - **Where:** `Enviroment/Rocket_dynamics/pressure` → `Sensors/Barometer` (no port model).
 - **What:** no static-port position, dynamic-pressure, compressibility or transonic error (IREC reaches Mach 0.94), no thermal lag and no sensor delay. Real barometric errors are largest exactly in the transonic phase.
 - **Proposed action:** add a port-error model (Cp(Mach, α) or a transonic error band) and conversion delay (~9 ms at OSR 4096), or document the limitation.
+- **Physics (research 2026-12-08, your question: does a real barometer sense the dynamic pressure?).** Not directly. A flush side port reads the local static pressure on the skin, p∞ + Cp·q∞. Cp depends on the port's station along the body, the Mach number and the angle of attack; aircraft call this the static-source "position error" (references below). Only a hole facing the flow, like a pitot, would read the full q. The altitude error is Δh = −Cp·V²/(2g), independent of density. At the IREC top speed (310 m/s, Mach 0.94) every 0.001 of Cp is about 4.9 m, reading high for suction (Cp < 0). The error grows with V², so it peaks near burnout and is almost gone at apogee.
+- **Cp estimate for the IREC vehicle (my calculation, not wind-tunnel data).** Linearized slender-body theory: the nose is a line of sources of strength U·S′(ξ) (S the cross-section area), with the Prandtl–Glauert factor β = √(1 − M²) in the kernel; on the cylinder Cp = −2u/U. Von Kármán nose, length 3.56 D, D = 0.1716 m; Cp on the cylinder aft of the nose–body joint (`cp\slender_cp.py`, section E):
+
+  | Station aft of the joint | 0.5 D | 1 D | 2 D | 3 D | 4 D | 6 D | 8 D |
+  |---|---|---|---|---|---|---|---|
+  | Cp, Mach 0 | −0.035 | −0.021 | −0.010 | −0.0060 | −0.0040 | −0.0021 | −0.0013 |
+  | Cp, Mach 0.94 | −0.045 | −0.024 | −0.011 | −0.0061 | −0.0040 | −0.0021 | −0.0013 |
+
+  - **Limits of the estimate.** Near the joint at Mach 0.94 the minimum Cp (about −0.16) is below the sonic value (−0.107), so a small supersonic pocket and a shock are likely there; linear theory cannot represent them. The theory also leaves out the boattail, the fins and the airbrake. Hole size, burrs, flush fit and leak paths of the bay add their own offsets.
+  - **Mach dependence.** On this body Cp 1 D aft grows only about 10 % from Mach 0 to 0.94, so scaling Cp by 1/√(1 − M²) (the "Mach growth" case below) is pessimistic.
+  - **Angle of attack.** With three or more ports around the body the average is Cp ≈ −sin²α; a single port spans +sin²α to −3·sin²α.
+  - **First estimate.** An earlier inline version gave −0.0034 to −0.0048 at 4–8 D; the table is the scripted recomputation of the nose alone.
+- **Related time errors (estimates).** Cavity lag of a 3 L bay vented by orifices, as altitude error at top speed: 4 × 3 mm holes about 1 m, 4 × 2 mm about 6 m, 1 × 2 mm about 89 m; it scales as 1/(hole area)² (SEN-19). MS5611 conversion at OSR 4096: 7.40 / 8.22 / 9.04 ms (min / typ / max, datasheet below), 1.4–2.7 m at 300 m/s depending on how the firmware timestamps samples.
+- **Study 1: the port error in the current MEKF (2026-12-08, on your go-ahead; scratch copy, the repository model was never saved, SHA-256 checked).**
+  - **Set-up.** `NRP06.slx` adds a MATLAB Function `SEN06_port` between `Enviroment/Rocket_dynamics/weather_pressure` and the `pressure` outport, which feeds only `Sensors/Barometer`: p_port = p + q·(Cp0·K(M) + Cα·sin²α), with K = 1, or 1/√(1 − M²) capped at Mach 0.98, and an optional first-order cavity lag τ. q, Mach and α come from the plant's own weather and body-frame airspeed (wind included). With neutral settings it reproduces the repository model exactly (19 metrics, 2 runs, worst difference 0).
+  - **Runs.** 16 configurations × 10 paired flights per IMU profile (seed 20261014), airbrake off as in the IREC preset, so Navigation runs open loop and the flights pair exactly; ignition + 34 s (apogee + about 8 s); 320 flights, 0 failures.
+  - **Apogee-prediction metric.** A drag-ballistic predictor A(h, v) = h + ln(1 + c·v²/g)/(2c), with c fitted from the truth deceleration, applied to the truth and to Navigation. It is a proxy, not the Control law.
+  - **GNSS healthy** (paired difference from no port error, mean over 10 flights; run-to-run sd of the reference 3.6 / 3.4 / 2.5 m):
+
+    | Case | Δp at burnout | Apogee prediction error at burnout + 2 / 5 / 10 s, calibrated | Same, stressed | Barometer lock-out |
+    |---|---|---|---|---|
+    | Cp −0.003 | −140 Pa | −36 / −27 / −8 m | −60 / −34 / −9 m | none |
+    | Cp −0.005 | −233 Pa | −58 / −44 / −14 m | −104 / −58 / −15 m | none |
+    | Cp −0.010 | −465 Pa | −44 / −35 / −11 m (by flight −89 to −8 m at + 2 s) | −184 / −105 / −27 m | calibrated 6 of 10 flights |
+    | Cp −0.020 | −931 Pa | −13 / −8 / −2 m | −36 / −16 / −2 m | every flight |
+    | Cp −0.005, K = 1/√(1 − M²) | up to −581 Pa | −11 / −7 / −2 m | −32 / −15 / −2 m | every flight |
+    | Cp +0.005 | +233 Pa | +61 / +40 / +11 m | +113 / +62 / +15 m | none |
+    | Cp +0.010 | +465 Pa | +12 / +7 / +2 m | +183 / +102 / +25 m | calibrated 9 of 10 flights |
+    | Lag τ = 50 ms | +122 to +130 Pa | +33 / +22 / +7 m | +56 / +31 / +8 m | none |
+    | Cp −0.005 and τ = 50 ms | | −20 / −18 / −5 m | −41 / −25 / −6 m | none |
+
+  - **Finding 1: the apogee altitude is safe while GNSS is healthy.** Its paired change is at most 0.35 m in every case.
+  - **Finding 2: the scale `s` absorbs the error and moves it into velocity.** During the boost `s` (MEKF state 16) takes up the port error at its rate limit (0.05/s), reaching 1.02–1.07 at burnout for Cp −0.005 to −0.010. After burnout q collapses faster than `s` may unlearn, and the leftover pressure mismatch goes into the vertical velocity: −9.8 m/s at burnout for Cp −0.005, stressed. The error decays over about 10 s. A suction port makes Navigation under-predict the apogee in the airbrake's decision window.
+  - **Finding 3: past a threshold the barometer locks out.** When Δp near burnout exceeds roughly 450–900 Pa, the NIS gate (25) rejects the barometer 3.7–4.6 s after ignition, and nothing re-admits it (NAV-24, no timeout). 1070–1170 of about 1300 ascent samples are rejected, with `s` frozen at 1.06–1.12 (0.92–0.93 for Cp > 0). The coast prediction is then better (GNSS and IMU), but the barometer is lost for the rest of the flight (descent not simulated).
+  - **Finding 4: an early GNSS loss freezes `s` contaminated.** GNSS was lost from ignition + 8 s (receiver and `GNSSConfig` windows). Apogee altitude error, paired against no port error (which itself gives −0.9 / −1.7 m):
+
+    | Case | Calibrated | Stressed |
+    |---|---|---|
+    | Cp −0.005 | −39 m | −46 m |
+    | Cp −0.010 | −41 m (−12 to −74 m by flight) | −87 m |
+    | Cp +0.010 | +9.5 m | +90 m |
+
+  - **Finding 5: with `baro_scale_enabled = false` (fixed ISA, no gate) the error goes into altitude.** Cp −0.010 puts +52 / +50 m into the altitude at burnout, and rejected GNSS fixes rise from 65 to 98 (calibrated). With `s` on, no GNSS fix was rejected in any case.
+  - **Finding 6: small effects.** The angle-of-attack term stays below 10 Pa in these flights. A 50 ms lag acts like Cp ≈ +0.0026 and partly cancels a suction port.
+- **Study 2: MEKF mitigations (2026-12-08, your choice "Test mitigations"; scratch only).**
+  - **Prototype.** `NRP06M.slx` is `NRP06.slx` plus three `MEKF` fields whose defaults reproduce the model (NRP06M against study 1: worst difference 0, no error and Cp −0.005, 2 flights):
+    - `mit_k`: barometer variance + (k·q̂)², q̂ = ½·ρ_ISA(ĥ)·|v̂|², from the filter's own speed and the onboard ISA density;
+    - `mit_vmax`: skip the barometer update while |v̂| exceeds the threshold;
+    - `mit_sfreeze_v`: no scale learning (barometer and GNSS updates) while |v̂| exceeds the threshold; the barometer update itself stays.
+  - **Method: offline replay.** The MEKF's exogenous inputs were captured at 50 Hz on 40 Simulink flights (10 per profile, GNSS healthy and lost from ignition + 8 s). The block code (`mekf06m.m`) was then re-run in MATLAB, with the port error added to the captured barometer samples from the plant's truth q, Mach and p.
+  - **Checks.**
+    - Replay against Simulink, no port error: 2e-12.
+    - Offline injection against Simulink's injection: within the 1 Pa sensor quantization. Metrics agree within 0.5 m on the pilot and within 0.9 m across the campaign, except at the lock-out threshold, where one borderline flight in ten can flip (calibrated Cp +0.010, so its no-mitigation outage value differs from study 1).
+    - Mitigations against Simulink: within 0.03 m.
+    - Branching every mitigation from the pad state at ignition − 1 s: identical metrics.
+  - **Size.** 14 port cases × 13 mitigations × 10 flights × 2 profiles = 3640 replays, in 22 min.
+  - **GNSS healthy.** RMS of the apogee-prediction error over flights and the 8 port cases with |Cp| ≤ 0.01 (Cp −0.003, −0.005, −0.010, +0.005, +0.010, −0.005 with Mach growth, 50 ms lag, Cp −0.005 with lag). The last column counts flights with gate rejections, out of 90 per profile including Cp −0.020:
+
+    | Mitigation | Burnout + 2 / 5 / 10 s, calibrated | Same, stressed | Flights with gate rejections, cal. / str. |
+    |---|---|---|---|
+    | none | 42.7 / 31.5 / 9.6 m | 112 / 63 / 16 m | 34 / 20 |
+    | noise, k = 0.005 | 10.3 / 18.7 / 9.4 m | 22.9 / 31.5 / 11.7 m | 0 / 0 |
+    | noise, k = 0.010 | 8.9 / 10.6 / 7.6 m | 12.7 / 16.0 / 9.2 m | 0 / 0 |
+    | noise, k = 0.020 | 8.7 / 7.9 / 5.4 m | 10.5 / 8.9 / 6.6 m | 0 / 0 |
+    | skip baro above 100 m/s | 8.6 / 7.2 / 2.6 m | 9.8 / 6.8 / 3.7 m | 0 / 0 |
+    | skip baro above 150 m/s | 8.6 / 7.2 / 2.9 m | 9.8 / 6.8 / 3.9 m | 0 / 0 |
+    | skip baro above 200 m/s | 8.6 / 7.3 / 5.4 m | 9.8 / 6.9 / 6.1 m | 4 / 0 |
+    | freeze `s` above 100 m/s | 8.6 / 7.2 / 2.6 m | 9.7 / 6.8 / 3.7 m | 0 / 0 |
+    | freeze `s` above 200 m/s | 8.5 / 7.2 / 5.3 m | 9.3 / 6.6 / 6.1 m | 3 / 0 |
+    | k = 0.010 and freeze `s` above 200 m/s | 8.6 / 7.2 / 4.1 m | 9.6 / 6.8 / 4.9 m | 0 / 0 |
+
+    Also run: k = 0.0025 and 0.040, and skip above 250 m/s (lock-outs return: 9 of 90 calibrated flights).
+  - **GNSS lost from ignition + 8 s** (mean apogee altitude error at Cp −0.010 / −0.005 / 0 / +0.010):
+
+    | Mitigation | Calibrated | Stressed |
+    |---|---|---|
+    | none | −41 / −40 / −0.9 / +16 m | −89 / −48 / −1.7 / +89 m |
+    | noise, k = 0.010 | −78 / −41 / −1.0 / +78 m | −79 / −42 / −2.0 / +78 m |
+    | skip baro above 100 m/s | −11 / −11 / −11 / −11 m | −4.0 / −3.7 / −3.4 / −2.8 m |
+    | freeze `s` above 100 m/s | −11 / −11 / −11 / −11 m | −2.7 / −3.0 / −3.3 / −3.9 m |
+    | freeze `s` above 200 m/s | −11 / −11 / −3.9 / −11 m | −2.8 / −3.3 / −1.2 / −3.8 m |
+
+  - **Cost with a perfect port** (Cp = 0, paired against no mitigation), common to every mitigation:
+    - apogee prediction −8.5 to −9.5 m (calibrated) and −7.6 to −11.2 m (stressed) at burnout + 2 s, −2 to −6 m at + 5 s and about −1 m at + 10 s (sd about 2 m);
+    - vertical velocity at burnout −0.5 m/s (calibrated) and −1.1 m/s (stressed);
+    - apogee altitude +0.03 m.
+
+    Without the barometer's help in the boost, the IMU + GNSS vertical velocity carries that bias at burnout (cause not investigated). Without mitigation the error grows by about 11 m (calibrated) or 20 m (stressed) per 0.001 of |Cp| at + 2 s, so a mitigation wins once |Cp| exceeds about 0.001.
+  - **Reading 1: noise scaled with q protects the velocity but not `s`.** This is the fix of the TinkerRocket and AltOS references. With k = 0.010 at Cp −0.010 (calibrated), `s` at burnout is 1.073, against 1.069 without mitigation. A port error is a slowly varying bias, not white noise: with GNSS holding the altitude, the filter can only explain the persistent mismatch through `s`, and averaging many samples gets it there anyway. After an early GNSS loss `s` stays contaminated, so the apogee error is as large as without mitigation or larger (calibrated Cp −0.010: −78 m against −41 m). The filters of those references have no atmosphere-scale state, which is why the same fix is enough for them.
+  - **Reading 2: speed gates at 100–150 m/s remove the damage.** Skipping the barometer, or freezing only the `s` learning, removes the port damage in healthy flight and every lock-out, and makes the outage error independent of Cp. Their cost is that `s` learns only after the speed falls below the threshold (about 17 s after ignition in stressed flight 1). After an early GNSS loss the real atmosphere's departure from ISA is then never learned: −11 m (calibrated) and −3 m (stressed) at apogee with a perfect port, against −0.9 / −1.7 m without the gate. This atmosphere is close to ISA (`s` ≈ 0.9945); on a forecast day further from ISA (NAV-33) the cost would be larger.
+  - **Reading 3: the threshold is a trade.** At 200 m/s `s` learns earlier: the perfect-port outage error is −3.3 to −3.9 m (calibrated). But port error leaks back in: the RMS at + 10 s is 5.3–5.4 m instead of 2.6 m, and 3–4 of 90 calibrated flights see a few gate rejections. At 250 m/s the lock-outs return.
+  - **Reading 4: skip and freeze behave the same here.** Freezing `s` keeps the barometer for altitude, which would matter if GNSS failed during the boost (not tested).
+- **Limits of both studies:**
+  - airbrake off (open loop) and descent not simulated;
+  - one atmosphere family (the standard IREC weather with its Monte Carlo dispersions, `s` ≈ 0.9945);
+  - constant Cp with no shock model (one Prandtl–Glauert growth case only);
+  - GNSS outage only from ignition + 8 s; thresholds only at 100 / 150 / 200 / 250 m/s;
+  - a drag-ballistic predictor as proxy for the Control law; 10 flights per cell;
+  - the offline injection omits the 1 Pa requantization.
+- **Proposed action (2026-12-08), decision 21 in section D:**
+  1. Add the port error and the cavity lag to the plant as `Sensor.Baro` settings (Cp0, Cα, Mach factor, τ; default 0, bit-identical), with a Monte Carlo dispersion of Cp.
+  2. Add the `s`-learning speed gate to the MEKF as an option (default off, bit-identical). Tune the threshold on a forecast atmosphere further from ISA (NAV-33) and with outages at several times.
+  3. Hardware guidance (my estimates): port 3–4 D aft of the nose–body joint and at least 2 D ahead of the boattail, fins and airbrake; 3–4 flush, deburred holes around the body; cavity τ below 10 ms.
+  4. Fit the real Cp and τ from the first flight's logs: Δp = p_baro − p_ref(h_GNSS) against q from the GNSS velocity, with the descent under parachute (q ≈ 200 Pa) as the pressure–altitude reference. A GNSS height good to ±3–5 m gives Cp to about ±0.001 at q ≈ 50 kPa.
+- **References** (checked 2026-12-08; what each one supports):
+  - W. Gracey, *Measurement of Static Pressure on Aircraft*, NACA Report 1364, 1958 (NTRS 19930092348; same title as NACA TN 4184, 1957). Errors of static-pressure sources due to their position in the aircraft's flow field (ahead of the nose, wing tip and fin), static-tube and vent errors at angle of attack, flight calibration. Abstract read; full text not read.
+  - W. Gracey, *Measurement of Aircraft Speed and Altitude*, NASA RP-1046, May 1980 (NTRS 19800015804). Calibrations of static-pressure installations (fuselage nose, wing tip, fin, fuselage vent); lag and leak error equations. Abstract read.
+  - W. Gracey, *The Measurement of Pressure Altitude on Aircraft*, NACA TN 4127, October 1957 (NTRS 19930084876). Record only; the scan could not be read.
+  - Wikipedia, "Position error" (revision 1339321393, 19 February 2026). Secondary summary: no point on an aircraft reads free-stream static pressure at every angle of attack, and the residual error is corrected with a calibration across the speed range. It cites Gracey's NACA Report 1364 and FAR 23.1325(e), the static-system error limit.
+  - TinkerRocket flight computer (Tinkerbug-Robotics), GitHub issue #1579 and pull request #1582, 7 October 2026.
+    - Data: flight logs of five amateur airframes, replayed against an IMU-integrated height.
+    - Error law: the static-port error is fitted as c·q, with c from −0.015 to +0.012 m/Pa depending on the airframe (sign set by the installation), giving −102 to +64 m at burnout at 84–133 m/s.
+    - Fix: barometer variance (2 m)² + (0.0075 m/Pa · q)², with q from the filter's own speed.
+    - Caveats: one team's numbers, harness private, logs not published. By my conversion (ρ ≈ 1.1 kg/m³), c corresponds to |Cp| up to about 0.16, far above the slender-body values above, which suggests ports near a shoulder or not flush.
+  - Altus Metrum mailing list, "Re: High speed ejection - strange pressure data", 29 May 2022 (B. Duke, quoting K. Packard on the AltOS firmware).
+    - Earlier firmware ignored barometric data above Mach 1, which caused trouble with accelerometer offsets in sustained supersonic flight.
+    - The barometer was then re-introduced above Mach 1 with a larger error margin.
+    - On the flight discussed, a large barometric offset slowly pulled the filter's vertical speed off, giving an early apogee estimate and a false drogue transition: the same mechanism as finding 2 of study 1.
+  - TE Connectivity, MS5611-01BA03 datasheet (06/2017). ADC conversion time at OSR 4096 7.40 / 8.22 / 9.04 ms (min / typ / max); resolution 0.012 mbar.
+  - Not used, could not be verified: the DTIC report on T-38C pressure-error corrections (ADA614715, access refused), a Raven3 wiring note (no Mach statement readable) and D. W. Schultz's Kalman-filter apogee-detection paper (PDF unreadable).
+- **Linked:** SEN-19 (lag, measured here as a port-error case), SEN-21 (thermal), SEN-26 (pressure transients), NAV-24 (no re-admission after a rejection), NAV-25 (barometer R near Mach 1), NAV-33 (`s` after GNSS loss), NAV-34 (apogee flag uses the barometer), CTL-03.
+- **Status: measured 2026-12-08** (research, effect study, mitigation study). No model, setting or baseline changed. Decision 21 pending.
 
 ### SEN-07 (Low): barometer saturation commented through
 
@@ -536,6 +658,7 @@ Added 2026-11-30 at your request. These are missing modeling effects, not defect
   - *What:* air in the port tube and cavity responds with a time constant τ. Altitude error ≈ vertical speed × τ; at about 300 m/s, τ = 50 ms already gives about 15 m. This adds to the port/transonic error in SEN-06.
   - *Proposed:* first-order (or Helmholtz second-order) filter on pressure, with τ from the port geometry.
   - *Verify:* step and ramp response in the harness.
+  - *Measured 2026-12-08 (SEN-06 study):* a 50 ms first-order lag gives +122 to +130 Pa at burnout and acts like Cp ≈ +0.0026 (apogee prediction +33 / +56 m at burnout + 2 s, calibrated / stressed). An orifice estimate for a 3 L bay gives about 1 m of altitude error with 4 × 3 mm holes and about 89 m with a single 2 mm hole.
 - **SEN-20 (Low): full IMU geometry calibration model.** Separate scale factor per axis, a 3-parameter non-orthogonality term, and a separate orthonormal mounting rotation (e.g. from a rotation vector). Replaces `I + ε·E_cross` and fixes SEN-08 properly. *Verify:* recover the injected parameters with a simulated tumble calibration.
   - **Status: implemented 2026-11-30 (settings only).** `OR = (I + N)·expm(skew(θ))` with symmetric zero-diagonal N, per-axis `ScaleFactor` vectors, `MisalignmentAngle = |θ|`; `E_cross`/`eps_*` removed. Evidence: `checkSensors` S18 and S24 (polar factors equal I + N and the exact rotation to 1e-12). ~~Open: the tumble-calibration recovery test.~~
   - **Recovery test covered (recorded 2026-12-01).** `tests/checkImuCalibration.m` (commit 9364908, tools ad6a8a2) builds synthetic calibration data with this error law and the stressed profile and recovers the injected parameters: B1–B2 six/26-position tumble (bias, scale factor, non-orthogonality, quadratic term) within 4σ; B3 covariance consistency over 200 runs (0.976); B4 hand tumble with 24 unknown orientations within 4σ; B5 body alignment, residual rotation 0.001°; B6 centrifuge; C4–C5 gyro rotation methods. Rerun 2026-12-01: 40 PASS, 0 FAIL, 25 INFO (≈70 s). It tests the data reduction on simulated data, not a real IMU (VAL-01).
@@ -1041,7 +1164,7 @@ The full records are the dated blocks at the top of this section; these entries 
 - **Evidence 2: `s` on versus off** (4-run Monte Carlo per case, `stressed`, forecast atmosphere): healthy GNSS coast RMS 1.6 m (`s` on) vs 7.5 m (off); apogee +0.2 vs +1.6 m. GNSS lost at 8 s: `s` on −24.9 m (forecast), −28.2 m (+15 K); `s` off (legacy additive ISA plus pad offset) +1.6 m on the forecast day (the additive fit happens to suit it) but **−186 m on the +15 K day**. So `s` bounds the error whatever the day; the additive path does not.
 - **Evidence 3: why one nominal flight and the Monte Carlo mean differ** (GNSS lost at 8 s): the deterministic nominal seeds give −12 m and s(8 s) = 0.9947; the Monte Carlo means are −25 m and 0.9993. A seed sweep attributes it to the **GNSS noise seeds**: six random GNSS seed sets alone give s(8 s) 0.9965–1.0004 and apogee −17 to −30 m; Monte Carlo draws with the GNSS seeds reset to nominal give 0.9954–0.9967 and −10 to −15 m (all other dispersions together: sd 0.0006 in `s`, ≈ 1 m); barometer seeds alone give 0.9944–0.9953, ≈ 1 m. Over the six seeds s(8 s) correlates −1.00 with the GNSS height error in 3–8 s (−0.0009 in `s` and +2.9 m of apogee error per metre); across all 18 runs the apogee error is −3.2 m per +0.001 in s(8 s) (corr −0.93). The nominal seeds are a favourable draw (fresh-fix height error ≈ +3.4 m versus an *estimated* ≈ −0.6 m for the random seeds). **A single nominal flight understates the early-outage error by about a factor of two.**
 - **Measurement pitfall (fixed in my analysis, worth keeping):** the logged held GNSS output (Sensors output 5) is a 10 Hz sample-and-hold, so comparing it with the truth at the poll time shows an apparent −9 m "GNSS low in boost" (up to 0.1 s × 300 m/s). The MEKF uses fresh fixes only, at age 0 (`Sensor.GPS.Delay = 0`), and the receiver model has no speed-dependent error. Compared with the truth at the acquisition epoch (`fix_info` row 3), the GNSS height error is +2.9 to +4.2 m (sd 1.3–1.9 m) from the pad to 20 s. Always compare at the acquisition epoch.
-- **Risk:** an early GNSS loss (first ≈ 15 s) leaves a −10 to −30 m apogee-prediction error that the airbrake law cannot see; it adds to CTL-03. Not covered: dynamic, port and transonic barometer errors (SEN-06, which `s` would partly absorb in a real flight), other outage lengths or windows, reacquisition, other forecast days, calibrated sensors, N larger than 4–6.
+- **Risk:** an early GNSS loss (first ≈ 15 s) leaves a −10 to −30 m apogee-prediction error that the airbrake law cannot see; it adds to CTL-03. Not covered: dynamic, port and transonic barometer errors (SEN-06, which `s` would partly absorb in a real flight; confirmed 2026-12-08, see SEN-06: `s` absorbs the port error during the boost and freezes contaminated after an early GNSS loss), other outage lengths or windows, reacquisition, other forecast days, calibrated sensors, N larger than 4–6.
 - **Proposed action:** (1) set a requirement for the apogee error after GNSS loss (no requirements document exists); (2) test options that could cut the 8 s case, none tried yet: a prior on `s` from the launch-time forecast (the pad-temperature prior, `s ≈ T_ISA/T_pad`, was judged too coarse for the healthy case, 0.003–0.007 against what is learned by 8 s, but was not tried for an outage), or a two-parameter profile (`s` plus an additive offset); (3) have Control widen its apogee uncertainty or hold deployment after GNSS loss (CTL-03); (4) repeat with calibrated sensors, larger N and a second forecast day. Delaying the learning gate cannot help an outage (`s` would never be learned), so that option is dropped.
 - **Decision recorded:** `s` stays in the MEKF as state 16 (recommendation of 2026-12-05; a separate filter would either loop through the MEKF altitude or double-use GNSS). No code, setting or baseline was changed.
 - **Also noted:** MATLAB `webread` of the Open-Meteo API timed out after 30 s on this machine while `curl` returned in 0.28 s, so `refreshRocketWeatherForecast` may fail on some networks (cause not identified). The tracked cache `RocketPlant/weather/open-meteo-forecast.mat` is a Calisto-site file and was not overwritten; the IREC forecast cache and the harnesses (`seed_test.m`, `seed_late.m`, `mc_s.m`, `fly_cases.m`, `irecForecastWeather.m`) were scratch files outside the repository.
@@ -1638,6 +1761,7 @@ Requested after the integration review. These are not repeats of the items above
 18. **Prelaunch pad length (NAV-35).** (1) keep 50 s; (2) default 30 s: 25 % less simulated time, 10-run result the same as 20 s; (3) default 20 s: 37 % less simulated time, 30-run result indistinguishable from 50 s (wall time per run only about 3 % shorter while a run spent 31 s initializing; about 16 % shorter since the decision 19 fix: 10.1 s against 8.5 s per run at pad 50 s and 20 s, 5 runs each, in one slow session); (4) keep 50 s as the default and let exploratory campaigns (apogee-only, Sobol, airbrake studies) set a shorter pad as a run-time option, which changes no baseline. Changing the default means refreshing the three baselines and the nominal times quoted in this ledger (section B3 NAV-35). **Decided 2026-12-07: (3) default 20 s**, on your instruction "Change for 20 s until the temperature effects are modelled"; implemented and checked (NAV-35 "Implementation"), revisit with SEN-21; uncommitted when written.
 19. **Monte Carlo initialization time (NAV-35, "Where the run time goes").** Each case spends about 31 s in initialization against 3 s of flight; cause found (section B3, NAV-35, "Where the run time goes"): six charts read `Rocket`, `Weather` and `GNSSConfig` as non-tunable parameters, so every new value set rebuilds them. (1) leave as is; (2) set `Tunable` on those ten parameter data (four truth charts and the two GNSS charts, by script; no block code or wiring changes): tested on a scratch copy, 11 flights and the 30-run campaigns of both profiles bit-identical, about 3 s per run instead of about 35 s; it edits the model (done, see the checks in the NAV-35 bullet); (3) only a persistent code-generation folder (repeated campaigns with the same draws reuse the builds; a new campaign still pays 31 s per run; untested). **Decided 2026-12-07: (2), applied on your go-ahead** (model SHA-256 a8986ab2...4b46); uncommitted when written.
 20. **Apogee flag and altitude (NAV-34 step 3a).** Your requirements of 2026-12-08: a flag, not a phase state; its purpose is the altitude of the apogee during the flight; detectable with one or more barometers; the DESCENT latch (v ≤ -5 m/s) as redundancy. Evidence and the recommendation are in section B3, NAV-34 "Step 3 design". Open questions: (a) **detector**: (1) boxcar over the barometer altitude, 0.25 s window, drop below the running peak (recommended: two parameters, no lockout; 0.56 s after apogee with 1 m, 0.74 s with 2 m, 0 early in 20 flights), (2) a 2-state Kalman filter on the barometer (about 0.3 s after apogee at v ≤ -2 m/s, the same altitude error, more to tune, locks out when gated), (3) both; Measured 2026-12-08 (later), section B3 NAV-34: the published 3-state pressure filter (EuRoC 2025 report), as printed, flags 0.12 s **before** the apogee in every run (a bias of its model; at most 1.85 m/s upward), is spike-prone alone and spike-proof only with a 2-of-3 vote over three barometers; (b) **drop D** 1 m or 2 m (2 m recommended; the DESCENT latch fires 0.58 s after apogee); (c) a **plausibility gate** on the Navigation vertical speed (barometer vote only below about +10 to +20 m/s; untested, to be measured with the spike and dropout scenarios of SEN-26); (d) a **backup timer** after the COAST latch (limit about 30 s, from the Monte Carlo coast-to-apogee 21.9 to 23.5 s); (e) the flag as the **OR of the paths** while it is informational, and a 2-of-3 vote before it ever triggers a deployment (3c); (f) the **reported altitude**: the peak of the Navigation estimate, with the barometer peak as a second output (the barometer peak is 5 m low on the model's atmosphere and about 180 m low on a day 15 K warm; estimated); (g) build **3a** now (settings struct, flag, held altitude, per-path log, checks in `checkFlightPhase` and the Monte Carlo phase group, flights bit-identical), or later, and 3b-3d afterwards. **Open (your decision)**; nothing built.
+21. **Static-port error of the barometer (SEN-06).** Options of the 2026-12-08 studies (section B, SEN-06): (1) record only; (2) plant port-error and lag settings with a Monte Carlo dispersion of Cp (default 0, bit-identical); (3) option 2 plus an MEKF option that freezes the `s` learning above a speed threshold (default off, bit-identical), after a threshold study on a forecast atmosphere further from ISA and with GNSS outages at several times; (4) barometer noise scaled with the dynamic pressure (not recommended: `s` still absorbs the port error, and the error after an early GNSS loss stays as large). Every option includes the hardware guidance to the team and a Cp fit from the first flight's logs. Recommendation: (3). Pending.
 
 ## E. Evidence and reproduction
 
@@ -1723,6 +1847,12 @@ Pitfall: base-workspace selectors persist between runs in one MATLAB session; th
 **NAV-34 step 3, the published apogee detector (2026-12-08, later).** Nothing tracked changed. Scratch (temporary) `C:\Users\wujia\AppData\Local\Temp\claude\s\606042229952\scratchpad\ada`: `ada_flights.m` (the 20 flights of the entry above, same seeds and logging; checks the model SHA-256 before and after) → `ada_flights.mat`, `ada_flights.log`; `ada_analyse.m` (boxcar reference, ADA as printed and variants, 2-of-3 vote, 5 kPa spike) → the table in section B3 NAV-34; `ada_check.m` (noise-free input, arming at liftoff, truth speed at the flag). Source report: the GNC appendix of the 2025 EuRoC report (Appendix O.3, image-only PDF), kept outside the repository.
 
 **ENV-08 field-model comparison (2026-12-08).** Nothing tracked changed. Scratch (temporary) `C:\Users\wujia\AppData\Local\Temp\claude\s\158802564070\scratchpad\magcmp`: `magcmp.m` (loads the model without saving it, writes the `Navigation/Magnetic Field Model` block code to `magcmp_onboard.m`, evaluates it with `IGRF13.m` against `wrldmagm` WMM2025 and `igrfmagm` IGRF-14 at both pads and pad + 3.5 km, on 2026-12-08 and from 2025.0 to 2030.0, and checks the model's SHA-256 is unchanged); `env08split.m` (the table against `igrfmagm` IGRF-13 at 2020.0, per component, at both pads and at height 0) → `magcmp.log`.
+
+**SEN-06 static-port study (2026-12-08).** Nothing tracked changed. Scratch (temporary) `C:\Users\wujia\AppData\Local\Temp\claude\s\340134229406\scratchpad\sen06`:
+- Study 1: `make_proto06.m` → `NRP06.slx` (the `SEN06_port` block; the repository model is loaded, never saved, and its SHA-256 is checked), `mkcfg06.m`, `mc06.m` (paired Monte Carlo harness and metrics), `pilot06.m` (`pilot06.log`: bit-identity and injection checks), `job06.m` (`job06.log`) → `c06_calibrated.mat/.csv`, `c06_stressed.mat/.csv`; `analyze06.py`; `plot06.m` → `sen06_series_calibrated_run1.png`, `sen06_series_stressed_run1.png`; `inspect1.m`, `inspect2.m`, `inspect3.m` (model wiring).
+- Study 2: `make_proto06m.m` → `NRP06M.slx` and `mekf06m.m` (the MEKF block code with the mitigation fields, renamed for the replay), `mkcfg06m.m`, `mc06m.m` (adds the input capture), `pilot06m.m` (`pilot06m.log`, `pilot06m_rep.log`), `check_branch06.m`, `job06m_cap.m` → `caps\` (40 capture files), `replay06.m`, `job06m_rep.m` → `rep06_calibrated.mat/.csv`, `rep06_stressed.mat/.csv` (logs `job06m_cap.log`, `job06m_rep_cal.log`, `job06m_rep_str.log`), `run06m.sh`; `xcheck06m.py` (replay against study 1), `analyze06m.py` → `analysis06m.txt`, `peek06m.py`; `plot06m.m` → `sen06_mitigations_summary.png`, `sen06_mitigations_series_stressed_run1.png`.
+- Cp estimate: `..\cp\slender_cp.py` (run with `.rp-env\Scripts\python.exe -I`). Ledger edit: `ledger\apply_ledger.py`, `ledger\sen06_section.md`, `ledger\sen06_evidence.md`, `ledger\ledger_before.md`.
+Pitfall: the logged Navigation altitude (Navigation output 3) is `h0 - Down`, not `-Down`; a replay must add `h0`.
 
 **NAV-24 fault detection (2026-12-02).** Tracked: the MEKF block, `settings/mekfSettings.m`, `settings/sensorSettings.m`, `tests/checkNavigation.m` group F, `tests/checkNavigationMonteCarlo.m` G1, `docs/imu-calibration-procedure.md` T11. Scratch (temporary) `C:\Users\wujia\AppData\Local\Temp\claude\ef3eaf5a5464b4c7\e5962196-a56c-401e-a7c1-e0519fee8214\scratchpad\nav24`:
 - `make_proto24.m` → `NRP24.slx` (scratch copy: barometer and magnetometer fault injection, magnetometer NIS and magnitude diagnostics, gates with timeout, soft and mask options behind extra `MEKF` fields; defaults reproduce the repository model, `smoke24.m`); `mc24.m`: the harness (same draws as `checkNavigationMonteCarlo`, per-run time series).

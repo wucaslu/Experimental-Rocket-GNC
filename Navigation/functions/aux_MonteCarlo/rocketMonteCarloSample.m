@@ -135,6 +135,11 @@ vars.v0=nominal.v0+sample.NavVelocityErrorNEDMps;
 vars.bg0=nominal.bg0+sample.NavGyroBiasErrorRadps;
 vars.ba0=nominal.ba0+sample.NavAccelBiasErrorMps2;
 vars.Airbrake.LaunchAltitudeMSL=R.AltitudeMSL; % known surveyed site per case
+if isfield(vars.Airbrake,'Curves') && vars.Airbrake.Curves.LaunchAltitudeMSL~=R.AltitudeMSL
+    % Mode 5 reference curves use the onboard atmosphere at the launch site.
+    vars.Airbrake.Curves=rocketAirbrakeReferenceCurves(vars.Airbrake,vars.CdLookup, ...
+        vars.Airbrake.Curves.TargetAGL);
+end
 [vars.pressure0,~]=ISA_model(0,vars.LLA0(3)); % nominal startup model, not true weather
 if sample.LaunchAltitudeOffsetM~=0 && vars.Sensor.GPS.SourceAltitudeIsMSL
     vars.Sensor.GPS.GeoidSeparation=geoidheight(rad2deg(R.Latitude), ...

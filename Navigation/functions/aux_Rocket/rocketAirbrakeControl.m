@@ -60,7 +60,7 @@ mode=0;
 if isfield(Airbrake,'ControlLawMode'), mode=Airbrake.ControlLawMode; end
 assert(isscalar(mode) && isfinite(mode) && ...
     (mode==0 || mode==1 || mode==2 || mode==3 || mode==4), ...
-    'Airbrake:InvalidControlLawMode','ControlLawMode must be numeric zero through four.');
+    'Airbrake:InvalidControlLawMode','ControlLawMode must be numeric zero through four (mode 5 lives in the Control block and rocketAirbrakeCurveCommand).');
 if numel(state)<9 && (mode==3 || mode==4),memory(9)=memory(1);end
 period=Airbrake.Ts*Airbrake.PredictionEvery;
 if mode~=0 && isfield(Airbrake,'ControllerPeriod'), period=Airbrake.ControllerPeriod; end
@@ -92,8 +92,16 @@ boostSeen=memory(3)>0.5 || (forceProjectionNeeded && ...
     fUp>=Airbrake.BoostSpecificForceUp);
 coastLatched=memory(4)>0.5 || (forceProjectionNeeded && boostSeen && ...
     v>=Airbrake.ArmUpVelocity && fUp<=Airbrake.CoastSpecificForceUp);
+% Mach gate (review item CTL-04, 2026-12-08), as Control/Flight_enable:
+% Navigation ground speed over the onboard ISA sound speed. Structs without
+% MaxMach keep the upward-speed gate alone.
+belowMach=true;
+if isfield(Airbrake,'MaxMach')
+    [~,~,soundSpeed]=rocketPlantAtmosphere(positionNEU(3));
+    belowMach=norm(velocityNEU)/soundSpeed<Airbrake.MaxMach;
+end
 gate=isfinite(globalEnable) && globalEnable~=0 && feedbackValid && ...
-    ascentSeen && coastLatched && v<Airbrake.MaxUpVelocity && ~stopped;
+    ascentSeen && coastLatched && v<Airbrake.MaxUpVelocity && belowMach && ~stopped;
 if mode==1
     gate=isfinite(globalEnable) && globalEnable~=0 && feedbackValid && coastLatched;
 elseif mode==2

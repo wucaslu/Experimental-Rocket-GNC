@@ -50,7 +50,12 @@ if options.RunSimulations
 end
 nominal=prepareNominal(options,navigationDirectory);
 if ~isempty(options.ControlEnabled),nominal.Airbrake.Enabled=double(options.ControlEnabled);end
-if ~isempty(options.TargetApogeeAGL),nominal.Airbrake.TargetApogeeAGL=options.TargetApogeeAGL;end
+if ~isempty(options.TargetApogeeAGL)
+    nominal.Airbrake.TargetApogeeAGL=options.TargetApogeeAGL;
+    % Mode 5 reference curves belong to one target (CTL-04, 2026-12-08).
+    nominal.Airbrake.Curves=rocketAirbrakeReferenceCurves(nominal.Airbrake, ...
+        nominal.CdLookup,nominal.Airbrake.TargetApogeeAGL);
+end
 folder=char(options.OutputDirectory);
 if isempty(folder)
     stamp=char(datetime('now','TimeZone','UTC','Format','yyyyMMdd_HHmmss_SSS'));

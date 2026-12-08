@@ -37,6 +37,7 @@ airbrakeSummary = struct('ControlMode','Automatic proportional airbrake', ...
     'ApogeeSampleTimeS',airbrakeTime(airbrakePeakIndex), ...
     'MaximumDeploymentLevel',max(airbrakeLog(:,11)), ...
     'StartUpSpeedThresholdMps',Airbrake.MaxUpVelocity, ...
+    'StartMachThreshold',Airbrake.MaxMach, ...
     'StopDownSpeedMps',Airbrake.StopDownSpeed);
 save(fullfile(airbrakeResultsDirectory,'simulation.mat'), ...
     'out','Rocket','Weather','CdLookup','Airbrake','airbrakeSummary');
@@ -57,9 +58,14 @@ grid on; ylabel('Deployment level'); ylim([0 1.05]);
 legend('Actuator target','Actual','Location','best');
 nexttile;
 plot(out.AirbrakeControl.Time,airbrakeLog(:,2)); hold on;
-yline(Airbrake.MaxUpVelocity,'--'); yline(-Airbrake.StopDownSpeed,'--');
+if isfinite(Airbrake.MaxUpVelocity), yline(Airbrake.MaxUpVelocity,'--'); end
+yline(-Airbrake.StopDownSpeed,'--');
 grid on; ylabel('Upward velocity (m/s)'); xlabel('Simulation time (s)');
-legend('Navigation','Start speed limit','Stop speed','Location','best');
+if isfinite(Airbrake.MaxUpVelocity)
+    legend('Navigation','Start speed limit','Stop speed','Location','best');
+else
+    legend('Navigation','Stop speed','Location','best');
+end
 exportgraphics(airbrakeFigure,fullfile(airbrakeResultsDirectory,'airbrake.png'), ...
     'Resolution',160);
 disp(airbrakeSummary);

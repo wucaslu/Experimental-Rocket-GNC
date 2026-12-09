@@ -9,17 +9,29 @@ function [Weather,metadata] = rocketWeatherLoadForecast(Rocket,Weather,Forecast)
 % metadata, source/valid-time/cache information kept outside block parameters.
 % Network and file access happen only here before simulation. No persistent
 % variables are used, and forecast errors never silently substitute ISA.
+% Optional Forecast.Endpoint: 'forecast' (default; the live forecast, a short
+% window around now) or 'historical-forecast' (Open-Meteo's archive of past
+% forecasts, about 2021 onward; same request and response format; review
+% item ENV-18).
 % https://open-meteo.com/en/docs/gfs-api
+% https://open-meteo.com/en/docs/historical-forecast-api
 validateForecastOptions(Forecast);
 if ~Forecast.Enabled
     metadata=struct('Source','Configured synthetic weather','Enabled',false);
     return
 end
+endpoint='forecast';
+if isfield(Forecast,'Endpoint'), endpoint=char(Forecast.Endpoint); end
 requestedTime=forecastTime(Forecast.DateTimeUTC);
 requestedTime.Format='yyyy-MM-dd''T''HH:mm:ss''Z''';
 request=struct('SchemaVersion',1,'LatitudeDeg',rad2deg(Rocket.Latitude), ...
     'LongitudeDeg',rad2deg(Rocket.Longitude),'ElevationMSL',Rocket.AltitudeMSL, ...
     'Model',char(Forecast.Model));
+if ~strcmp(endpoint,'forecast')
+    % Live-forecast requests keep their original cache key, so caches saved
+    % before the Endpoint option still match.
+    request.Endpoint=endpoint;
+end
 assert(all(isfinite([request.LatitudeDeg request.LongitudeDeg request.ElevationMSL])) ...
     && abs(request.LatitudeDeg)<=90 && abs(request.LongitudeDeg)<=180, ...
     'RocketWeatherForecast:InvalidSite','Launch coordinates must be valid WGS84 coordinates.');
@@ -51,20 +63,12 @@ if cacheAvailable
     fetchedTime=record.FetchedUTC;
     fromCache=true;
 else
-    fields={'surface_pressure','temperature_2m','relative_humidity_2m', ...
-        'wind_speed_10m','wind_direction_10m'};
-    levels=[1000 975 950 925 900 850 800 700 600 500 400 300 250 200 150 100 70 50 30];
-    for k=1:numel(levels)
-        for stem={'temperature','relative_humidity','wind_speed', ...
-                'wind_direction','geopotential_height'}
-            fields{end+1}=sprintf('%s_%dhPa',stem{1},levels(k)); %#ok<AGROW>
-        end
-    end
+    fields=rocketWeatherForecastFields();
     firstHour=dateshift(requestedTime,'start','hour');
     lastHour=firstHour+hours(1);
     firstHour.Format='yyyy-MM-dd''T''HH:mm';
     lastHour.Format=firstHour.Format;
-    response=webread('https://api.open-meteo.com/v1/forecast', ...
+    response=webread(rocketWeatherForecastUrl(endpoint), ...
         'latitude',request.LatitudeDeg,'longitude',request.LongitudeDeg, ...
         'elevation',request.ElevationMSL,'models',request.Model, ...
         'hourly',strjoin(fields,','),'temperature_unit','celsius', ...
@@ -78,6 +82,7 @@ end
 % Validate the response and physical profile before replacing a saved cache.
 [Weather,metadata]=rocketWeatherForecastProfile(response,requestedTime,Rocket,Weather);
 metadata.Enabled=true;
+metadata.Endpoint=endpoint;
 metadata.Model=request.Model;
 metadata.RequestedLatitudeDeg=request.LatitudeDeg;
 metadata.RequestedLongitudeDeg=request.LongitudeDeg;
@@ -145,4 +150,9 @@ assert(isnumeric(Forecast.MaxCacheAgeHours) && isscalar(Forecast.MaxCacheAgeHour
     && isfinite(Forecast.TimeoutSeconds) && Forecast.TimeoutSeconds>0 ...
     && isscalar(string(Forecast.CacheFile)) && strlength(string(Forecast.CacheFile))>0, ...
     'RocketWeatherForecast:InvalidOptions','Use positive cache age/timeout and a cache file path.');
+if isfield(Forecast,'Endpoint')
+    assert(isscalar(string(Forecast.Endpoint)) && ...
+        any(strcmp(char(Forecast.Endpoint),{'forecast','historical-forecast'})), ...
+        'RocketWeatherForecast:InvalidOptions','Endpoint must be forecast or historical-forecast.');
+end
 end

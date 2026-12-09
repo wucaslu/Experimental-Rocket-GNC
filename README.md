@@ -89,8 +89,9 @@ to it (NAV-31). Use `NavigationRocketPlant` for any GNC analysis.
   missing-function error elsewhere is worth reporting.
 - No Parallel Computing Toolbox is needed. The Monte Carlo runner is serial.
 - Network access is needed only for live forecast weather
-  (`RocketWeatherSource = 'forecast'`, Open-Meteo). The default weather is
-  archived locally.
+  (`RocketWeatherSource = 'forecast'`, Open-Meteo) and to freeze new weather
+  snapshots. The default weather and the frozen real days
+  (`RocketWeatherSource = 'snapshot'`) are archived locally.
 - **Optional:** a Python 3.12 virtual environment with RocketPy 1.13.0 and
   SciPy, used only to build independent reference results and to read `.mat`
   files from Python. It is git-ignored, so create it yourself:
@@ -141,6 +142,7 @@ Other entry points:
 | `runRocketAirbrakeExample.m` | Airbrake guidance toward an editable AGL target (default 3000 m) |
 | `runRocketCdExample.m`, `runRocketCdLookupExample.m` | Constant-Cd override and the editable Cd lookup table with automatic airbrakes |
 | `runRocketForecastExample.m`, `refreshRocketWeatherForecast.m` | Fly or cache a live forecast for a given UTC time |
+| `saveRocketWeatherSnapshot.m` | Freeze a past or forecast day at the launch site as a named weather snapshot (`settings/weather_snapshots/`) |
 | `plotTrajectory.m` | 3-D estimated versus true trajectory from an `out` variable |
 | `main.m` | Initializes the legacy `Navigation.slx` (its first lines point at a toolkit folder on the author's machine and need editing or removing elsewhere) |
 
@@ -155,7 +157,8 @@ initialized**:
 | `RocketParameterSet` | `'irec'`, `'calisto'`, `'generic'` | Vehicle and motor |
 | `RocketScenario` | `'irec-baseline'` (irec), `'rocketpy-airbrakes'`, `'notebook'` | Launch site, atmosphere, cant |
 | `RocketCdLookupSource` | `'irec-nominal'`, `'canario'`, `'scenario'` | Drag table |
-| `RocketWeatherSource` | `'rocketpy-airbrakes'`, `'rocketpy-notebook'`, `'forecast'` | Atmosphere and wind |
+| `RocketWeatherSource` | `'rocketpy-airbrakes'`, `'rocketpy-notebook'`, `'forecast'`, `'snapshot'` | Atmosphere and wind |
+| `RocketWeatherSnapshot` | a name in `settings/weather_snapshots/` | Frozen real day for `'snapshot'`; `RocketWeatherForecastDateTimeUTC` picks the hour |
 | `SensorErrorProfile` | `'stressed'`, `'calibrated'` | Systematic IMU, magnetometer and barometer errors |
 | `SensorScenario` | `'nominal'`, `'gnss-dynamics-limit'` | Optional sensor event |
 | `NavCalibrationSource` | `'none'`, `'file'`, `'simulated'` | Onboard calibration correction before the MEKF |

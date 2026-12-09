@@ -13,6 +13,8 @@ options.Model='NavigationRocketPlant';
 options.ParameterSet='irec';
 options.Scenario='irec-baseline';
 options.WeatherSource='rocketpy-airbrakes';
+options.WeatherSnapshot=''; % with WeatherSource='snapshot': a name in settings/weather_snapshots (ENV-18)
+options.WeatherDateTimeUTC=''; % forecast/snapshot valid time, ISO UTC; '' = source default
 options.CdLookupSource='irec-nominal';
 options.FlightDurationS=350; % after nominal ignition; short runs censor landing
 options.OutputDirectory=''; % unique folder below RocketPlant/validation/monte-carlo

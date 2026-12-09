@@ -16,6 +16,13 @@ WeatherForecast.Model = 'gfs_seamless';
 % refresh: always download a new forecast before simulation initialization.
 WeatherForecast.CacheMode = 'auto';
 WeatherForecast.MaxCacheAgeHours = 6;
-WeatherForecast.TimeoutSeconds = 30;
+% 120 s: the full 19-level request took over 30 s on 2026-12-09 (ENV-18).
+WeatherForecast.TimeoutSeconds = 120;
+% 'forecast': the live forecast; 'historical-forecast': Open-Meteo's archive
+% of past forecasts (about 2021 onward, same variables), for past dates.
+% Reference: https://open-meteo.com/en/docs/historical-forecast-api
+% Frozen real days need no network: RocketWeatherSource='snapshot' with
+% RocketWeatherSnapshot (settings/weather_snapshots, saveRocketWeatherSnapshot).
+WeatherForecast.Endpoint = 'forecast';
 WeatherForecast.CacheFile = fullfile(fileparts(fileparts(mfilename('fullpath'))), ...
     'RocketPlant','weather','open-meteo-forecast.mat');

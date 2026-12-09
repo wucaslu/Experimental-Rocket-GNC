@@ -47,14 +47,21 @@ switch WeatherSource.Type
         [Weather,WeatherForecastInfo]=rocketWeatherLoadNotebook(Rocket,Weather,WeatherSource);
     case 'forecast'
         [Weather,WeatherForecastInfo]=rocketWeatherLoadForecast(Rocket,Weather,WeatherForecast);
+    case 'snapshot'
+        % A frozen real day, settings/weather_snapshots/<RocketWeatherSnapshot>.json
+        % (review item ENV-18); RocketWeatherForecastDateTimeUTC picks the hour.
+        assert(exist('RocketWeatherSnapshot','var')==1,'RocketWeather:MissingSnapshot', ...
+            'Set RocketWeatherSnapshot to a name in settings/weather_snapshots.');
+        [Weather,WeatherForecastInfo]=rocketWeatherLoadSnapshot(Rocket,Weather, ...
+            WeatherForecast,RocketWeatherSnapshot);
     otherwise
         error('RocketWeather:InvalidSource', ...
-            'RocketWeatherSource must be rocketpy-notebook, rocketpy-airbrakes or forecast.');
+            'RocketWeatherSource must be rocketpy-notebook, rocketpy-airbrakes, forecast or snapshot.');
 end
 run(fullfile(rocketNavigationDir,'settings','airbrakeSettings.m'));
 % Onboard Navigation magnetic reference degree. The truth field block in
-% Enviroment takes its degree from its own constant (13); its 'order' block
-% is unconnected. Degree 3 left a 2.4 deg reference error that tilted the pad
+% Enviroment takes its degree from its own constant (13); its unconnected
+% 'order' block was removed (ENV-11). Degree 3 left a 2.4 deg reference error that tilted the pad
 % alignment through the magnetometer update (review item NAV-03).
 Environment.IGRF13.order = 13;
 [Environment.IGRF13.g, Environment.IGRF13.h] = IGRF13;

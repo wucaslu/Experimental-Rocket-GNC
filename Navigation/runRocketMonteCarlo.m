@@ -197,7 +197,8 @@ logicalNames={'RunSimulations','SaveSimulations','MakePlots','RandomizeNoiseSeed
 for k=1:numel(logicalNames)
     validateattributes(options.(logicalNames{k}),{'logical'},{'scalar'});
 end
-textNames={'Model','ParameterSet','Scenario','WeatherSource','CdLookupSource', ...
+textNames={'Model','ParameterSet','Scenario','WeatherSource','WeatherSnapshot', ...
+    'WeatherDateTimeUTC','CdLookupSource', ...
     'OutputDirectory','MotorDataset','UncertaintyDistribution','FigureVisible','SimulationMode'};
 for k=1:numel(textNames)
     v=options.(textNames{k});assert((ischar(v) && (isrow(v)||isempty(v))) || ...
@@ -261,6 +262,12 @@ end
 RocketParameterSet=char(options.ParameterSet); %#ok<NASGU> consumed by initialization script
 RocketScenario=char(options.Scenario); %#ok<NASGU> consumed by initialization script
 RocketWeatherSource=char(options.WeatherSource); %#ok<NASGU> consumed by initialization script
+if strlength(string(options.WeatherSnapshot))>0
+    RocketWeatherSnapshot=char(options.WeatherSnapshot); %#ok<NASGU> frozen real day (ENV-18)
+end
+if strlength(string(options.WeatherDateTimeUTC))>0
+    RocketWeatherForecastDateTimeUTC=char(options.WeatherDateTimeUTC); %#ok<NASGU> forecast/snapshot time
+end
 RocketCdLookupSource=char(options.CdLookupSource); %#ok<NASGU> consumed by initialization script
 if ~isempty(options.MotorStaticFireData)
     RocketMotorStaticFireData=options.MotorStaticFireData; %#ok<NASGU> script input

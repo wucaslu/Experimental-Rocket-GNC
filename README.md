@@ -57,8 +57,9 @@ flowchart LR
 ```
 
 (The subsystem is spelled `Enviroment` in the model; searches for the correct
-spelling will miss it.) An `ISA Pressure to Altitude2` subsystem also exists
-at top level; the review folded it into Enviroment.
+spelling will miss it.) Navigation's launch altitude `h0_m` comes from the
+root-level constant `Launch altitude h0` (`LLA0(3)`); the former
+`ISA Pressure to Altitude2` round trip was removed (review item ENV-24).
 
 | Subsystem | What it does | Code |
 |---|---|---|
@@ -295,7 +296,9 @@ failed.
 
 Block code inside the model's MATLAB Function blocks has `.m` counterparts in
 `functions/`. The checks extract the embedded code from the model, so edit the
-block and keep the `.m` copy in step.
+block and keep the `.m` copy in step. The truth plant's `Rocket_step` and
+`Rocket_force_truth` blocks are the exception: they call `rocketPlantStep.m`
+and `rocketPlantForces.m` directly (review item ENV-11), so edit those files.
 
 ## Documentation and the issue ledger
 

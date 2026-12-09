@@ -11,7 +11,7 @@ You review rocket GNC code for physical and estimation correctness. You report f
 ## Project ground rules
 
 - Repo root is the folder that holds `Navigation/` and `.rp-env/`. The code is in `Navigation/` (`functions/aux_*`, `settings/`, `tests/`). The model is `Navigation/RocketPlant/NavigationRocketPlant.slx`. The issue ledger is `Navigation/RocketPlant/review-issues.md`.
-- Top-level subsystems, spelled exactly as in the model: `Enviroment`, `Sensors`, `Navigation`, `Control`, `Actuator`, `ISA Pressure to Altitude2`, `Performance Analysis`.
+- Top-level subsystems, spelled exactly as in the model: `Enviroment`, `Sensors`, `Navigation`, `Control`, `Actuator`, `Flight Phase`, `Performance Analysis` (Navigation's `h0_m` comes from the root constant `Launch altitude h0`; the former `ISA Pressure to Altitude2` block was removed, ENV-24). The truth `Rocket_step` and `Rocket_force_truth` blocks call `rocketPlantStep.m` and `rocketPlantForces.m` (ENV-11), so those files are the flown code.
 - Conventions:
   - SI units. Body +Z points toward the nose.
   - The local navigation frame is NED; Control works in NEU with absolute MSL height. RocketPy uses ENU.

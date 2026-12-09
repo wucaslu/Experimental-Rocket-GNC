@@ -208,6 +208,11 @@ function R=oneDimensionalRocket(R)
 R.Ts=0.02;
 R.MaxStep=0.002;
 R.IgnitionTime=1e6;
+% The analytic oracles are non-rotating and use constant mass: drop the
+% Earth-rotation term the preset enables, and the BATES grain geometry, whose
+% mass check cannot hold once the propellant below is zeroed (ENV-02).
+R.IncludeCoriolis=0;
+R.Motor.Properties.GrainInertiaEnabled=0;
 % Consolidate inert motor hardware so analytic constant-mass formulas can
 % continue to use DryMass and DryInertia directly.
 R.DryMass=R.DryMass+R.Motor.Properties.DryMass;

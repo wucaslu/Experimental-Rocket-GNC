@@ -25,8 +25,9 @@ airfoil=readmatrix(airfoilFile);
 [parameters,motorProperties,source,info,importOptions]= ...
     rocketIrecParameters(dragFile,airfoilFile,5.2,3.99,'radians');
 nominal=loadPreset(navigationDirectory);
-referencePath=fullfile(navigationDirectory,'RocketPlant','validation', ...
-    'mandioca-static-fire-v1','rocketpy-reference','motor-reference.json');
+% Tracked RocketPy reference and its generator (ENV-03): tests/references.
+referencePath=fullfile(navigationDirectory,'tests','references', ...
+    'irec-mandioca-motor-reference.json');
 reference=loadMotorReference(referencePath);
 
 names={'realAerodynamicAssetsAndDeclaredUnits','bodyStationsAndOppositeMotorAxis', ...
@@ -271,7 +272,9 @@ assert(Weather.UseProfile==1 && Weather.UseTabulatedThermodynamics==1 && ...
     isequal(Weather.ProfileSoundSpeedMps,profile.sound_speed_mps), ...
     'IrecConfigurationCheck:StandardAtmosphere', ...
     'IREC baseline must use the frozen standard atmosphere without forecast winds or gusts.');
-q=nominal.q0;
+% Truth initial attitude. Navigation's q0 is the zero quaternion since NAV-09
+% (the MEKF aligns from its first sensor samples), so it is not read here.
+q=nominal.RocketInitialState(7:10);
 vector=q(1:3);
 crossMatrix=[0,-vector(3),vector(2);vector(3),0,-vector(1);-vector(2),vector(1),0];
 bodyToNed=eye(3)+2*q(4)*crossMatrix+2*crossMatrix^2;
@@ -364,9 +367,12 @@ expectError(@() rocketIrecParameters(drag,badAirfoil,5.2,3.99,'radians'));
 expectError(@() rocketIrecParameters(drag,airfoil,5.2,3.99,'guess'));
 expectError(@() rocketIrecParameters(drag,airfoil,1,3.99,'radians'));
 expectError(@() rocketIrecParameters(drag,airfoil,5.2,-1,'radians'));
-badRocket=Rocket; badRocket.DryCenterOfMassZ=0.1;
+% O at the dry CM and an axial thrust line are required only by the RocketPy
+% replay equations (MomentumModel=1); IREC uses mode 0 since ENV-01, which
+% accepts both, so these two cases select mode 1 explicitly.
+badRocket=Rocket; badRocket.MomentumModel=1; badRocket.DryCenterOfMassZ=0.1;
 expectError(@() rocketPlantValidateConfig(badRocket));
-badRocket=Rocket; badRocket.ThrustDirection=[0.01;0;1];
+badRocket=Rocket; badRocket.MomentumModel=1; badRocket.ThrustDirection=[0.01;0;1];
 expectError(@() rocketPlantValidateConfig(badRocket));
 badRocket=Rocket; badRocket.ReferenceArea=parameters.ReferenceArea*1.01;
 expectError(@() rocketPlantValidateConfig(badRocket));

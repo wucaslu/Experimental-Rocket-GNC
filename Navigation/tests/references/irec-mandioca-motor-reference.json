@@ -1,0 +1,131 @@
+{
+  "description": "RocketPy mass properties of the IREC rocket with the Mandioca solid motor; read by Navigation/tests/checkIrecConfiguration.m.",
+  "generator": "Navigation/tests/references/generate_irec_motor_reference.py",
+  "created_utc": "2026-12-09T00:17:35Z",
+  "software": {
+    "python": "3.12.14",
+    "rocketpy": "1.13.0",
+    "numpy": "2.5.4",
+    "scipy": "1.18.1"
+  },
+  "inputs": {
+    "settings/mandioca_2024/mandioca_2024.csv": "5f79d62834ace73145003dc2ba9fc3c1d030d33c383cdd825291860156ba20bd",
+    "settings/mandioca_2024/CD_Superatualizado.csv": "e2e479148392b93188fdf2f3a766f74662c959e3c88cb1f5f8844a14add534ea"
+  },
+  "configuration": {
+    "airframe_mass_kg": 24.159,
+    "airframe_inertia_about_its_cm_kg_m2": [
+      13.7013,
+      13.7016,
+      0.1159
+    ],
+    "airframe_cm_source_m": 1.7419,
+    "motor_position_source_m": 2.8777,
+    "rocket_radius_m": 0.0858,
+    "rocket_axis": "nose_to_tail",
+    "motor": {
+      "dry_mass": 0,
+      "dry_inertia": [
+        0,
+        0,
+        0
+      ],
+      "nozzle_radius": 0.0325,
+      "grain_number": 5,
+      "grain_density": 1750.54,
+      "grain_outer_radius": 0.047,
+      "grain_initial_inner_radius": 0.015875,
+      "grain_initial_height": 0.15134999999999998,
+      "grain_separation": 0.009,
+      "grains_center_of_mass_position": 0.532,
+      "center_of_dry_mass_position": 0,
+      "nozzle_position": 0,
+      "throat_radius": 0.011,
+      "interpolation_method": "linear",
+      "coordinate_system_orientation": "nozzle_to_combustion_chamber"
+    },
+    "inertia_note": "about_dry_cm = RocketPy Rocket.I_ii; about_current_cm = about_dry_cm - M*(cm - dry_cm)^2 for I11 and I22"
+  },
+  "variants": {
+    "burn_3_99_s": {
+      "burn_time_s": [
+        0,
+        3.99
+      ],
+      "impulse_ns": 10637.620958197835,
+      "propellant_initial_mass_kg": 8.14444883593793,
+      "exhaust_velocity_mps": 1306.119195108528,
+      "rocket_center_of_dry_mass_source_m": 1.7419,
+      "initial": {
+        "time_s": 0,
+        "total_mass_kg": 32.30344883593793,
+        "propellant_mass_kg": 8.14444883593793,
+        "rocket_cm_source_m": 1.8941319871204718,
+        "rocket_cm_z_noseward_from_dry_cm_m": -0.1522319871204718,
+        "rocket_I11_about_dry_cm_kg_m2": 17.109937863414284,
+        "rocket_I22_about_dry_cm_kg_m2": 17.110237863414284,
+        "rocket_I33_about_dry_cm_kg_m2": 0.12592180792112817,
+        "rocket_I11_about_current_cm_kg_m2": 16.361319071841653,
+        "rocket_I22_about_current_cm_kg_m2": 16.361619071841652,
+        "rocket_I33_about_current_cm_kg_m2": 0.12592180792112817,
+        "thrust_n": 22.905536984754537,
+        "motor_mass_flow_kg_s": -0.017537095443154613
+      },
+      "final": {
+        "time_s": 3.99,
+        "total_mass_kg": 24.159000007157946,
+        "propellant_mass_kg": 7.157948595319359e-09,
+        "rocket_cm_source_m": 1.741900000178897,
+        "rocket_cm_z_noseward_from_dry_cm_m": -1.7889689729599922e-10,
+        "rocket_I11_about_dry_cm_kg_m2": 13.701300002990338,
+        "rocket_I22_about_dry_cm_kg_m2": 13.701600002990338,
+        "rocket_I33_about_dry_cm_kg_m2": 0.11590000001581191,
+        "rocket_I11_about_current_cm_kg_m2": 13.701300002990338,
+        "rocket_I22_about_current_cm_kg_m2": 13.701600002990338,
+        "rocket_I33_about_current_cm_kg_m2": 0.11590000001581191,
+        "thrust_n": 330.1153329860118,
+        "motor_mass_flow_kg_s": -0.25274518146759334
+      }
+    },
+    "full_record": {
+      "burn_time_s": [
+        0.0,
+        4.301000000000002
+      ],
+      "impulse_ns": 10709.93629779923,
+      "propellant_initial_mass_kg": 8.14444883593793,
+      "exhaust_velocity_mps": 1314.9982906812447,
+      "rocket_center_of_dry_mass_source_m": 1.7419,
+      "initial": {
+        "time_s": 0.0,
+        "total_mass_kg": 32.30344883593793,
+        "propellant_mass_kg": 8.14444883593793,
+        "rocket_cm_source_m": 1.8941319871204718,
+        "rocket_cm_z_noseward_from_dry_cm_m": -0.1522319871204718,
+        "rocket_I11_about_dry_cm_kg_m2": 17.109937863414284,
+        "rocket_I22_about_dry_cm_kg_m2": 17.110237863414284,
+        "rocket_I33_about_dry_cm_kg_m2": 0.12592180792112817,
+        "rocket_I11_about_current_cm_kg_m2": 16.361319071841653,
+        "rocket_I22_about_current_cm_kg_m2": 16.361619071841652,
+        "rocket_I33_about_current_cm_kg_m2": 0.12592180792112817,
+        "thrust_n": 22.905536984754537,
+        "motor_mass_flow_kg_s": -0.01741868194588158
+      },
+      "final": {
+        "time_s": 4.301000000000002,
+        "total_mass_kg": 24.159000002813894,
+        "propellant_mass_kg": 2.8138960448027567e-09,
+        "rocket_cm_source_m": 1.741900000070327,
+        "rocket_cm_z_noseward_from_dry_cm_m": -7.032707749488054e-11,
+        "rocket_I11_about_dry_cm_kg_m2": 13.701300001175547,
+        "rocket_I22_about_dry_cm_kg_m2": 13.701600001175546,
+        "rocket_I33_about_dry_cm_kg_m2": 0.1159000000062159,
+        "rocket_I11_about_current_cm_kg_m2": 13.701300001175547,
+        "rocket_I22_about_current_cm_kg_m2": 13.701600001175546,
+        "rocket_I33_about_current_cm_kg_m2": 0.1159000000062159,
+        "thrust_n": 124.04847639336559,
+        "motor_mass_flow_kg_s": -0.09433356474486468
+      }
+    }
+  }
+}

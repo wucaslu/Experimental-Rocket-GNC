@@ -71,9 +71,10 @@ Throat radius is recorded as provenance; combustion/nozzle flow is not solved.
 RocketPy's [motor implementation](https://docs.rocketpy.org/en/latest/_modules/rocketpy/motors/motor.html)
 clips a source curve at burn-time boundaries; its
 [solid-motor implementation](https://docs.rocketpy.org/en/latest/_modules/rocketpy/motors/solid_motor.html)
-uses grain geometry and thrust-based mass flow. The independent local
-RocketPy reference checks are in
-[rocketpy-reference](../../RocketPlant/validation/mandioca-static-fire-v1/rocketpy-reference/ReadMe.md).
+uses grain geometry and thrust-based mass flow. The independent RocketPy
+reference values (impulse, wet and dry mass, CM, inertias about the current
+and the dry CM, ignition thrust and mass flow) are tracked with their
+generator in [tests/references](../../tests/references/README.md).
 At the exact final timestamp RocketPy returns its retained endpoint force,
 whereas this replay returns zero; both are zero immediately after it.
 
@@ -128,15 +129,14 @@ not in 1.13.0). Mode 1 replays RocketPy 1.13.0 and remains selectable.
 mass conservation, import policy and compatibility. `checkIrecConfiguration`
 checks actual aerodynamic assets, opposite-axis conversion, RocketPy
 mass/inertia values, initialization, onboard independence and sampled motor
-re-preparation. `runIrecValidation` performs one full coupled baseline flight;
-reports and input plots are in
-[mandioca-static-fire-v1](../../RocketPlant/validation/mandioca-static-fire-v1).
+re-preparation. The full coupled baseline flight below was run with the
+default initialization; its runner (`runIrecValidation`), reports and input
+plots were never committed (review item ENV-03).
 
 With momentum mode 0 (the default since 2026-12-02) the coupled baseline
 reaches **3488.425845 m AGL** at 26.36 s after ignition, Mach **0.937753**,
 and lands **225.04 s after ignition**, with zero execution warnings and no
 airbrake commands. The archived run below used mode 1 and reached
 3487.962907 m AGL, Mach 0.937856, landing 225.02 s after ignition; a mode-1
-override still reproduces those values exactly. See the [flight analysis](../../RocketPlant/validation/mandioca-static-fire-v1/Analysis.md).
-
-![Supplied thrust and aerodynamic inputs](../../RocketPlant/validation/mandioca-static-fire-v1/inputs.png)
+override still reproduces those values exactly. The archived flight analysis
+and input plot are not in the repository (review item ENV-03).

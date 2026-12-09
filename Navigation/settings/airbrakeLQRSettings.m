@@ -12,8 +12,10 @@ function LQR = airbrakeLQRSettings()
 % travel than the initial 5 m scale in the Canario nonlinear coast tests.
 % Running weights and hardware bounds are unchanged. These settings belong
 % to the integrated mode-3 LQR in the saved Simulink Control subsystem.
-% Validation: RocketPlant/validation/airbrake-lqr-tuning-canario-v1.
-% Coupled installation checks: RocketPlant/validation/lqr-model-integration-v1.
+% Validation and coupled installation checks were written to
+% RocketPlant/validation/airbrake-lqr-tuning-canario-v1 and
+% lqr-model-integration-v1 (untracked output folder; the reports are not in
+% the repository, review item ENV-03).
 LQR.DefaultTargetAGL = 3000;
 LQR.ControllerPeriod = 0.1;        % command update interval [s]
 LQR.PredictionStep = 0.1;          % midpoint coast integration step [s]

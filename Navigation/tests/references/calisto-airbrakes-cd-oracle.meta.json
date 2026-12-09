@@ -1,0 +1,57 @@
+{
+  "description": "RocketPy AirBrakes drag-coefficient oracle for the Calisto air_brakes_cd.csv; read by Navigation/tests/checkRocketAirbrakesCd.m.",
+  "generator": "Navigation/tests/references/generate_airbrakes_cd_oracle.py",
+  "created_utc": "2026-12-09T00:18:26Z",
+  "software": {
+    "python": "3.12.14",
+    "rocketpy": "1.13.0",
+    "numpy": "2.5.4"
+  },
+  "inputs": {
+    "settings/rocketpy_calisto/air_brakes_cd.csv": "760bd12658a90f73d1bd24e5563386a798aeaf728636e8c476c10b8e475b456f"
+  },
+  "rocketpy_function": {
+    "interpolation": "shepard",
+    "extrapolation": "natural"
+  },
+  "queries": {
+    "grid_levels": [
+      0.0,
+      0.05,
+      0.1,
+      0.25,
+      0.37,
+      0.5,
+      0.73,
+      0.9,
+      1.0
+    ],
+    "grid_mach": [
+      0.0,
+      0.05,
+      0.3,
+      0.43,
+      0.77,
+      0.95,
+      1.1,
+      1.2,
+      1.35,
+      1.5,
+      2.0
+    ],
+    "random_seed": 20261209,
+    "random_count": 40,
+    "random_ranges": {
+      "level": [
+        0.0,
+        1.0
+      ],
+      "mach": [
+        0.0,
+        1.6
+      ]
+    },
+    "rows": 139
+  },
+  "output_sha256": "febfb6e17a4763dc8ea0cac5f1987e970e2986268a151ab9c2b4154129504498"
+}

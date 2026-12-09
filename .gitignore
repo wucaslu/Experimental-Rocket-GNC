@@ -10,3 +10,6 @@
 .rp-env/
 # Simulink build and cache folder (regenerated on every model update)
 slprj/
+# Run outputs (Monte Carlo campaigns, examples, comparisons); tracked check
+# references live in Navigation/tests/references (ENV-03)
+/Navigation/RocketPlant/validation/

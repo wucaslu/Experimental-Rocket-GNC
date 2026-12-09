@@ -29,9 +29,12 @@ The root Actuator applies that commanded position directly. There is no
 Mode 2 retains those previous constraints and a separate actuator rate limit;
 mode 0 retains the target-apogee predictor. `Airbrake.ControlLawMode` selects
 these controller/actuator variants independently of `Rocket.MomentumModel`.
-See the [current exact-logic comparison](../../RocketPlant/validation/rocketpy-airbrakes-exact-v2/Analysis.md).
-The [earlier airbrake comparison](../../RocketPlant/validation/rocketpy-airbrakes-v1/Analysis.md)
-records the historical constrained mode-2 setup and its native references.
+The exact-logic comparison (`rocketpy-airbrakes-exact-v2`) and the earlier
+constrained mode-2 comparison (`rocketpy-airbrakes-v1`) were written to
+`RocketPlant/validation/`, an untracked output folder; their reports are not
+in the repository (review item ENV-03). The RocketPy airbrake drag oracle
+that `checkRocketAirbrakesCd` compares against is tracked, with its
+generator, in [tests/references](../../tests/references/README.md).
 Set `RocketScenario='notebook'` and `RocketWeatherSource='rocketpy-notebook'`
 before initialization to restore the earlier notebook configuration below.
 
@@ -88,8 +91,10 @@ transverse inertias remain 9.379958820 / 7.864454690 kg m².
 The static-fire curve still supplies thrust, and the existing measured-mass or
 integrated-impulse history supplies depletion. The geometry calculation does
 not predict combustion or thrust. The generic solid preset and hybrid/liquid
-configurations retain endpoint interpolation. See the
-[motor interface and BATES equations](../../functions/aux_Motor/README.md).
+configurations retain endpoint interpolation. The motor interface and the
+BATES equations are documented in the headers of
+[rocketMotorPrepare.m](../../functions/aux_Motor/rocketMotorPrepare.m) and
+[rocketMotorSolidGrainInertia.m](../../functions/aux_Motor/rocketMotorSolidGrainInertia.m).
 
 The von Kármán nose uses a CP fraction of 0.5. The omitted fin sweep in the
 notebook uses RocketPy's default, root chord minus tip chord: 0.060 m.
@@ -180,5 +185,6 @@ the upstream `master` branch; the notebook does not identify a RocketPy version.
 - [Nose cone implementation](https://docs.rocketpy.org/en/latest/_modules/rocketpy/rocket/aero_surface/nose_cone.html)
 - [Trapezoidal-fin implementation](https://docs.rocketpy.org/en/latest/_modules/rocketpy/rocket/aero_surface/fins/trapezoidal_fins.html)
 
-Full-flight checks and plots are saved under
-`../../RocketPlant/validation/rocketpy-calisto-v1`.
+Full-flight checks and plots were saved under
+`RocketPlant/validation/rocketpy-calisto-v1`, an untracked output folder;
+they are not in the repository (review item ENV-03).

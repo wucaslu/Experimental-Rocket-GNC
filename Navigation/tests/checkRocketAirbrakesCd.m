@@ -37,8 +37,9 @@ classdef checkRocketAirbrakesCd < matlab.unittest.TestCase
         end
         function nativeOracleInsideAndOutsideDataRange(testCase)
             lookup=rocketPlantLoadCdLookupCsv(asset('air_brakes_cd.csv'));
-            source=readtable(fullfile(navigationDirectory(),'RocketPlant', ...
-                'validation','rocketpy-airbrakes-v1','native-cd-oracle.csv'));
+            % Tracked RocketPy oracle and its generator (ENV-03).
+            source=readtable(fullfile(navigationDirectory(),'tests', ...
+                'references','calisto-airbrakes-cd-oracle.csv'));
             actual=evaluateQueries(lookup,source.level,source.mach,340);
             expected=source.raw_added_cd.*double(source.level>0);
             testCase.verifyEqual(actual,expected,AbsTol=2e-14);

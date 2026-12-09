@@ -140,3 +140,21 @@ airbrake commands. The archived run below used mode 1 and reached
 3487.962907 m AGL, Mach 0.937856, landing 225.02 s after ignition; a mode-1
 override still reproduces those values exactly. The archived flight analysis
 and input plot are not in the repository (review item ENV-03).
+
+## Known differences from RocketPy 1.13.0
+
+The plant matches RocketPy at matched states except for the points below
+(review item ENV-05; rows 2 to 5 re-measured on 2026-12-09 with the
+`.rp-env` RocketPy 1.13.0 and the tracked IREC inputs). Tolerances are the
+proposed acceptance criteria of the review ledger (section D item 12), not
+approved requirements.
+
+| Difference | Size | Where it shows | Check tolerance |
+| --- | --- | --- | --- |
+| Momentum equations. Mode 0 (default) is RocketPy with the CM/nozzle sign fix of PR #1196; stock 1.13.0 has the reversed vectors, which mode 1 replays (review item ENV-01) | IREC apogee +0.31 m in calm air; +24.8 m (crosswind) and +40.3 m (headwind) with 150 m and 143 m less drift at apogee in 8 m/s wind | ascent attitude and trajectory in wind | none; each mode matches its own RocketPy within 0.58 m of apogee |
+| CM acceleration. RocketPy's `r_CM_ddot` (`flight.py:2513`) is exactly 0: it differentiates the linearly interpolated CM offset twice. The plant keeps the term | up to 0.073 m/s² (0.09 %) in powered flight; 1.6e-4 m/s² with the term removed | burn only | 1e-3 m/s² + 1e-4·\|a\| at matched states |
+| Thrust exactly at the cutoff. RocketPy returns its retained endpoint at 3.99 s; the plant returns 0 | 330.115333 N at one instant; both 0 just after | none on the impulse | `checkIrecConfiguration`, boundary convention |
+| Standard atmosphere. RocketPy samples the ISA pressure at 100 heights over 0–80 km (`environment.py:2558`) and interpolates with a spline. The standard weather table holds those RocketPy values, so the plant replays them | the table is up to 9.6 Pa (1.1e-4) from the closed-form ISA over its 1200–7400 m MSL range (36.9 Pa near 300 m MSL, outside it) | truth pressure against a closed-form ISA, e.g. the barometer model | atmosphere replay 2e-5 relative |
+| Propellant mass. RocketPy integrates the mass flow numerically; the plant integrates the piecewise-linear thrust exactly | up to 8.0e-5 kg (at 0.46 s); 7.2e-9 kg left at burnout | mass, CM and inertia during the burn | 2e-4 kg; 1e-7 kg at burnout in `checkIrecConfiguration` |
+| Recovery. Two additive 6-DOF canopies with finite inflation and deterministic triggers, against RocketPy's 3-DOF parachute phase with a noisy 50 Hz pressure trigger | +2.86 s to landing and 5 m horizontally (mode 1, review section F) | descent and landing only | none (review item ENV-12) |
+| Launch rail. The plant constrains axial travel only; the two rail buttons and their 45° position are not modelled separately | not measured | rail exit | none (review item ENV-14) |

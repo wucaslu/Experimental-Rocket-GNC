@@ -4,9 +4,11 @@ function positionNED = gnssLlaToNed(llaDegM, referenceLLArad)
 %   referenceLLArad is [latitude_rad; longitude_rad; altitude_m], 3-by-1.
 %   positionNED is [north_m; east_m; down_m], a 3-by-1 vector.
 %
-%   This is the inverse of the small-area WGS-84 curvature approximation
-%   used by the Environment truth conversion. Longitude differences wrap
-%   across the antimeridian. Down is reference altitude minus fix altitude.
+%   The flight code's small-area WGS-84 curvature approximation. The truth
+%   and receiver-model side converts exactly (neuToLlaExact, review item
+%   ENV-09), so this inverse is off by about 0.3 m at an IREC apogee, as it
+%   would be against a real receiver. Longitude differences wrap across the
+%   antimeridian. Down is reference altitude minus fix altitude.
 %   The source altitude datum is unspecified; no geoid conversion is made.
 
     assert(isequal(size(llaDegM), [3, 1]));

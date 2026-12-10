@@ -341,10 +341,22 @@ add('G8','GNSS NED error mean on pad [m]',padMean.',[0 0 0],'|mean| < 3 std sqrt
 firstFresh = find(fresh,1);
 add('G9','Reported sigma (fix_info 5:7) on pad vs model [m]',info(5:7,firstFresh).', ...
     padExpected.','abs 1e-9',max(abs(info(5:7,firstFresh)-padExpected))<1e-9,'structure');
+% The receiver model converts exactly on WGS-84 (review item ENV-09): the
+% ECEF position of its fix is the tangent-plane point. The onboard inverse
+% keeps the flight code's small-area approximation, so the round trip
+% carries that error, as it would against a real receiver.
 p = [123.4; -567.8; LLA0(3)+2500];
+points = [p, [6000; 6000; LLA0(3)], [0; 0; LLA0(3)+3000], [-3000; 8000; LLA0(3)+15000]];
+ecefError = 0;
+for k=1:size(points,2)
+    ecefError = max(ecefError,norm(geodeticToEcef(gnssNeuToLla(points(:,k),LLA0))- ...
+        tangentPointEcef(points(:,k),LLA0)));
+end
+add('G10','Receiver NEU -> LLA exact: ECEF of the fix vs the tangent-plane point [m]', ...
+    ecefError,0,'< 1e-6',ecefError<1e-6,'WGS-84 (ENV-09)');
 roundTrip = gnssLlaToNed(gnssNeuToLla(p,LLA0),LLA0)-[p(1); p(2); LLA0(3)-p(3)];
-add('G10','NEU -> LLA -> NED round-trip error [m]',max(abs(roundTrip)),0,'< 1e-6', ...
-    max(abs(roundTrip))<1e-6,'interface consistency');
+add('G13','Onboard LLA -> NED small-area error, 581 m out and 2500 m up [m]', ...
+    max(abs(roundTrip)),NaN,'< 0.5',max(abs(roundTrip))<0.5,'flight code (ENV-09)');
 add('G11','EGM96 geoid separation used at the site [m]',geoid,NaN,'info',[],'geoidheight');
 lag = round(G0.Correlated.Tau/G0.Ts);
 x = err(1,altitude)-mean(err(1,altitude));
@@ -580,6 +592,24 @@ function Sensor = loadSensorSettings(navigationDirectory,profile,scenario)
 SensorErrorProfile = profile; %#ok<NASGU>
 SensorScenario = scenario; %#ok<NASGU>
 run(fullfile(navigationDirectory,'settings','sensorSettings.m'));
+end
+
+function x = geodeticToEcef(llaDegM)
+% WGS-84 geodetic [deg; deg; m] to Earth-centred, Earth-fixed [m].
+a = 6378137.0; e2 = 6.69437999014e-3;
+lat = llaDegM(1)*pi/180; lon = llaDegM(2)*pi/180; h = llaDegM(3);
+N = a/sqrt(1-e2*sin(lat)^2);
+x = [(N+h)*cos(lat)*cos(lon); (N+h)*cos(lat)*sin(lon); (N*(1-e2)+h)*sin(lat)];
+end
+
+function x = tangentPointEcef(positionNEU,LLA0)
+% ECEF of [north; east; absolute altitude] on the tangent plane at LLA0.
+lat = LLA0(1); lon = LLA0(2);
+north = [-sin(lat)*cos(lon); -sin(lat)*sin(lon); cos(lat)];
+east = [-sin(lon); cos(lon); 0];
+up = [cos(lat)*cos(lon); cos(lat)*sin(lon); sin(lat)];
+x = geodeticToEcef([LLA0(1:2)*180/pi; LLA0(3)])+positionNEU(1)*north+ ...
+    positionNEU(2)*east+(positionNEU(3)-LLA0(3))*up;
 end
 
 function s = allanDeviation(x,Ts,tau)

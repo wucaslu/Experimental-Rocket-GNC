@@ -151,7 +151,10 @@ p = [321; -654; -2500];
 L = feval(fn.ned2lla,p,LLA0); back = gnssLlaToNed([rad2deg(L(1:2)); L(3)],LLA0);
 add('C3','Navigation NED -> LLA -> NED round trip [m]',max(abs(back-p)),0,'1e-6', ...
     max(abs(back-p))<1e-6,'consistency');
-lla = gnssNeuToLla([p(1); p(2); LLA0(3)-p(3)],LLA0); lla(3) = lla(3)+GNSSConfig.GeoidSeparation;
+% The onboard forward conversion builds the fix, so only the geoid term is
+% tested: the receiver model converts exactly since ENV-09 (checkSensors
+% G10 and G13 cover the receiver conversion and the onboard small-area error).
+lla = [rad2deg(L(1:2)); L(3)+GNSSConfig.GeoidSeparation];
 pn = feval(fn.lla2ned,lla,LLA0,GNSSConfig);
 add('C4','GNSS LLA (ellipsoid) -> Navigation NED removes the geoid separation [m]', ...
     max(abs(pn-p)),0,'1e-6',max(abs(pn-p))<1e-6,'NAV-06');

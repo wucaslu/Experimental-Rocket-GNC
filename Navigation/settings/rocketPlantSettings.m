@@ -76,16 +76,25 @@ Rocket.AeroCdCoast = [0.5; 0.5; 0.6; 0.8; 0.65; 0.55; 0.55];
 Rocket.WindAltitude = [0; 5000; 15000];     % AGL [m]
 Rocket.WindNED = [3 1 0; 6 2 0; 10 3 0];  % rows [North East Down], [m/s]
 
-% Two additive recovery canopies, each with finite smooth inflation.
+% Two recovery canopies, each with finite smooth inflation. The main replaces
+% the drogue: the drogue's drag fades out as the main inflates (as RocketPy,
+% which sets the main's CdS at deployment); 0 adds the two (before 2026-12-10).
+Rocket.MainReplacesDrogue = 1;
 Rocket.DrogueLag = 1;                      % after apogee [s]
 Rocket.DrogueCdS = 0.5;                    % drag coefficient * area [m^2]
 Rocket.DrogueInflationTime = 0.8;           % [s]
 Rocket.DrogueAttachment = [0; 0; 0.5];      % fixed body station [m]
 Rocket.MainAltitudeAGL = 400;              % descending trigger [m]
 Rocket.MainLag = 0.3;                      % after height crossing [s]
-Rocket.MainCdS = 5.5;                      % [m^2], in addition to drogue
+Rocket.MainCdS = 5.5;                      % [m^2]
 Rocket.MainInflationTime = 2;              % [s]
 Rocket.MainAttachment = [0; 0; 0.5];
+% Ground contact (review item ENV-17). 0: the velocity resets at contact, so
+% the IMU sees no touchdown. >0: constant deceleration [m/s^2] from contact
+% until the body stops, seen by the IMU. Truth is point-sampled at Ts (no
+% anti-alias, SEN-16), so keep the pulse (contact speed / deceleration) at
+% about 0.1 s or longer: about 10 g for a 7.5 m/s touchdown at Ts = 0.02 s.
+Rocket.GroundImpactDecel = 0;              % [m/s^2]
 Rocket.IMUOffset = [0; 0; 0];              % fixed IMU station from body O [m]
 
 % Apply the selected example's geometry and recovery properties. The motor

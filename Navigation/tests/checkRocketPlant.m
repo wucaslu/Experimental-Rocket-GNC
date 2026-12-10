@@ -23,11 +23,12 @@ rocketPlantValidateConfig(Rocket);
 
 names = {'vacuumBallistic','constantThrust','propellantConservation', ...
     'bodyFixedQuaternion','imuAndMagneticFrames','railOrientation', ...
-    'finiteDeployment','fullFlightAndConvergence'};
+    'finiteDeployment','groundImpact','fullFlightAndConvergence'};
 checks = {@() checkBallistic(Rocket), @() checkConstantThrust(Rocket), ...
     @() checkPropellant(Rocket), @() checkQuaternion(Rocket), ...
     @() checkImuAndMagnetic(Rocket), @() checkRail(Rocket), ...
-    @() checkDeployments(Rocket), @() checkFullFlight(Rocket)};
+    @() checkDeployments(Rocket), @() checkGroundImpact(Rocket), ...
+    @() checkFullFlight(Rocket)};
 results = repmat(struct('Name','','Passed',false,'ElapsedSeconds',0, ...
     'Metrics',struct(),'Message',''),numel(checks),1);
 for k=1:numel(checks)
@@ -386,15 +387,107 @@ mainAreas = sampleCanopyAreas(state,mainTime,R.MainInflationTime,10,R);
 assert(mainAreas(1)==0 && all(diff(mainAreas)>=0) && ...
     abs(mainAreas(end)-R.MainCdS)<1e-12, ...
     'RocketPlantCheck:MainInflation','Main inflation is not finite, monotone and bounded.');
+% With MainReplacesDrogue=1 the drogue's drag fades out as the main inflates.
+replaces = isfield(R,'MainReplacesDrogue') && R.MainReplacesDrogue==1;
+drogueDuringMain = sampleCanopyAreas(state,mainTime,R.MainInflationTime,9,R);
+if replaces
+    assert(drogueDuringMain(1)==R.DrogueCdS && all(diff(drogueDuringMain)<=0) && ...
+        abs(drogueDuringMain(end))<1e-12, ...
+        'RocketPlantCheck:MainReplacesDrogue','The drogue does not fade out as the main inflates.');
+else
+    assert(all(drogueDuringMain==R.DrogueCdS), ...
+        'RocketPlantCheck:AdditiveCanopies','The drogue changed during main inflation in additive mode.');
+end
 [fullForce,~,fullDebug] = rocketPlantForces(state,mainTime+R.MainInflationTime, ...
     9.80665,zeros(3,1),R);
-expectedDragAcceleration = -0.5*fullDebug(7)*(R.DrogueCdS+R.MainCdS)* ...
+fullCdS = R.MainCdS + R.DrogueCdS*double(~replaces);
+expectedDragAcceleration = -0.5*fullDebug(7)*fullCdS* ...
     norm(state(4:6))*state(4:6)/R.DryMass;
 assert(norm(fullForce-expectedDragAcceleration)<1e-10, ...
     'RocketPlantCheck:RecoveryDrag','Fully inflated canopies do not produce opposing quadratic drag.');
 metrics = struct('DrogueCdSSamples',drogueAreas,'MainCdSSamples',mainAreas, ...
+    'MainReplacesDrogue',replaces,'DrogueCdSDuringMain',drogueDuringMain, ...
     'DrogueVelocityContinuityErrorMps',drogueContinuityError, ...
     'MainVelocityContinuityErrorMps',mainContinuityError);
+end
+
+function metrics = checkGroundImpact(R)
+% Ground contact (ENV-17): without GroundImpactDecel the velocity resets and
+% the IMU sees no deceleration; with it the specific force carries the whole
+% velocity change. Inert body (no aero, no canopies) falling onto the ground.
+g = 9.80665;
+R = inertRocket(R);
+R.IMUOffset = zeros(3,1);         % no lever-arm terms in the specific force
+R.Ts = 1e-3;                      % fine sampling: one RK4 step per sample
+R.MaxStep = R.Ts;
+state = freeState(R);
+state(3) = -0.05;                 % 5 cm above ground, NED down
+state(4:6) = [1; -0.5; 7.5];      % oblique touchdown [m/s]
+state(11:13) = [0.2; -0.1; 0.8];  % spinning body [rad/s]
+decel = 10*g;
+% Legacy reset (GroundImpactDecel absent or 0): the IMU misses the touchdown.
+R.GroundImpactDecel = 0;
+legacy = fallToGround(state,g,R);
+legacyMissed = norm(legacy.SeenVelocityChange + legacy.ContactVelocity);
+assert(legacy.Landed && norm(legacy.State(4:6))==0 && norm(legacy.State(11:13))==0 && ...
+    legacy.State(3)==0 && legacy.PeakForce<=1.001*g && ...
+    legacyMissed>0.9*norm(legacy.ContactVelocity), ...
+    'RocketPlantCheck:GroundResetLegacy','The default ground contact is not the velocity reset.');
+% Crush at 10 g: the IMU carries the whole velocity change.
+R.GroundImpactDecel = decel;
+crush = fallToGround(state,g,R);
+contactSpeed = norm(crush.ContactVelocity);
+stopTime = contactSpeed/decel;
+expectedPeak = norm(-decel*crush.ContactVelocity/contactSpeed - [0;0;g]);
+assert(crush.Landed && norm(crush.State(4:6))==0 && norm(crush.State(11:13))==0, ...
+    'RocketPlantCheck:GroundImpactLatch','The crush does not end in the supported LANDED state.');
+assert(abs(crush.PeakForce-expectedPeak)<=1e-4*expectedPeak, ...
+    'RocketPlantCheck:GroundImpactPeak','Peak specific force %.6g differs from %.6g m/s^2.', ...
+    crush.PeakForce,expectedPeak);
+% Contact starts inside one step and the stop inside another: one step of
+% deceleration at each end bounds the sampled error.
+velocityError = norm(crush.SeenVelocityChange + crush.ContactVelocity);
+assert(velocityError<=2*(decel+g)*R.Ts, ...
+    'RocketPlantCheck:GroundImpactDeltaV', ...
+    'The sampled specific force misses %.4g m/s of the touchdown velocity change.',velocityError);
+pulseTime = crush.LatchTime-crush.ContactTime;
+assert(abs(pulseTime-stopTime)<=2*R.Ts, ...
+    'RocketPlantCheck:GroundImpactDuration','Crush lasted %.4g s instead of %.4g s.',pulseTime,stopTime);
+held = rocketPlantStep(crush.State,crush.LatchTime,g,R);
+assert(norm(held-crush.State)<1e-12, ...
+    'RocketPlantCheck:GroundImpactHold','The landed state does not stay supported after the crush.');
+metrics = struct('ContactSpeedMps',contactSpeed,'DecelerationMps2',decel, ...
+    'PeakSpecificForceMps2',crush.PeakForce,'ExpectedPeakMps2',expectedPeak, ...
+    'PulseDurationS',pulseTime,'ExpectedDurationS',stopTime, ...
+    'VelocityChangeErrorMps',velocityError,'LegacyMissedVelocityMps',legacyMissed, ...
+    'LegacyPeakSpecificForceMps2',legacy.PeakForce,'PenetrationM',crush.State(3));
+end
+
+function result = fallToGround(state,g,R)
+% Step until LANDED. From the step in which the body reaches the ground, sum
+% the kinematic acceleration the IMU reports (rotated specific force plus
+% gravity) at the start of each step, held over the step.
+t = 0;
+result = struct('Landed',false,'State',state,'ContactVelocity',nan(3,1), ...
+    'ContactTime',NaN,'LatchTime',NaN,'PeakForce',0,'SeenVelocityChange',zeros(3,1));
+for k = 1:5000
+    previous = state;
+    fPrevious = rocketPlantForces(previous,t,g,zeros(3,1),R);
+    state = rocketPlantStep(previous,t,g,R);
+    if isnan(result.ContactTime) && state(3) >= 0
+        result.ContactTime = t; result.ContactVelocity = previous(4:6);
+    end
+    if ~isnan(result.ContactTime)
+        result.SeenVelocityChange = result.SeenVelocityChange + ...
+            (rocketPlantRotation(previous(7:10))*fPrevious + [0;0;g])*R.Ts;
+    end
+    t = t + R.Ts;
+    result.PeakForce = max(result.PeakForce,norm(rocketPlantForces(state,t,g,zeros(3,1),R)));
+    if state(14) == 5
+        result.Landed = true; result.LatchTime = t; break
+    end
+end
+result.State = state;
 end
 
 function areas = sampleCanopyAreas(state,deployTime,inflationTime,index,R)

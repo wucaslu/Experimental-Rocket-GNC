@@ -6,7 +6,9 @@ function xNext = rocketPlantStep(x,t,g,Rocket,Weather,gustNED,cdCommand,cdOverri
 % Phase: 0 pad, 1 launch rail, 2 free, 3 drogue, 4 main, 5 landed.
 % No persistent variables, randomness, file input or hidden object state.
 % Parachutes apply forces with finite inflation; velocity remains continuous
-% at deployment. Ground impact is the only velocity reset.
+% at deployment. With Rocket.GroundImpactDecel absent or 0, ground impact is
+% the only velocity reset; with it >0, rocketPlantLoads decelerates the body
+% from contact and LANDED latches when the downward velocity reaches zero.
 if nargin<5, Weather=[]; end
 % Match the Environment driver: sample once per Rocket.Ts, then hold during
 % the RK4 substeps. Altitude-dependent weather is still evaluated locally.
@@ -19,6 +21,7 @@ xNext=x;
 initial=rocketPlantInitialize(Rocket);
 launchR=rocketPlantRotation(initial(7:10));
 rail=launchR(:,3);
+impactEnabled=isfield(Rocket,'GroundImpactDecel') && Rocket.GroundImpactDecel>0;
 n=max(1,ceil(Rocket.Ts/max(Rocket.MaxStep,eps)));
 dt=Rocket.Ts/n;
 for step=1:n
@@ -70,8 +73,18 @@ for step=1:n
             xNext(17)=time+fraction*dt+Rocket.MainLag;
         end
         xNext=activateDeployments(xNext,endTime);
+        if impactEnabled
+            % Crush (rocketPlantLoads) while at/below ground and moving down;
+            % LANDED latches once the downward velocity has reached zero or
+            % the body would stop within the next substep (no RK4 overshoot).
+            if xNext(3)>=0 && before(3)>=0 && (xNext(6)<=0 || ...
+                    norm(xNext(4:6))<=Rocket.GroundImpactDecel*dt)
+                xNext(4:6)=zeros(3,1);
+                xNext(11:13)=zeros(3,1);
+                xNext(14)=5;
+            end
         % Plane ground contact; retain horizontal impact point and attitude.
-        if xNext(3)>=0 && xNext(6)>0
+        elseif xNext(3)>=0 && xNext(6)>0
             fraction=max(0,min(1,-before(3)/max(xNext(3)-before(3),eps)));
             xNext(1:2)=before(1:2)+fraction*(xNext(1:2)-before(1:2));
             xNext(3)=0;

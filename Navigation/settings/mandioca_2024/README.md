@@ -112,6 +112,11 @@ deterministic plant does not reproduce RocketPy's requested 50 Hz pressure
 trigger with noise `(0,8.3,0.5)`. Those values are retained in metadata;
 existing canopy inflation and attachment assumptions remain. This is a
 documented recovery-model difference, not an exact RocketPy flight replay.
+The main replaces the drogue, as on the vehicle and in RocketPy
+(`Rocket.MainReplacesDrogue = 1` since 2026-12-10): the drogue's drag fades
+out while the main inflates. Ground contact resets the velocity by default;
+`Rocket.GroundImpactDecel` > 0 replaces the reset with a constant
+deceleration that the IMU sees (review item ENV-17).
 
 No new launch conditions were supplied. The analysis retains standard
 atmosphere at 1400 m MSL, latitude 32.990254°, longitude -106.974998°, heading
@@ -135,11 +140,14 @@ plots were never committed (review item ENV-03).
 
 With momentum mode 0 (the default since 2026-12-02) the coupled baseline
 reaches **3488.425845 m AGL** at 26.36 s after ignition, Mach **0.937753**,
-and lands **225.04 s after ignition**, with zero execution warnings and no
-airbrake commands. The archived run below used mode 1 and reached
-3487.962907 m AGL, Mach 0.937856, landing 225.02 s after ignition; a mode-1
-override still reproduces those values exactly. The archived flight analysis
-and input plot are not in the repository (review item ENV-03).
+and lands **220.96 s after ignition** (656.2 m North, 6.4 m West), with zero
+execution warnings and no airbrake commands. Until 2026-12-10 the two canopies
+added their drag and the flight landed 225.04 s after ignition. The archived
+run below used mode 1 and those additive canopies and reached 3487.962907 m
+AGL, Mach 0.937856, landing 225.02 s after ignition. With
+`MainReplacesDrogue = 0` the plant takes its earlier code path (whole mode-0
+flights verified bit-identical on 2026-12-10). The archived
+flight analysis and input plot are not in the repository (review item ENV-03).
 
 ## Known differences from RocketPy 1.13.0
 
@@ -156,5 +164,5 @@ approved requirements.
 | Thrust exactly at the cutoff. RocketPy returns its retained endpoint at 3.99 s; the plant returns 0 | 330.115333 N at one instant; both 0 just after | none on the impulse | `checkIrecConfiguration`, boundary convention |
 | Standard atmosphere. RocketPy samples the ISA pressure at 100 heights over 0–80 km (`environment.py:2558`) and interpolates with a spline. The standard weather table holds those RocketPy values, so the plant replays them | the table is up to 9.6 Pa (1.1e-4) from the closed-form ISA over its 1200–7400 m MSL range (36.9 Pa near 300 m MSL, outside it) | truth pressure against a closed-form ISA, e.g. the barometer model | atmosphere replay 2e-5 relative |
 | Propellant mass. RocketPy integrates the mass flow numerically; the plant integrates the piecewise-linear thrust exactly | up to 8.0e-5 kg (at 0.46 s); 7.2e-9 kg left at burnout | mass, CM and inertia during the burn | 2e-4 kg; 1e-7 kg at burnout in `checkIrecConfiguration` |
-| Recovery. Two additive 6-DOF canopies with finite inflation and deterministic triggers, against RocketPy's 3-DOF parachute phase with a noisy 50 Hz pressure trigger | +2.86 s to landing and 5 m horizontally (mode 1, review section F) | descent and landing only | none (review item ENV-12) |
+| Recovery. 6-DOF canopies with finite inflation (drogue 0.8 s, main 2 s) and deterministic triggers, against RocketPy's 3-DOF parachute phase with instant inflation and a noisy 50 Hz pressure trigger. Both let the main replace the drogue (since 2026-12-10) | steady descent rates within 0.1 %; lands 1.37 s earlier and 5 m apart, integrating RocketPy's `u_dot_parachute` from the plant's state at drogue deployment (review item ENV-12) | descent and landing only | none (review item ENV-12) |
 | Launch rail. The plant constrains axial travel only; the two rail buttons and their 45° position are not modelled separately | not measured | rail exit | none (review item ENV-14) |

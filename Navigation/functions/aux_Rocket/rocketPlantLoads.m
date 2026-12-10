@@ -8,6 +8,7 @@ function [aN,alphaB,dbg,cdInfo] = rocketPlantLoads(x,t,g,Rocket,Weather,gustNED,
 % AngularDamping is optional residual dimensional damping [Nm s].
 % Chute forces use attachment air velocity and smooth finite inflation;
 % their deployment changes force continuously and never resets velocity.
+% Optional MainReplacesDrogue and GroundImpactDecel are described below.
 % MomentumModel selects the physical derivation or native RocketPy 1.13
 % compatibility. IncludeCoriolis enables its local Earth-rotation term.
 % Canopy swing is omitted. Centers are constrained to +Z.
@@ -44,6 +45,12 @@ if Rocket.MainCdS>0
     recoveryFraction=max(recoveryFraction,mainCdS/Rocket.MainCdS);
 end
 bodyAeroFraction=1-min(1,recoveryFraction);
+% MainReplacesDrogue=1: the drogue's drag fades out as the main inflates, so
+% the main replaces it (RocketPy sets the main's CdS at deployment). The
+% body-aero fade above keeps the drogue's own inflation state.
+if isfield(Rocket,'MainReplacesDrogue') && Rocket.MainReplacesDrogue==1 && Rocket.MainCdS>0
+    drogueCdS=drogueCdS*(1-mainCdS/Rocket.MainCdS);
+end
 % [nominal Cd; absolute command; enable; effective Cd; active body scale].
 % The recovery fade and AeroEnabled switch also scale the axial body drag.
 cdInfo=[aero.cdNominal;aero.cdCommand;double(aero.cdOverrideEnabled); ...
@@ -71,6 +78,16 @@ if isfield(Rocket,'IncludeCoriolis') && Rocket.IncludeCoriolis==1 && ...
     earthRate=2*pi/86164.1;
     earthOmegaNED=earthRate*[cos(Rocket.Latitude);0;-sin(Rocket.Latitude)];
     aN=aN-2*cross(earthOmegaNED,x(4:6));
+end
+% GroundImpactDecel>0 [m/s^2]: from ground contact the body decelerates at
+% this constant rate along its velocity until it stops (a rigid-plastic
+% crush the IMU sees); its rotation stops with it. rocketPlantStep latches
+% LANDED at the stop. 0 keeps the velocity reset at contact (no impulse).
+if isfield(Rocket,'GroundImpactDecel') && Rocket.GroundImpactDecel>0 && ...
+        phase>1.5 && phase<4.5 && x(3)>=0 && x(6)>0
+    speed=norm(x(4:6));
+    aN=-Rocket.GroundImpactDecel*x(4:6)/max(speed,eps);
+    alphaB=-w*Rocket.GroundImpactDecel/max(speed,0.1);
 end
 if phase<0.5 || phase>4.5
     aN=zeros(3,1);

@@ -23,10 +23,11 @@ rocketPlantValidateConfig(Rocket);
 
 names = {'vacuumBallistic','constantThrust','propellantConservation', ...
     'bodyFixedQuaternion','imuAndMagneticFrames','railOrientation', ...
-    'finiteDeployment','groundImpact','fullFlightAndConvergence'};
+    'railExit','finiteDeployment','groundImpact','fullFlightAndConvergence'};
 checks = {@() checkBallistic(Rocket), @() checkConstantThrust(Rocket), ...
     @() checkPropellant(Rocket), @() checkQuaternion(Rocket), ...
     @() checkImuAndMagnetic(Rocket), @() checkRail(Rocket), ...
+    @() checkRailExit(Rocket), ...
     @() checkDeployments(Rocket), @() checkGroundImpact(Rocket), ...
     @() checkFullFlight(Rocket)};
 results = repmat(struct('Name','','Passed',false,'ElapsedSeconds',0, ...
@@ -338,6 +339,53 @@ assert(norm(specificForce-expectedStaticForce)<1e-10, ...
 assert(all(initial(1:6)==0) && all(initial(11:14)==0) && all(initial(15:17)==-1), ...
     'RocketPlantCheck:InitialState','Pad state or deployment initialization is incorrect.');
 metrics = struct('NoseNED',rotation(:,3),'InclinationDeg',85,'HeadingDeg',30);
+end
+
+function metrics = checkRailExit(R)
+% Review item ENV-10: the rail releases at the exit time inside its RK4
+% substep. Constant thrust and mass, no aerodynamics: the motion is
+% quadratic on the rail and after it, which RK4 and the cubic exit search
+% reproduce exactly. A release at the substep end instead would leave the
+% transverse weight out for up to one substep (about 1e-3 m/s here).
+R = inertRocket(R);
+R.IgnitionTime = 0;
+R.LaunchInclination = 85*pi/180;
+R.LaunchHeading = 30*pi/180;
+R.LaunchRoll = 0;
+R.RailLength = 1;
+force = 2.3*R.DryMass*9.80665;
+[R.Motor.StaticFire,R.Motor.Type,R.Motor.Properties] = ...
+    rocketMotorPrepare([0 0;0.1 force;5 force;5.1 0], ...
+    R.Motor.Type,R.Motor.Properties);
+rocketPlantValidateConfig(R);
+g = 9.80665;
+initial = rocketPlantInitialize(R);
+rail = rocketPlantRotation(initial(7:10))*[0;0;1];
+speed0 = 5;
+initial(4:6) = speed0*rail;
+initial(14) = 1;
+start = 0.5;
+duration = 0.2;
+actual = advance(initial,start,duration,g,R);
+along = force/R.DryMass+g*rail(3);   % rail(3) = -sin(inclination)
+exitDelay = (-speed0+sqrt(speed0^2+2*along*R.RailLength))/along;
+exitVelocity = (speed0+along*exitDelay)*rail;
+free = duration-exitDelay;
+freeAcceleration = force/R.DryMass*rail+[0;0;g];
+expectedPosition = R.RailLength*rail+free*exitVelocity+0.5*free^2*freeAcceleration;
+expectedVelocity = exitVelocity+free*freeAcceleration;
+substepFraction = mod(exitDelay,R.MaxStep)/R.MaxStep;
+assert(exitDelay>0 && exitDelay<duration && substepFraction>0.1 && substepFraction<0.9, ...
+    'RocketPlantCheck:RailExitFixture','The fixture must exit inside a substep of the run.');
+positionError = norm(actual(1:3)-expectedPosition);
+velocityError = norm(actual(4:6)-expectedVelocity);
+assert(actual(14)==2 && positionError<1e-9 && velocityError<1e-9, ...
+    'RocketPlantCheck:RailExit', ...
+    'Rail exit differs from the closed form by %.3g m and %.3g m/s.',positionError,velocityError);
+assert(norm(actual(7:10)-initial(7:10))<1e-12 && norm(actual(11:13))<1e-12, ...
+    'RocketPlantCheck:RailExitAttitude','Torque-free release changed the rail attitude.');
+metrics = struct('ExitDelayS',exitDelay,'SubstepFraction',substepFraction, ...
+    'PositionErrorM',positionError,'VelocityErrorMps',velocityError);
 end
 
 function metrics = checkDeployments(R)

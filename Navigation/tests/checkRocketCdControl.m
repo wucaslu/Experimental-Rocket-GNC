@@ -376,11 +376,21 @@ assert(abs(scales(1)-0.5)<1e-12,'RocketCdCheck:PartialInflation','Mid-inflation 
 x(14)=4;
 x(17)=x(16)+5;
 time=x(17)+1.1*R.MainInflationTime;
-[a0,alpha0,d0,info0]=rocketPlantLoads(x,time,9.80665,R,W,zeros(3,1),0,false);
-[a1,alpha1,d1,info1]=rocketPlantLoads(x,time,9.80665,R,W,zeros(3,1),2,true);
-assert(d0(9)>0 && d0(10)>0 && isequal(d0(9:10),d1(9:10)) && ...
-    isequal([a0;alpha0],[a1;alpha1]) && info0(5)==0 && info1(5)==0, ...
-    'RocketCdCheck:MainCanopyCoupling','Absolute body Cd changes either fully inflated canopy or main-descent loads.');
+% Both canopy conventions (review item ENV-12): when the main replaces the
+% drogue (the default) the drogue's CdS is zero once the main is inflated;
+% with additive canopies both stay open. In either case the body-Cd command
+% leaves the canopy CdS and the main-descent loads unchanged.
+for replaces=[1 0]
+    canopies=R;
+    canopies.MainReplacesDrogue=replaces;
+    [a0,alpha0,d0,info0]=rocketPlantLoads(x,time,9.80665,canopies,W,zeros(3,1),0,false);
+    [a1,alpha1,d1,info1]=rocketPlantLoads(x,time,9.80665,canopies,W,zeros(3,1),2,true);
+    drogueOpen=d0(9)>0;
+    assert(drogueOpen==(replaces==0) && d0(10)>0 && isequal(d0(9:10),d1(9:10)) && ...
+        isequal([a0;alpha0],[a1;alpha1]) && info0(5)==0 && info1(5)==0, ...
+        'RocketCdCheck:MainCanopyCoupling', ...
+        'MainReplacesDrogue=%d: absolute body Cd changes either fully inflated canopy or main-descent loads.',replaces);
+end
 disabled=R;
 disabled.AeroEnabled=0;
 x(14)=3;
@@ -390,7 +400,8 @@ x(17)=-1;
 assert(isequal([a0;alpha0],[a1;alpha1]) && info0(5)==0 && info1(5)==0, ...
     'RocketCdCheck:DisabledBody','Disabled body aero still responds to Cd command.');
 metrics=struct('PartialBodyScale',scales(1),'FullyInflatedBodyScale',scales(2), ...
-    'BothCanopyCdSUnchanged',true,'DisabledBodyControlInactive',true);
+    'BothCanopyCdSUnchanged',true,'BothCanopyConventions',true, ...
+    'DisabledBodyControlInactive',true);
 end
 
 function metrics=checkInvalid(R,W)

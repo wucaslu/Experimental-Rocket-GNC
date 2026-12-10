@@ -7,6 +7,12 @@ function report = checkRocketAirbrakeSimulation(outputDirectory)
 % position externally, without feeding truth velocity, wind or position to Control.
 % This target-based check explicitly selects controller law mode 0; the
 % current exact RocketPy law is checked by the exact-v2 comparison runner.
+% Vehicle and drag table are pinned: Calisto with the Canario total-Cd grid
+% (Mach x deployment). The default IREC vehicle has no airbrake drag data and
+% flies its Mach curves (Rocket.UseCdLookup=0), so the table chain checked
+% here is inactive there. The selectors are set in the base workspace for
+% the InitFcn and restored afterwards. Mach for the independent lookup uses
+% the logged true airspeed and Environment sound speed.
 % Input: outputDirectory, optional directory for the MAT, JSON and PNG results.
 % Output: report, scenario metrics and gate/table/actuator check results.
 navigationDirectory=fileparts(fileparts(mfilename('fullpath')));
@@ -22,12 +28,30 @@ assert(directoryExists,'AirbrakeCheck:OutputDirectory','Cannot resolve output di
 % InitFcn changes pwd: resolve the directory before entering the simulations.
 outputDirectory=directoryAttributes.Name;
 Rocket=struct(); Weather=struct(); CdLookup=struct(); Airbrake=struct();
+RocketParameterSet='calisto'; RocketScenario='rocketpy-airbrakes'; RocketCdLookupSource='canario'; %#ok<NASGU>
 run(fullfile(navigationDirectory,'rocketPlantMain.m'));
+assert(Rocket.UseCdLookup==1 && Rocket.CdLookupIsIncremental==0 && ...
+    isfield(CdLookup,'Mode') && CdLookup.Mode==2 && isfield(CdLookup,'MachBreakpoints'), ...
+    'AirbrakeCheck:Configuration', ...
+    'Expected the Calisto Canario total-Cd Mach grid with the plant table active.');
 assert(bdIsLoaded('NavigationRocketPlant'),'AirbrakeCheck:ModelClosed', ...
     'Open NavigationRocketPlant before running this integrated check.');
 assert(strcmp(get_param('NavigationRocketPlant','FastRestart'),'off'), ...
     'AirbrakeCheck:FastRestartOn', ...
     'Run this check with FastRestart off so each scenario receives full initialization.');
+% The InitFcn reads these selectors from the base workspace. Hide any left
+% there by earlier runs and restore them when the check ends, so the next
+% ordinary simulation keeps its own configuration.
+baseNames={'RocketParameterSet','RocketScenario','RocketCdLookupSource', ...
+    'RocketWeatherSource','RocketWeatherSnapshot', ...
+    'RocketWeatherForecastDateTimeUTC','RocketWeatherForecastCacheMode'};
+basePresent=false(size(baseNames)); basePrevious=cell(size(baseNames));
+for n=1:numel(baseNames)
+    basePresent(n)=evalin('base',sprintf('exist(''%s'',''var'')==1',baseNames{n}));
+    if basePresent(n), basePrevious{n}=evalin('base',baseNames{n}); end
+end
+baseCleanup=onCleanup(@() restoreBaseSelectors(baseNames,basePresent,basePrevious)); %#ok<NASGU>
+evalin('base',['clear ' strjoin(baseNames,' ')]);
 targetPath=Simulink.ID.getFullName('NavigationRocketPlant:1649');
 enablePath=Simulink.ID.getFullName('NavigationRocketPlant:1675');
 scenarios={'disabled','target-3000','target-2900'};
@@ -38,7 +62,8 @@ flight=cell(1,numel(scenarios));
 for k=1:numel(scenarios)
     fprintf('Starting %s\n',scenarios{k});
     in=Simulink.SimulationInput('NavigationRocketPlant');
-    initialize=sprintf('run(''%s''); Airbrake.ControlLawMode=0;', ...
+    initialize=sprintf(['RocketParameterSet=''calisto''; RocketScenario=''rocketpy-airbrakes''; ' ...
+        'RocketCdLookupSource=''canario''; run(''%s''); Airbrake.ControlLawMode=0;'], ...
         strrep(fullfile(navigationDirectory,'rocketPlantMain.m'),'''',''''''));
     in=in.setModelParameter('StopTime',num2str(stopTimes(k)), 'LoadExternalInput','off','InitFcn',initialize);
     in=in.setBlockParameter(targetPath,'Value',num2str(targets(k)));
@@ -110,15 +135,25 @@ for k=1:numel(scenarios)
         'AirbrakeCheck:ContinuousTable','Cd table must be selected on every sample.');
     assert(max(abs(lookup(:,3)-a(:,11)))<1e-12, ...
         'AirbrakeCheck:ActualDeployment','Cd lookup must follow actual actuator position.');
-    % Independent interpolation checks every physical airspeed/deployment query.
-    expectedCd=interp2(CdLookup.ControlBreakpoints,CdLookup.VelocityBreakpoints, ...
-        CdLookup.Table,lookup(:,4),lookup(:,2),'linear');
+    % Independent interpolation checks every physical Mach/deployment query.
+    % Mach is true airspeed over Environment sound speed (WeatherTruth column
+    % 6; columns 4:8 are [rho;p;a;T;humidity]); both axes are clamped to the
+    % table bounds, as in the plant. Column 2 logs the clamped Mach in m/s.
+    soundSpeed=weather(:,6);
+    machAxis=CdLookup.MachBreakpoints(:);
+    expectedMach=min(machAxis(end),max(machAxis(1),lookup(:,1)./soundSpeed));
+    expectedLevel=min(1,max(0,lookup(:,3)));
+    queryError=max([abs(lookup(:,2)./soundSpeed-expectedMach); ...
+        abs(lookup(:,4)-expectedLevel)]);
+    assert(queryError<1e-12,'AirbrakeCheck:LookupQuery', ...
+        'Plant lookup coordinates disagree with the clamped Mach and deployment.');
+    expectedCd=interp2(CdLookup.ControlBreakpoints,machAxis, ...
+        CdLookup.Table,expectedLevel,expectedMach,'linear');
     tableError=max(abs(expectedCd-lookup(:,5)));
     assert(tableError<1e-12 && max(abs(cdControl(:,4)-lookup(:,5)))<1e-12, ...
         'AirbrakeCheck:SelectedCd','Plant Cd disagrees with the continuous lookup.');
     nominal=a(:,11)==0;
-    nominalCd=interp1(CdLookup.VelocityBreakpoints,CdLookup.Table(:,1), ...
-        lookup(nominal,2),'linear');
+    nominalCd=interp1(machAxis,CdLookup.Table(:,1),expectedMach(nominal),'linear');
     nominalError=max(abs(nominalCd-lookup(nominal,5)));
     assert(any(nominal) && nominalError<1e-12, ...
         'AirbrakeCheck:NominalColumn','Retracted airbrakes must use level-zero nominal Cd.');
@@ -133,7 +168,8 @@ for k=1:numel(scenarios)
         'ActualMotorBurnoutTimeS',actualBurnoutTime, ...
         'LastPoweredSampleTimeS',t(lastPoweredIndex), ...
         'EnableAfterActualBurnout',true, ...
-        'TableActiveEverySample',true,'MaxTableInterpolationError',tableError, ...
+        'TableActiveEverySample',true,'MaxLookupQueryError',queryError, ...
+        'MaxTableInterpolationError',tableError, ...
         'MaxNominalColumnError',nominalError, ...
         'MaxAirSpeedWindOracleDifferenceMps',airspeedOracleError, ...
         'MaxAirSpeedDebugDifferenceMps',airspeedDebugError, ...
@@ -169,9 +205,11 @@ for k=1:numel(scenarios)
 end
 report=struct('Controller','Simple proportional unbraked-apogee guidance', ...
     'Feedback','Navigation estimates and measured IMU coast detection', ...
+    'Vehicle','calisto','CdTable','canario: total Cd on a Mach x deployment grid', ...
     'LookupSpeed','Environment CM air-relative speed from truth velocity minus total wind', ...
+    'LookupMach','Lookup speed over Environment sound speed', ...
     'ControlLookupSpeed','Navigation ground speed; onboard zero-wind estimate', ...
-    'DemonstrationCdTable',true,'NoElapsedTimeFlightGates',true, ...
+    'NoElapsedTimeFlightGates',true, ...
     'CommandStep',Airbrake.CommandStep,'CommandTargets',0:Airbrake.CommandStep:1, ...
     'StopDownSpeedMps',Airbrake.StopDownSpeed,'MaxUpSpeedMps',Airbrake.MaxUpVelocity, ...
     'Scenarios',{metrics});
@@ -180,10 +218,12 @@ assert(file>=0);
 fileCleanup=onCleanup(@() fclose(file));
 fprintf(file,'%s\n',jsonencode(report,'PrettyPrint',true));
 figureHandle=figure('Color','white','Name','Airbrake first-approach validation');
+% Ignition to ignition + 35 s: boost, coast, apogee and the stop latch.
+plotWindow=Rocket.IgnitionTime+[0 35];
 tiledlayout(figureHandle,3,1,'TileSpacing','compact');
 nexttile;
 for k=1:numel(flight), plot(flight{k}.Time,flight{k}.Height); hold on; end
-yline(3000,'--'); yline(2900,':'); grid on; xlim([50 85]); ylabel('Height AGL (m)');
+yline(3000,'--'); yline(2900,':'); grid on; xlim(plotWindow); ylabel('Height AGL (m)');
 legend('Disabled','3000 m target','2900 m target','Location','best');
 nexttile;
 deploymentLines=gobjects(1,numel(flight)-1);
@@ -192,15 +232,23 @@ for k=2:numel(flight)
     hold on;
 end
 commandLine=stairs(flight{2}.Time,flight{2}.Control(:,10),'k--');
-grid on; xlim([50 85]); ylim([0 1.05]); ylabel('Airbrake level');
+grid on; xlim(plotWindow); ylim([0 1.05]); ylabel('Airbrake level');
 legend([deploymentLines commandLine], ...
     '3000 m physical deployment','2900 m physical deployment', ...
     '3000 m actuator target','Location','best');
 nexttile;
 plot(flight{2}.Time,flight{2}.Control(:,2)); hold on;
-yline(200,'--'); yline(-Airbrake.StopDownSpeed,':');
-grid on; xlim([50 85]); ylabel('Estimated upward speed (m/s)'); xlabel('Simulation time (s)');
+yline(-Airbrake.StopDownSpeed,':');
+grid on; xlim(plotWindow); ylabel('Estimated upward speed (m/s)'); xlabel('Simulation time (s)');
 figureAxes=findall(figureHandle,'Type','axes');
 for axisIndex=1:numel(figureAxes), figureAxes(axisIndex).Toolbar.Visible='off'; end
 exportgraphics(figureHandle,fullfile(outputDirectory,'airbrake-checkup.png'),'Resolution',160);
+end
+
+function restoreBaseSelectors(names,present,previous)
+% Put back the base-workspace selectors that this check replaced.
+for n=1:numel(names)
+    if present(n), assignin('base',names{n},previous{n});
+    else, evalin('base',['clear ' names{n}]); end
+end
 end

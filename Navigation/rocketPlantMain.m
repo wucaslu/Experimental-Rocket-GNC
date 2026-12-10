@@ -63,12 +63,9 @@ end
 Weather=rocketWeatherTurbulence(Weather);
 rocketWeatherValidateConfig(Weather,true);
 run(fullfile(rocketNavigationDir,'settings','airbrakeSettings.m'));
-% Onboard Navigation magnetic reference degree. The truth field block in
-% Enviroment takes its degree from its own constant (13); its unconnected
-% 'order' block was removed (ENV-11). Degree 3 left a 2.4 deg reference error that tilted the pad
-% alignment through the magnetometer update (review item NAV-03).
-Environment.IGRF13.order = 13;
-[Environment.IGRF13.g, Environment.IGRF13.h] = IGRF13;
+% Earth magnetic field: IGRF-14 at the flight date in the truth and onboard
+% field blocks, onboard degree 13 (NAV-03), truth-only anomaly (ENV-08).
+run(fullfile(rocketNavigationDir,'settings','environment','magneticFieldSettings.m'));
 
 stationaryTime = Rocket.IgnitionTime;
 marginTime = 5;

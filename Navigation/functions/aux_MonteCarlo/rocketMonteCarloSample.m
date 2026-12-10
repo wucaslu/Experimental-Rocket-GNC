@@ -17,8 +17,9 @@ function [vars,sample] = rocketMonteCarloSample(nominal,options,runId)
 % dimension order unless options.SobolOrder permutes it). The integer noise and
 % calibration seeds still come from the Threefry stream. The default path makes
 % exactly the draws of earlier versions. Thrust misalignment (u.Thrust*,
-% ENV-15) and the per-draw Dryden turbulence seed (Weather.TurbulenceW20 > 0,
-% ENV-13) are drawn after everything else and only when enabled.
+% ENV-15), the per-draw Dryden turbulence seed (Weather.TurbulenceW20 > 0,
+% ENV-13) and the magnetic field anomaly (u.MagneticAnomalyNT, ENV-08) are
+% drawn after everything else, in that order, and only when enabled.
 rawStream=RandStream('Threefry','Seed',options.Seed);
 rawStream.Substream=runId;
 sobol=isfield(options,'Sampling') && strcmp(char(options.Sampling),'sobol');
@@ -247,6 +248,15 @@ if isfield(vars.Weather,'TurbulenceW20') && vars.Weather.TurbulenceW20>0
     vars.Weather.TurbulenceSeed=sample.TurbulenceSeed;
     vars.Weather=rocketWeatherTurbulence(vars.Weather);
     rocketWeatherValidateConfig(vars.Weather,true);
+end
+% Local magnetic field anomaly (review item ENV-08), drawn after everything
+% else and only when enabled: one constant North-East-Down vector per flight
+% with the u.MagneticAnomalyNT standard deviations, added by the truth field
+% block only (the onboard IGRF reference does not know it).
+sample.MagneticAnomalyNED=zeros(3,1);
+if isfield(u,'MagneticAnomalyNT') && any(u.MagneticAnomalyNT(:)>0)
+    sample.MagneticAnomalyNED=1e-9*normal(stream,u.MagneticAnomalyNT(:),distribution);
+    vars.Environment.IGRF.AnomalyNED=sample.MagneticAnomalyNED;
 end
 vars.GNSSConfig=vars.Sensor.GPS;
 vars.GNSSInitialState=gnssPositionInitialize(vars.LLA0,vars.GNSSConfig);

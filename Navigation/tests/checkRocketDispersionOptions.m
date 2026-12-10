@@ -1,5 +1,5 @@
 function report = checkRocketDispersionOptions(outputDirectory)
-%CHECKROCKETDISPERSIONOPTIONS Dryden turbulence (ENV-13) and thrust misalignment (ENV-15).
+%CHECKROCKETDISPERSIONOPTIONS Dryden turbulence (ENV-13), thrust misalignment (ENV-15) and the magnetic anomaly (ENV-08).
 % report = checkRocketDispersionOptions() runs the checks without the model;
 % report = checkRocketDispersionOptions(outputDirectory) also writes a JSON
 % report there. It initializes the default (IREC) variables once with
@@ -12,16 +12,17 @@ function report = checkRocketDispersionOptions(outputDirectory)
 %   turbulenceLookup     direct-index lookup equals linear interpolation; wind sums
 %   monteCarloDrawsLast  enabling both options changes no earlier draw
 %   misalignmentGeometry tilt angle and lateral offset as drawn; mode-1 guard
+%   magneticAnomaly      drawn last, per-axis sigma, reaches Environment.IGRF; zero = off
 if nargin<1, outputDirectory=''; end
 navigationDirectory=fileparts(fileparts(mfilename('fullpath')));
 previousPath=path;
 pathCleanup=onCleanup(@() path(previousPath)); %#ok<NASGU>
 nominal=nominalSnapshot(navigationDirectory);
 names={'turbulenceOff','turbulenceFormulas','turbulenceStatistics','turbulenceSeedAxes', ...
-    'turbulenceLookup','monteCarloDrawsLast','misalignmentGeometry'};
+    'turbulenceLookup','monteCarloDrawsLast','misalignmentGeometry','magneticAnomaly'};
 checks={@() checkOff(nominal),@() checkFormulas(nominal),@() checkStatistics(nominal), ...
     @() checkSeedAxes(nominal),@() checkLookup(nominal),@() checkDrawsLast(nominal), ...
-    @() checkGeometry(nominal)};
+    @() checkGeometry(nominal),@() checkMagneticAnomaly(nominal)};
 results=repmat(struct('Name','','Passed',false,'ElapsedSeconds',0,'Metrics',struct(),'Message',''),numel(checks),1);
 for k=1:numel(checks)
     results(k).Name=names{k};
@@ -184,8 +185,10 @@ options.Uncertainty.ThrustMisalignmentRad=deg2rad(0.1);
 options.Uncertainty.ThrustOffsetM=1e-3;
 on=nominal; on.Weather=withTurbulence(on.Weather,15*0.514444,1);
 [v1,s1]=rocketMonteCarloSample(on,options,3);
+% The magnetic anomaly (ENV-08, on by default) is drawn after these options,
+% so its values move with them.
 newFields={'ThrustMisalignmentRad','ThrustMisalignmentAzimuthRad','ThrustOffsetM', ...
-    'ThrustOffsetAzimuthRad','TurbulenceSeed'};
+    'ThrustOffsetAzimuthRad','TurbulenceSeed','MagneticAnomalyNED'};
 assert(isequaln(rmfield(s0,newFields),rmfield(s1,newFields)) && isequaln(v0.Sensor,v1.Sensor), ...
     'DispersionCheck:DrawOrder','Enabling the options changed an earlier draw.');
 [~,s2]=rocketMonteCarloSample(on,options,4);
@@ -224,4 +227,39 @@ end
 assert(threw,'DispersionCheck:ModeGuard','Misalignment with MomentumModel 1 must stop with RocketMC:MisalignmentMode.');
 metrics=struct('TiltErrorRad',angleError,'OffsetErrorM',offsetError, ...
     'MeanTiltDeg',rad2deg(mean(angles)),'MaxTiltDeg',rad2deg(max(angles)));
+end
+
+function metrics=checkMagneticAnomaly(nominal)
+% Review item ENV-08: one constant NED anomaly per draw, added by the truth
+% field block only; nominal zero; zero sigma turns it off with every other
+% draw unchanged.
+assert(isequal(nominal.Environment.IGRF.AnomalyNED,zeros(3,1)), ...
+    'DispersionCheck:AnomalyNominal','The nominal flight must have no field anomaly.');
+on=rocketMonteCarloSettings();
+sigma=on.Uncertainty.MagneticAnomalyNT(:);
+assert(isequal(sigma,[137;89;141]),'DispersionCheck:AnomalySigma', ...
+    'Default sigma must be the WMM2025 error model X/Y/Z [137 89 141] nT.');
+off=on; off.Uncertainty.MagneticAnomalyNT=zeros(3,1);
+runs=120; draws=zeros(3,runs);
+for run=1:runs
+    [v1,s1]=rocketMonteCarloSample(nominal,on,run);
+    draws(:,run)=s1.MagneticAnomalyNED*1e9;
+    assert(isequal(v1.Environment.IGRF.AnomalyNED,s1.MagneticAnomalyNED), ...
+        'DispersionCheck:AnomalyRouting','The draw must reach Environment.IGRF.AnomalyNED.');
+    if run<=3
+        [v0,s0]=rocketMonteCarloSample(nominal,off,run);
+        assert(isequal(s0.MagneticAnomalyNED,zeros(3,1)) && ...
+            isequal(v0.Environment.IGRF.AnomalyNED,zeros(3,1)) && ...
+            isequaln(rmfield(s0,'MagneticAnomalyNED'),rmfield(s1,'MagneticAnomalyNED')) && ...
+            isequaln(v0.Sensor,v1.Sensor) && isequaln(v0.Rocket,v1.Rocket) && ...
+            isequaln(v0.Weather,v1.Weather), ...
+            'DispersionCheck:AnomalyDrawOrder','The anomaly must be drawn last and only when enabled.');
+    end
+end
+spread=std(draws,0,2);
+center=mean(draws,2);
+assert(all(abs(spread./sigma-1)<0.25) && all(abs(center)<4*sigma/sqrt(runs)), ...
+    'DispersionCheck:AnomalyStatistics','Anomaly spread %s nT, mean %s nT (sigma %s).', ...
+    mat2str(spread',3),mat2str(center',3),mat2str(sigma'));
+metrics=struct('SigmaNT',sigma','SpreadNT',spread','MeanNT',center','Runs',runs);
 end

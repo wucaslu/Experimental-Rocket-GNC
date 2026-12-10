@@ -201,7 +201,7 @@ add('J6','Rail update: nose direction H = -C_nb skew(e_z)',norm(Hfd+C*skew3(eNos
 
 %% M. Magnetometer update (NAV-32): one MEKF step with only the magnetometer
 [~,fieldPad] = feval(fn.magenv,[Rocket.Latitude;Rocket.Longitude;LLA0(3)], ...
-    Environment.IGRF13.g,Environment.IGRF13.h,13,0,0,0);
+    Environment.IGRF.g,Environment.IGRF.h,13,0,zeros(3,1),0);
 mTrue = fieldPad/norm(fieldPad);
 inclination = atand(mTrue(3)/hypot(mTrue(1),mTrue(2)));
 qTrue = rocketPlantInitialize(Rocket); qTrue = qTrue(7:10);
@@ -666,12 +666,12 @@ add('G2','Unaided MEKF at rest for 10 s with truth gravity: velocity [m/s]',norm
 
 %% R. Reference models vs truth
 [~,Bt] = feval(fn.magenv,[Rocket.Latitude;Rocket.Longitude;LLA0(3)], ...
-    Environment.IGRF13.g,Environment.IGRF13.h,13,0,0,0);
+    Environment.IGRF.g,Environment.IGRF.h,13,0,zeros(3,1),0);
 [~,Bn] = feval(fn.magnav,[Rocket.Latitude;Rocket.Longitude;LLA0(3)], ...
-    Environment.IGRF13.g,Environment.IGRF13.h,Environment.IGRF13.order,0);
+    Environment.IGRF.g,Environment.IGRF.h,Environment.IGRF.order,0);
 anglePad = acosd(min(1,dot(Bt,Bn)/norm(Bt)/norm(Bn)));
 add('R1','Magnetic reference direction, onboard vs truth (degree 13) at the pad [deg]', ...
-    anglePad,0,'< 1e-6',anglePad<1e-6,sprintf('NAV-03, onboard degree %d',Environment.IGRF13.order));
+    anglePad,0,'< 1e-6',anglePad<1e-6,sprintf('NAV-03, onboard degree %d',Environment.IGRF.order));
 horizontal = hypot(Bt(1),Bt(2));
 add('R2',sprintf('Heading error per 1 uT across the horizontal field (%.1f uT) [deg]', ...
     horizontal*1e6),atand(1e-6/horizontal),0,'info',[],'SEN-22');

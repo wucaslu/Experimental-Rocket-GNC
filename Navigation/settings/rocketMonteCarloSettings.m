@@ -108,5 +108,12 @@ u.SensorSystematicRelative=1;
 % need MomentumModel 0 (mode 1 replays RocketPy's axial thrust line).
 u.ThrustMisalignmentRad=0;
 u.ThrustOffsetM=0;
+% Local magnetic field anomaly (review item ENV-08): the crustal and external
+% field that the onboard IGRF model does not know, constant over a flight and
+% added to the truth field only. Standard deviations [nT] along North, East
+% and Down: the WMM2025 error model, X 137, Y 89, Z 141 nT (NOAA NCEI, "WMM
+% accuracy, limitations and error model", Table 3). Drawn last in the stream;
+% zeros(3,1) turns it off.
+u.MagneticAnomalyNT=[137;89;141];
 options.Uncertainty=u;
 end

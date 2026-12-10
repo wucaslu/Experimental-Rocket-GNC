@@ -27,6 +27,10 @@ options.RandomizeNoiseSeeds=true; % noise levels stay fixed; see u.SensorSystema
 options.TargetToleranceM=10;
 options.ControlEnabled=[]; % [] retains nominal initialization setting
 options.TargetApogeeAGL=[];
+% Dryden turbulence (review item ENV-13): [] keeps the nominal
+% Weather.TurbulenceW20 (0 = off); a value [m/s] sets W20 for the campaign.
+% Each draw gets its own field seed, drawn last in the stream.
+options.TurbulenceW20=[];
 options.TruncationSigma=3;
 options.UncertaintyDistribution='normal-lognormal'; % alternative: 'uniform'
 options.NominalVariables=[]; % optional complete initialized variables snapshot
@@ -95,5 +99,14 @@ u.NavAccelBiasMps2=.05*ones(3,1);
 % mounting rotation and g-sensitivity term is drawn with sigma = this factor
 % times its SensorErrorProfile magnitude (0 keeps the deterministic profile).
 u.SensorSystematicRelative=1;
+% Thrust misalignment (review item ENV-15), 0 = off. Each draw tilts the
+% thrust direction by an angle drawn with this standard deviation toward a
+% uniform azimuth, as in Le et al. 2021 (doi 10.1007/s42405-021-00383-x:
+% 0.1 deg; most fixed-nozzle solid motors stay below 0.25 deg). ThrustOffsetM
+% offsets the thrust line laterally the same way (no published value found).
+% Both are drawn last in the stream, so every other draw is unchanged. They
+% need MomentumModel 0 (mode 1 replays RocketPy's axial thrust line).
+u.ThrustMisalignmentRad=0;
+u.ThrustOffsetM=0;
 options.Uncertainty=u;
 end

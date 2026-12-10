@@ -63,7 +63,7 @@ root-level constant `Launch altitude h0` (`LLA0(3)`); the former
 
 | Subsystem | What it does | Code |
 |---|---|---|
-| Enviroment | RK4 6-DOF dynamics with a time-varying centre of mass and inertia, solid-motor model (BATES grain regression), Mach/Cd aerodynamics, wind and gusts, Earth rotation, IGRF magnetic field, parachutes | `functions/aux_Rocket`, `functions/aux_Motor` |
+| Enviroment | RK4 6-DOF dynamics with a time-varying centre of mass and inertia, solid-motor model (BATES grain regression), Mach/Cd aerodynamics, wind, gusts and optional Dryden turbulence, Earth rotation, IGRF magnetic field, parachutes | `functions/aux_Rocket`, `functions/aux_Motor` |
 | Sensors | Datasheet-based error models: bias, scale factor, non-orthogonality, mounting rotation, gyro g-sensitivity, nonlinearity, quantization, latency, white/pink/Brown noise, GNSS errors and faults | `settings/sensorSettings.m`, `settings/sensorBuildErrors.m` |
 | Navigation | Onboard calibration correction, launch detector, coarse alignment, and a 16-state MEKF: attitude error, velocity, position, gyro bias, accelerometer bias and a barometric atmosphere-scale state | `functions/aux_MEKF`, `functions/aux_GNSS`, `settings/mekfSettings.m` |
 | Control | Airbrake guidance laws, selected by `Airbrake.ControlLawMode`: 0 apogee predictor, 1 RocketPy's documented law, 2 legacy constrained law, 3 finite-horizon LQR, 4 constrained MPC, 5 reference curves; deployment only below `Airbrake.MaxMach` | `functions/aux_Rocket/rocketAirbrake*.m`, `settings/airbrake*.m`; C++ of mode 5 in `cpp/` |
@@ -184,12 +184,12 @@ Where the main knobs live:
 |---|---|
 | `rocketPlantSettings.m`, `rocketIrecParameters.m`, `rocketPyCalistoParameters.m` | Vehicle mass, inertia, geometry, rail, launch attitude |
 | `rocketMotorSettings.m`, `mandioca_2024/`, `rocketpy_calisto/` | Thrust curves and grain data |
-| `weatherSettings.m`, `weatherForecastSettings.m`, `weatherSourceSettings.m` | Atmosphere, wind, gusts, forecast source |
+| `weatherSettings.m`, `weatherForecastSettings.m`, `weatherSourceSettings.m` | Atmosphere, wind, gusts, Dryden turbulence (`Weather.TurbulenceW20`, 0 = off), forecast source |
 | `sensorSettings.m` | Sensor error models and profiles |
 | `mekfSettings.m` | MEKF process and measurement noise, gates and options |
 | `navCalibrationSettings.m` | Onboard calibration source |
 | `airbrakeSettings.m`, `airbrakeLQRSettings.m`, `airbrakeMPCSettings.m` | Control law and its settings |
-| `rocketMonteCarloSettings.m` | Monte Carlo seed, distributions and uncertainty scales |
+| `rocketMonteCarloSettings.m` | Monte Carlo seed, distributions and uncertainty scales; thrust misalignment (`u.ThrustMisalignmentRad`, `u.ThrustOffsetM`) and turbulence (`TurbulenceW20`) are off by default |
 
 In the IREC configuration the airbrakes are disabled (`Airbrake.Enabled = 0`)
 because the supplied vehicle has only a nominal drag curve, so there is no
@@ -249,7 +249,7 @@ matlab -batch "cd('Navigation'); addpath('tests'); report = checkNavigation();"
 | `checkFlightPhase` | The onboard flight phase block (PAD, BOOST, COAST, DESCENT) and the airbrake permission that reads it: phase logic on synthetic signals, equivalence with the logic that preceded the block, wiring, one nominal flight | 1–2 min |
 | `checkSensors` | The Sensors subsystem in a temporary harness: error law, saturation, quantization, noise statistics, GNSS faults | about 1 min |
 | `checkImuCalibration` | Recovery of injected errors by the calibration tools, including the real-data input paths | about 70 s |
-| `checkRocketPlant`, `checkRocketAerodynamics`, `checkRocketMotor`, `checkRocketCenterOfMass`, `checkRocketWeather*` | Plant physics against closed-form mechanics and invariants | seconds to minutes |
+| `checkRocketPlant`, `checkRocketAerodynamics`, `checkRocketMotor`, `checkRocketCenterOfMass`, `checkRocketWeather*`, `checkRocketDispersionOptions` | Plant physics against closed-form mechanics and invariants; the turbulence field and thrust-misalignment draws | seconds to minutes |
 | `checkRocketAirbrake*`, `checkAirbrakeLQR`, `checkAirbrakeMPCState`, `checkRocketCd*` | Control laws, actuator and drag lookup | seconds to minutes |
 | `checkAirbrakeCurvesExport` | Mode 5 C++ export: tables and CRC read back from the generated header, float32 rounding, compiles and runs the C++ self-test in `cpp/` with g++ (INFO without g++) | about 30 s |
 | `checkRocketPy*`, `checkMandiocaMotorData`, `checkIrecConfiguration` | Comparison with RocketPy 1.13.0 and the supplied vehicle data | varies |

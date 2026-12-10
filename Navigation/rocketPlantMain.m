@@ -58,6 +58,10 @@ switch WeatherSource.Type
         error('RocketWeather:InvalidSource', ...
             'RocketWeatherSource must be rocketpy-notebook, rocketpy-airbrakes, forecast or snapshot.');
 end
+% Optional frozen Dryden turbulence on the loaded mean wind (ENV-13); with
+% Weather.TurbulenceW20 = 0 it only sets the placeholder table.
+Weather=rocketWeatherTurbulence(Weather);
+rocketWeatherValidateConfig(Weather,true);
 run(fullfile(rocketNavigationDir,'settings','airbrakeSettings.m'));
 % Onboard Navigation magnetic reference degree. The truth field block in
 % Enviroment takes its degree from its own constant (13); its unconnected

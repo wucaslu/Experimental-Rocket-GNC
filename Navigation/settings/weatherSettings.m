@@ -5,7 +5,8 @@
 % rocketPlantMain then imports the selected notebook snapshot or forecast
 % from weatherSourceSettings.m. Rebuilding afterward replaces imported data.
 % The deterministic gusts are separate from forecast mean wind and are not
-% a measured turbulence record or validated Dryden turbulence model.
+% a measured turbulence record or validated Dryden turbulence model; the
+% optional Dryden field (TurbulenceW20 below) is.
 Weather = struct();
 Weather.UseProfile = 0;
 Weather.UseTabulatedThermodynamics = 0;             % 1: replay supplied rho/a
@@ -35,6 +36,16 @@ Weather.GustRampTime = 5;                           % smooth series onset [s]
 Weather.DiscreteGustStartTime = Rocket.IgnitionTime+30;
 Weather.DiscreteGustDuration = 20;                  % finite full-cosine pulse [s]
 Weather.DiscreteGustPeakNED = zeros(3,1);            % signed peak [m/s]
+% Dryden turbulence (review item ENV-13): a frozen field along height, added
+% to the mean wind and sampled at the vehicle's height; 0 = off. W20 is the
+% mean wind at 20 ft that sets the intensity (light 15 kt = 7.72 m/s,
+% moderate 30 kt, severe 45 kt). rocketPlantMain builds the field after the
+% weather source is loaded; the Monte Carlo gives each draw its own seed.
+Weather.TurbulenceW20 = 0;                          % [m/s]; 0 = off
+Weather.TurbulenceSeed = 1;                         % private Threefry seed
+Weather.TurbulenceStepM = 0.5;                      % field grid step [m]
+Weather.TurbulenceTopAGL = 8000;                    % field top above the site [m]
+Weather.TurbulenceNED = zeros(2,3);                 % filled by rocketWeatherTurbulence
 Weather = rocketWeatherBuildProfile(Weather);
 clear weatherStationPressure weatherStationTemperature
 

@@ -56,6 +56,17 @@ if ~isempty(options.TargetApogeeAGL)
     nominal.Airbrake.Curves=rocketAirbrakeReferenceCurves(nominal.Airbrake, ...
         nominal.CdLookup,nominal.Airbrake.TargetApogeeAGL);
 end
+if ~isempty(options.TurbulenceW20)
+    % Dryden turbulence for the campaign (ENV-13); each draw builds its own
+    % field in rocketMonteCarloSample. Older snapshots get the default grid.
+    defaults=struct('TurbulenceSeed',1,'TurbulenceStepM',0.5, ...
+        'TurbulenceTopAGL',8000,'TurbulenceNED',zeros(2,3));
+    for name=fieldnames(defaults).'
+        if ~isfield(nominal.Weather,name{1}),nominal.Weather.(name{1})=defaults.(name{1});end
+    end
+    nominal.Weather.TurbulenceW20=options.TurbulenceW20;
+    nominal.Weather=rocketWeatherTurbulence(nominal.Weather);
+end
 folder=char(options.OutputDirectory);
 if isempty(folder)
     stamp=char(datetime('now','TimeZone','UTC','Format','yyyyMMdd_HHmmss_SSS'));
@@ -225,6 +236,8 @@ if ~isempty(options.ControlEnabled),validateattributes(options.ControlEnabled, .
         {'numeric','logical'},{'scalar','binary'});end
 if ~isempty(options.TargetApogeeAGL),validateattributes(options.TargetApogeeAGL, ...
         {'numeric'},{'scalar','real','finite','positive'});end
+if ~isempty(options.TurbulenceW20),validateattributes(options.TurbulenceW20, ...
+        {'numeric'},{'scalar','real','finite','nonnegative'});end
 names=fieldnames(options.Uncertainty); defaults=rocketMonteCarloSettings();
 for k=1:numel(names)
     value=options.Uncertainty.(names{k});

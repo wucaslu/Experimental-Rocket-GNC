@@ -16,7 +16,9 @@ function [vars,sample] = rocketMonteCarloSample(nominal,options,runId)
 % Threefry stream, in the order of the calls below (the draw order is the Sobol
 % dimension order unless options.SobolOrder permutes it). The integer noise and
 % calibration seeds still come from the Threefry stream. The default path makes
-% exactly the draws of earlier versions.
+% exactly the draws of earlier versions. Thrust misalignment (u.Thrust*,
+% ENV-15) and the per-draw Dryden turbulence seed (Weather.TurbulenceW20 > 0,
+% ENV-13) are drawn after everything else and only when enabled.
 rawStream=RandStream('Threefry','Seed',options.Seed);
 rawStream.Substream=runId;
 sobol=isfield(options,'Sampling') && strcmp(char(options.Sampling),'sobol');
@@ -215,6 +217,37 @@ if isfield(vars,'NavCalibration') && vars.NavCalibration.Enabled && ...
     vars.NavCalibration=imuSimulatedBenchCalibration(vars.Sensor,struct('Seed',calibrationSeed));
     sample.NavCalibrationSeed=calibrationSeed;
 end
+% Thrust misalignment (review item ENV-15) and the Dryden turbulence seed
+% (ENV-13) are drawn last and only when enabled, so every earlier draw, and
+% every campaign with both off, is unchanged. The tilt angle and the lateral
+% offset each take a signed normal draw toward a uniform azimuth in [0,pi)
+% about the nominal thrust axis (Le et al. 2021).
+sample.ThrustMisalignmentRad=0;
+sample.ThrustMisalignmentAzimuthRad=0;
+sample.ThrustOffsetM=0;
+sample.ThrustOffsetAzimuthRad=0;
+if isfield(u,'ThrustMisalignmentRad') && u.ThrustMisalignmentRad>0
+    sample.ThrustMisalignmentRad=normal(stream,u.ThrustMisalignmentRad,distribution);
+    sample.ThrustMisalignmentAzimuthRad=pi*rand(stream,[1 1]);
+end
+if isfield(u,'ThrustOffsetM') && u.ThrustOffsetM>0
+    sample.ThrustOffsetM=normal(stream,u.ThrustOffsetM,distribution);
+    sample.ThrustOffsetAzimuthRad=pi*rand(stream,[1 1]);
+end
+if sample.ThrustMisalignmentRad~=0 || sample.ThrustOffsetM~=0
+    assert(~(isfield(vars.Rocket,'MomentumModel') && vars.Rocket.MomentumModel==1), ...
+        'RocketMC:MisalignmentMode', ...
+        'Thrust misalignment needs Rocket.MomentumModel 0; mode 1 replays RocketPy''s axial thrust line.');
+    [vars.Rocket.ThrustDirection,vars.Rocket.ThrustOffset]=misalignThrust(vars.Rocket,sample);
+    rocketPlantValidateConfig(vars.Rocket);
+end
+sample.TurbulenceSeed=NaN;
+if isfield(vars.Weather,'TurbulenceW20') && vars.Weather.TurbulenceW20>0
+    sample.TurbulenceSeed=randi(stream,2^31-1);
+    vars.Weather.TurbulenceSeed=sample.TurbulenceSeed;
+    vars.Weather=rocketWeatherTurbulence(vars.Weather);
+    rocketWeatherValidateConfig(vars.Weather,true);
+end
 vars.GNSSConfig=vars.Sensor.GPS;
 vars.GNSSInitialState=gnssPositionInitialize(vars.LLA0,vars.GNSSConfig);
 sample.Motor=motorInfo;
@@ -248,6 +281,20 @@ if strcmp(distribution.Family,'uniform')
 end
 logSigma=sqrt(log1p(relativeSigma.^2));
 value=exp(-.5*logSigma.^2+normal(stream,logSigma,distribution));
+end
+
+function [direction,offset]=misalignThrust(R,sample)
+% Tilt the thrust direction and offset the thrust line about the nominal axis.
+axis=R.ThrustDirection/norm(R.ThrustDirection);
+first=cross(axis,[1;0;0]);
+if norm(first)<1e-6,first=cross(axis,[0;1;0]);end
+first=first/norm(first);
+second=cross(axis,first);
+angle=sample.ThrustMisalignmentRad;
+toward=sample.ThrustMisalignmentAzimuthRad;
+direction=cos(angle)*axis+sin(angle)*(cos(toward)*first+sin(toward)*second);
+toward=sample.ThrustOffsetAzimuthRad;
+offset=R.ThrustOffset+sample.ThrustOffsetM*(cos(toward)*first+sin(toward)*second);
 end
 
 function q=attitudeError(nominal,error)

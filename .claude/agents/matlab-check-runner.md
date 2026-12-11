@@ -26,7 +26,7 @@ You run and report this repository's MATLAB checks. You do not fix anything. The
   - `checkRocketPlant` includes a full-flight convergence case.
 - Rough mapping by subsystem (confirm it from each file's header):
   - Enviroment (plant, motor, aero, weather): `checkRocketPlant`, `checkRocketAerodynamics`, `checkRocketCenterOfMass`, `checkRocketMotor`, `checkMandiocaMotorData`, `checkRocketCdLookup`, `checkRocketCdLookupCsv`, `checkRocketCdControl`, `checkCanarioCd`, `checkRocketAirbrakesCd`, `checkRocketWeather`, `checkRocketWeatherForecast`, `checkIrecConfiguration`
-  - Navigation: `checkNavigation` (no arguments; extracts the embedded MEKF and runs `checkBaroScaleEstimator` and `checkBaroScaleIntegration` on it; about 25 s), `checkBaroScaleEstimator`; `checkBaroScaleIntegration` needs arguments, so call it through `checkNavigation`
+  - Navigation: `checkNavigation` (no arguments; extracts the embedded MEKF and runs `checkBaroScaleEstimator` and `checkBaroScaleIntegration` on it; about 25 s), `checkBaroScaleEstimator`; `checkBaroScaleIntegration` needs arguments, so call it through `checkNavigation`; `checkNavigationObservability` (NAV-27: synthetic observability cases plus one nominal flight replayed through the MEKF block code; simulates the model; about 5 min, give it its own call)
   - Control and Actuator: `checkRocketAirbrake`, `checkAirbrakeLQR`, `checkAirbrakeMPCState`, `checkRocketPyAirbrake`, `checkRocketPyExactAirbrake`, `checkRocketAirbrakeSimulation`
   - Monte Carlo: `checkRocketMonteCarlo`
   - Sensors and GNSS: `checkSensors` (builds a temporary harness from the model's Sensors subsystem; about 2 min; covers NavigationRocketPlant's copy only, not the duplicate in `Navigation.slx`)

@@ -164,6 +164,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | PA-12 | Medium | Enhancement | Truth-feedback ("oracle") run to split Navigation-induced from control-law apogee error | Performance Analysis |
 | PA-13 | Low | Enhancement | Control-effort metrics (travel, time saturated, duty) | Performance Analysis |
 | PA-14 | Low | Enhancement | Same metrics on replayed flight data (`Navigation.slx`) | Performance Analysis |
+| PA-15 | Medium | Enhancement | Standard post-flight analysis plots for one flight (simulated or replayed): event markers, ±3σ bounds, consistency, airbrake, phase — **added 2026-12-11** (today's plots are scattered and use none of the covariance, innovation or phase logs) | Performance Analysis |
 | INT-01 | — | Done | Full-flight RocketPy comparisons (IREC both momentum modes, calm and 8 m/s wind; Calisto with and without airbrakes) | Section F |
 | INT-02 | Medium | Separation | Parachute deployment is triggered from truth apogee/height inside Enviroment, not by onboard logic | Integration |
 | INT-03 | Medium | Gap | No step-size convergence study (Ts 0.02 s, RK4 MaxStep 2 ms) for truth or closed loop | Integration |
@@ -2090,6 +2091,37 @@ Your question: which other sensors could be added? A desk survey from this ledge
 - **PA-12 (Medium): separate Navigation-induced from control-law error.** An analysis-only truth-feedback ("oracle") run, to split apogee error into Navigation-induced and control-law parts.
 - **PA-13 (Low): control-effort metrics.** Total deployment travel, time saturated, actuator duty.
 - **PA-14 (Low): flight-data comparison.** Apply the same metrics to replayed flight data (`Navigation.slx` with `flight_data_corrected.csv`).
+- **PA-15 (Medium): post-flight analysis plots.** Added 2026-12-11 at your request.
+  - *What:* one function that takes one flight, simulated or replayed (PA-14), and writes a fixed, numbered set of figures, so every flight and every model change is looked at through the same plots. Monte Carlo figures stay with PA-09.
+  - *State (2026-12-11, main `733f95a`):* the existing plots are scattered and cover few quantities. None uses the MEKF covariance, the innovation logs or the Flight Phase log, none marks the flight events, and all use simulation time rather than time since ignition.
+
+    | Where | What it plots |
+    |---|---|
+    | `summarizeRocketPlant.m` | One 3×2 figure: height (plant and Navigation), ground speed, thrust, canopy CdS, inertial acceleration, position error norm |
+    | `runRocketAirbrakeExample.m`, `tests/checkRocketAirbrakeSimulation.m` | Height, airbrake level, upward velocity |
+    | `rocketMonteCarloAnalyze.m`, `runRocketMonteCarlo.m` | Monte Carlo distributions only (PA-09) |
+    | `plotTrajectory.m` | 3-D track, estimate and truth, from the base-workspace `out`; axes labelled "East(t)" etc., no units |
+    | `repair_flight_data.m` | Repair diagnostics of the recorded flight data |
+    | `Performance Analysis` block | Error outputs feed scopes only (PA-06) |
+
+  - *Proposed figures* (time since ignition; vertical lines at rail exit, burnout, apogee, drogue, main and landing; truth and estimate overlaid where both exist):
+
+    | # | Figure | Panels | Depends on |
+    |---|---|---|---|
+    | 1 | Trajectory | Height AGL (truth, Navigation, barometer, GNSS); ground track North–East with the landing point; 3-D view | — |
+    | 2 | Flight condition | Speed, vertical velocity, Mach, dynamic pressure, acceleration; angle of attack and Euler angles from truth (wind from `WeatherTruth`) | — |
+    | 3 | Navigation errors | Attitude error angle in body axes, velocity and position error in NED, each with ±3σ from `MekfCovariance` | PA-01, PA-03, PA-07 conventions |
+    | 4 | Bias and scale states | Gyro and accelerometer bias estimates against the effective sensor error; barometer scale `s` | PA-02 reference |
+    | 5 | Consistency | NEES by block; GNSS, barometer and magnetometer NIS with the gate limits and rejected updates marked; skipped GNSS epochs | PA-04, NAV-24 |
+    | 6 | Sensors | IMU outputs against the ±24 g and ±2000 °/s ranges; barometer and magnetometer outputs; sensor temperature (SEN-21) | New sensor logs (PA-06) |
+    | 7 | Airbrake | Commanded and actuator level, predicted apogee against the target, guidance diagnostics, control effort; apogee error split once PA-12 exists | PA-13, PA-12 |
+    | 8 | Flight phase | `FlightPhase` and the six `FlightPhaseFlags` against the truth events, with the detection latency of each | — |
+    | 9 | Recovery | Descent rate under drogue and main against the terminal velocity; landing point | ENV-12 |
+
+  - *Inputs:* the logs the model already writes (`RocketPlantState`, `RocketPlantDebug`, `WeatherTruth`, `MekfCovariance`, `gnss_updates`, `gnss_skipped_epochs`, `BaroScaleDiagnostics`, `mag_updates`, `FlightPhase`, `FlightPhaseFlags`, `AirbrakeControl`, `AirbrakeGuidanceDiagnostics`, `sensor_temperature`) plus the estimate scopes. Raw IMU, barometer and magnetometer outputs are not logged today (figure 6). On flight data only the onboard panels remain; the truth reference becomes the post-flight smoother (NAV-29) or GNSS.
+  - *Output:* PNG and vector PDF per figure, one folder per flight, next to the JSON summary `summarizeRocketPlant` writes. A panel whose log is missing says so on the panel instead of failing, as `summarizeRocketPlant` already does for Navigation.
+  - *Verify:* run on the nominal IREC flight and on a replayed flight; every figure is written with non-empty axes; flight results are unchanged (plotting only).
+  - *Linked:* PA-01 to PA-07, PA-09, PA-12, PA-13, PA-14, NAV-24, NAV-29, ENV-12, SEN-21.
 
 ### Integration and model level
 

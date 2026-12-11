@@ -115,5 +115,15 @@ u.ThrustOffsetM=0;
 % accuracy, limitations and error model", Table 3). Drawn last in the stream;
 % zeros(3,1) turns it off.
 u.MagneticAnomalyNT=[137;89;141];
+% Sensor temperature (review item SEN-21), 0 = off. A standard deviation [K]
+% here switches the temperature model on in every draw
+% (Sensor.Thermal.Enabled = 1): the die-minus-calibration offset is drawn
+% around Sensor.Thermal.OffsetK with it, and every temperature coefficient
+% (gyroscope and accelerometer bias and scale factor per axis, barometer) is
+% a zero-mean normal draw with its sensorSettings.m magnitude as standard
+% deviation (the data sheets give typical values and no sign). Warm-up and
+% the change in flight stay as set in sensorSettings.m. Drawn last in the
+% stream. The 2026-12-10 study (SEN-21) used offsets of 10 to 25 K.
+u.SensorThermalOffsetK=0;
 options.Uncertainty=u;
 end

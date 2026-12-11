@@ -99,6 +99,35 @@ else
     Sensor.ImuBoardRotation = deg2rad(1.0)*unitAxis([1; -1; 0.5]);   % [rad]
 end
 
+%% Sensor temperature (review item SEN-21)
+% Optional temperature-dependent errors of the gyroscope, accelerometer and
+% barometer, off by default (Enabled = 0 keeps every flight unchanged). The
+% block Sensors/Sensor_temperature computes the die temperature minus the
+% calibration temperature,
+%   dT(t) = OffsetK + WarmupK*(1 - exp(-(t - PowerOnTime)/WarmupTauS))
+%           + FlightKPerKm*h/1000,
+% with the warm-up term only after power-on and h the truth height above the
+% launch site (LLA0(3)), clipped at 0. Each sensor adds BiasPerK*dT and
+% ScaleFactorPerK.*dT times its (aligned) input; the coefficients are in the
+% sensor sections below. The temperature profile is an assumption: there is
+% no avionics-bay temperature data yet. The 2026-12-10 study (review-issues.md,
+% SEN-21) used offsets of +10/+25/-15 K, a 10 K warm-up with time constants
+% of 120-600 s, and -3 to -10 K at apogee (about -0.9 to -2.9 K/km for the
+% 3.5 km IREC apogee). The 'calibrated' profile's 2 mg accelerometer bias
+% already stands for about 10 K of drift after calibration.
+Sensor.Thermal.Enabled = 0;                   % 1 = add the temperature errors
+Sensor.Thermal.OffsetK = 0;                   % [K] die minus calibration temperature at power-on
+Sensor.Thermal.WarmupK = 0;                   % [K] self-heating rise after power-on
+Sensor.Thermal.WarmupTauS = 300;              % [s] self-heating time constant
+Sensor.Thermal.PowerOnBeforeIgnitionS = 600;  % [s] avionics power-on before ignition
+% Model time of power-on; rocketPlantMain.m sets it from Rocket.IgnitionTime.
+Sensor.Thermal.PowerOnTime = -Sensor.Thermal.PowerOnBeforeIgnitionS;   % [s]
+Sensor.Thermal.FlightKPerKm = 0;              % [K/km] die change per km above the site (cooling < 0)
+Sensor.Thermal.CalibrationTempC = 25;         % [degC] calibration temperature; the die is at this + dT
+% Per-axis signs of the temperature coefficients (the data sheet gives
+% typical magnitudes, no signs); Monte Carlo draws them (u.SensorThermalOffsetK).
+sgnThermal = [1; -1; 1];
+
 %% Finite-band colored-noise normalization
 % Pink.Sigma specifies the requested steady-state OUTPUT RMS, in sensor units.
 % Pink.Variance is the driving WHITE sample variance for the existing IIR
@@ -176,6 +205,13 @@ Sensor.Gyro.DelayTime = 0;               % [s] output latency
 Sensor.Gyro.Delay = round(Sensor.Gyro.DelayTime/Sensor.Gyro.Ts); % [samples]
 Sensor.Gyro.NonLinearity = 0.05/100;     % 0.05% FS, best-fit straight line
 Sensor.Gyro.Assymetry = 0;
+% Temperature coefficients (review item SEN-21; used only with
+% Sensor.Thermal.Enabled): BMI088 data sheet rev. 1.9, Table 5, zero-rate
+% offset change +/-0.015 deg/s per K and sensitivity change +/-0.03 %/K
+% (-40 to +85 degC, typical values; no maximum is given). A calibration
+% removes them only if it models temperature (test T6, imuThermalFit).
+Sensor.Gyro.Thermal.BiasPerK = deg2rad(0.015)*sgnThermal;    % [rad/s/K]
+Sensor.Gyro.Thermal.ScaleFactorPerK = 0.03/100*sgnThermal;   % [1/K]
 
 % Saturation
 Sensor.Gyro.UpperLim = deg2rad(2000);    % [rad/s]
@@ -252,6 +288,12 @@ Sensor.Acc.DelayTime = 0;            % [s] output latency
 Sensor.Acc.Delay = round(Sensor.Acc.DelayTime/Sensor.Acc.Ts); % [samples]
 Sensor.Acc.NonLinearity = 0.5/100;   % 0.5% FS, best-fit straight line
 Sensor.Acc.Assymetry = 0;
+% Temperature coefficients (review item SEN-21; used only with
+% Sensor.Thermal.Enabled): BMI088 data sheet rev. 1.9, Table 4, zero-g
+% offset temperature drift < 0.2 mg/K and sensitivity temperature drift
+% 0.002 %/K (typical values).
+Sensor.Acc.Thermal.BiasPerK = 0.2e-3*g0*sgnThermal;          % [m/s^2/K]
+Sensor.Acc.Thermal.ScaleFactorPerK = 0.002/100*sgnThermal;   % [1/K]
 
 % Saturation
 Sensor.Acc.UpperLim = 24*g0;         % [m/s^2]
@@ -343,7 +385,7 @@ Sensor.Mag.NLScaleFactor = ...
 Sensor.Mag.ADC_Bits = 16;
 Sensor.Mag.Sensitivity = 1711/gauss_to_T;     % [LSB/T]
 Sensor.Mag.Quant = 1/Sensor.Mag.Sensitivity;  % [T/LSB]
-clear sensorCalibrated unitAxis
+clear sensorCalibrated unitAxis sgnThermal
 
 %% Barometer
 % Datasheet used:
@@ -391,6 +433,15 @@ Sensor.Baro.Delay = 0;          % [samples], not read by the model
 Sensor.Baro.ScaleFactor = 0;
 Sensor.Baro.NonLinearity = 0;   % fraction of FS
 Sensor.Baro.Assymetry = 0;
+% Temperature errors (review item SEN-21; used only with
+% Sensor.Thermal.Enabled). The data sheet gives an error band, +/-2.5 mbar
+% over -20 to +85 degC and 450 to 1100 mbar with autozero at one pressure
+% point, not a coefficient; spreading it linearly over those 105 K gives
+% 2.4 Pa/K (an assumption). OmitSecondOrder = 1 models flight firmware that
+% skips the second-order temperature compensation below 20 degC (data sheet
+% Figure 3); the die is then at Sensor.Thermal.CalibrationTempC + dT.
+Sensor.Baro.Thermal.PressurePerK = 250/105;   % [Pa/K]
+Sensor.Baro.Thermal.OmitSecondOrder = 0;      % 0/1
 
 % Saturation
 Sensor.Baro.UpperLim = 120000;  % [Pa] = 1200 mbar

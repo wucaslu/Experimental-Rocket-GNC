@@ -1,5 +1,5 @@
 function report = checkRocketDispersionOptions(outputDirectory)
-%CHECKROCKETDISPERSIONOPTIONS Dryden turbulence (ENV-13), thrust misalignment (ENV-15) and the magnetic anomaly (ENV-08).
+%CHECKROCKETDISPERSIONOPTIONS Dryden turbulence (ENV-13), thrust misalignment (ENV-15), the magnetic anomaly (ENV-08) and the sensor temperature (SEN-21).
 % report = checkRocketDispersionOptions() runs the checks without the model;
 % report = checkRocketDispersionOptions(outputDirectory) also writes a JSON
 % report there. It initializes the default (IREC) variables once with
@@ -13,16 +13,17 @@ function report = checkRocketDispersionOptions(outputDirectory)
 %   monteCarloDrawsLast  enabling both options changes no earlier draw
 %   misalignmentGeometry tilt angle and lateral offset as drawn; mode-1 guard
 %   magneticAnomaly      drawn last, per-axis sigma, reaches Environment.IGRF; zero = off
+%   sensorThermal        off by default; on: offset and coefficients drawn last, routed to Sensor
 if nargin<1, outputDirectory=''; end
 navigationDirectory=fileparts(fileparts(mfilename('fullpath')));
 previousPath=path;
 pathCleanup=onCleanup(@() path(previousPath)); %#ok<NASGU>
 nominal=nominalSnapshot(navigationDirectory);
 names={'turbulenceOff','turbulenceFormulas','turbulenceStatistics','turbulenceSeedAxes', ...
-    'turbulenceLookup','monteCarloDrawsLast','misalignmentGeometry','magneticAnomaly'};
+    'turbulenceLookup','monteCarloDrawsLast','misalignmentGeometry','magneticAnomaly','sensorThermal'};
 checks={@() checkOff(nominal),@() checkFormulas(nominal),@() checkStatistics(nominal), ...
     @() checkSeedAxes(nominal),@() checkLookup(nominal),@() checkDrawsLast(nominal), ...
-    @() checkGeometry(nominal),@() checkMagneticAnomaly(nominal)};
+    @() checkGeometry(nominal),@() checkMagneticAnomaly(nominal),@() checkSensorThermal(nominal)};
 results=repmat(struct('Name','','Passed',false,'ElapsedSeconds',0,'Metrics',struct(),'Message',''),numel(checks),1);
 for k=1:numel(checks)
     results(k).Name=names{k};
@@ -262,4 +263,49 @@ assert(all(abs(spread./sigma-1)<0.25) && all(abs(center)<4*sigma/sqrt(runs)), ..
     'DispersionCheck:AnomalyStatistics','Anomaly spread %s nT, mean %s nT (sigma %s).', ...
     mat2str(spread',3),mat2str(center',3),mat2str(sigma'));
 metrics=struct('SigmaNT',sigma','SpreadNT',spread','MeanNT',center','Runs',runs);
+end
+
+function metrics=checkSensorThermal(nominal)
+% Review item SEN-21: the temperature model is off by default. With
+% u.SensorThermalOffsetK > 0 every draw switches it on, draws the offset
+% around the nominal one and every coefficient as a zero-mean normal with its
+% nominal magnitude, after every other draw.
+assert(nominal.Sensor.Thermal.Enabled==0,'DispersionCheck:ThermalNominal', ...
+    'The nominal flight must have the temperature model off.');
+off=rocketMonteCarloSettings();
+assert(off.Uncertainty.SensorThermalOffsetK==0,'DispersionCheck:ThermalDefault', ...
+    'The temperature dispersion must be off by default.');
+on=off; on.Uncertainty.SensorThermalOffsetK=10;
+runs=120; offsets=zeros(1,runs); gyroScale=zeros(3,runs); accBias=zeros(3,runs); baro=zeros(1,runs);
+newFields={'SensorThermalOffsetK','SensorThermal'};
+for run=1:runs
+    [v1,s1]=rocketMonteCarloSample(nominal,on,run);
+    assert(v1.Sensor.Thermal.Enabled==1 && v1.Sensor.Thermal.OffsetK==s1.SensorThermalOffsetK && ...
+        isequal(v1.Sensor.Gyro.Thermal,s1.SensorThermal.Gyro) && ...
+        isequal(v1.Sensor.Acc.Thermal,s1.SensorThermal.Acc) && ...
+        v1.Sensor.Baro.Thermal.PressurePerK==s1.SensorThermal.BaroPressurePerK, ...
+        'DispersionCheck:ThermalRouting','The temperature draws must reach vars.Sensor.');
+    offsets(run)=s1.SensorThermalOffsetK; gyroScale(:,run)=s1.SensorThermal.Gyro.ScaleFactorPerK;
+    accBias(:,run)=s1.SensorThermal.Acc.BiasPerK; baro(run)=s1.SensorThermal.BaroPressurePerK;
+    if run<=3
+        [v0,s0]=rocketMonteCarloSample(nominal,off,run);
+        restored=v1.Sensor; restored.Thermal=v0.Sensor.Thermal;
+        for name={'Gyro','Acc','Baro'}, restored.(name{1}).Thermal=v0.Sensor.(name{1}).Thermal; end
+        assert(isnan(s0.SensorThermalOffsetK) && isequal(s0.SensorThermal,struct()) && ...
+            v0.Sensor.Thermal.Enabled==0 && ...
+            isequaln(rmfield(s0,newFields),rmfield(s1,newFields)) && isequaln(restored,v0.Sensor) && ...
+            isequaln(v0.Rocket,v1.Rocket) && isequaln(v0.Weather,v1.Weather) && ...
+            isequaln(v0.Environment,v1.Environment), ...
+            'DispersionCheck:ThermalDrawOrder','The temperature must be drawn last and only when enabled.');
+    end
+end
+check=@(x,sigma) all(abs(std(x,0,2)./sigma(:)-1)<0.25) && all(abs(mean(x,2))<4*sigma(:)/sqrt(runs));
+sigmaScale=abs(nominal.Sensor.Gyro.Thermal.ScaleFactorPerK); sigmaBias=abs(nominal.Sensor.Acc.Thermal.BiasPerK);
+assert(check(offsets-nominal.Sensor.Thermal.OffsetK,10) && check(gyroScale,sigmaScale) && ...
+    check(accBias,sigmaBias) && check(baro,abs(nominal.Sensor.Baro.Thermal.PressurePerK)), ...
+    'DispersionCheck:ThermalStatistics','Offset spread %.2f K (sigma 10), gyro scale %s, accel bias %s.', ...
+    std(offsets),mat2str(std(gyroScale,0,2)',3),mat2str(std(accBias,0,2)',3));
+metrics=struct('OffsetSpreadK',std(offsets),'OffsetMeanK',mean(offsets), ...
+    'GyroScaleSpreadPerK',std(gyroScale,0,2)','AccelBiasSpreadPerK',std(accBias,0,2)', ...
+    'BaroSpreadPaPerK',std(baro),'Runs',runs);
 end

@@ -64,7 +64,7 @@ root-level constant `Launch altitude h0` (`LLA0(3)`); the former
 | Subsystem | What it does | Code |
 |---|---|---|
 | Enviroment | RK4 6-DOF dynamics with a time-varying centre of mass and inertia, solid-motor model (BATES grain regression), Mach/Cd aerodynamics, wind, gusts and optional Dryden turbulence, Earth rotation, IGRF-14 magnetic field at the flight date, parachutes | `functions/aux_Rocket`, `functions/aux_Motor` |
-| Sensors | Datasheet-based error models: bias, scale factor, non-orthogonality, mounting rotation, gyro g-sensitivity, nonlinearity, quantization, latency, white/pink/Brown noise, GNSS errors and faults | `settings/sensorSettings.m`, `settings/sensorBuildErrors.m` |
+| Sensors | Datasheet-based error models: bias, scale factor, non-orthogonality, mounting rotation, gyro g-sensitivity, nonlinearity, quantization, latency, white/pink/Brown noise, GNSS errors and faults; optional temperature-dependent IMU and barometer errors (off by default, review item SEN-21) | `settings/sensorSettings.m`, `settings/sensorBuildErrors.m` |
 | Navigation | Onboard calibration correction, launch detector, coarse alignment, and a 16-state MEKF: attitude error, velocity, position, gyro bias, accelerometer bias and a barometric atmosphere-scale state | `functions/aux_MEKF`, `functions/aux_GNSS`, `settings/mekfSettings.m` |
 | Control | Airbrake guidance laws, selected by `Airbrake.ControlLawMode`: 0 apogee predictor, 1 RocketPy's documented law, 2 legacy constrained law, 3 finite-horizon LQR, 4 constrained MPC, 5 reference curves; deployment only below `Airbrake.MaxMach` | `functions/aux_Rocket/rocketAirbrake*.m`, `settings/airbrake*.m`; C++ of mode 5 in `cpp/` |
 | Actuator | Command rate limit and physical deployment, which feeds the drag lookup | model blocks |
@@ -186,11 +186,11 @@ Where the main knobs live:
 | `rocketMotorSettings.m`, `mandioca_2024/`, `rocketpy_calisto/` | Thrust curves and grain data |
 | `weatherSettings.m`, `weatherForecastSettings.m`, `weatherSourceSettings.m` | Atmosphere, wind, gusts, Dryden turbulence (`Weather.TurbulenceW20`, 0 = off), forecast source |
 | `environment/magneticFieldSettings.m`, `environment/IGRF14.m` | Magnetic field: IGRF-14 at the flight date (`Environment.IGRF.DecimalYear`), used by the truth and the onboard field blocks |
-| `sensorSettings.m` | Sensor error models and profiles |
+| `sensorSettings.m` | Sensor error models and profiles; the optional sensor temperature model (`Sensor.Thermal`, off by default) |
 | `mekfSettings.m` | MEKF process and measurement noise, gates and options |
 | `navCalibrationSettings.m` | Onboard calibration source |
 | `airbrakeSettings.m`, `airbrakeLQRSettings.m`, `airbrakeMPCSettings.m` | Control law and its settings |
-| `rocketMonteCarloSettings.m` | Monte Carlo seed, distributions and uncertainty scales; thrust misalignment (`u.ThrustMisalignmentRad`, `u.ThrustOffsetM`) and turbulence (`TurbulenceW20`) are off by default; the magnetic field anomaly (`u.MagneticAnomalyNT`, WMM2025 error model) is on |
+| `rocketMonteCarloSettings.m` | Monte Carlo seed, distributions and uncertainty scales; thrust misalignment (`u.ThrustMisalignmentRad`, `u.ThrustOffsetM`) and turbulence (`TurbulenceW20`) are off by default; the magnetic field anomaly (`u.MagneticAnomalyNT`, WMM2025 error model) is on; the sensor temperature (`u.SensorThermalOffsetK`) is off |
 
 In the IREC configuration the airbrakes are disabled (`Airbrake.Enabled = 0`)
 because the supplied vehicle has only a nominal drag curve, so there is no
@@ -248,9 +248,9 @@ matlab -batch "cd('Navigation'); addpath('tests'); report = checkNavigation();"
 | `checkNavigation` | The embedded MEKF and helpers extracted from the model: conventions, Jacobians against finite differences, covariance transition, trapezoidal attitude step, gravity and magnetic references, gyro g-sensitivity, thrust-scaled noise, GNSS inflation, launch detection and alignment, calibration correction, barometric scale | 1–2 min |
 | `checkNavigationMonteCarlo` | Statistical consistency (mean NEES per degree of freedom by flight phase), launch detection, flight-phase transition times against the truth, and regression against the JSON baselines in `tests/baselines/`. Options: `Profiles`, `Runs`, `Calibration`, `UpdateBaseline` | about 3 min for 10 runs on both profiles |
 | `checkFlightPhase` | The onboard flight phase block (PAD, BOOST, COAST, DESCENT) and the airbrake permission that reads it: phase logic on synthetic signals, equivalence with the logic that preceded the block, wiring, one nominal flight | 1–2 min |
-| `checkSensors` | The Sensors subsystem in a temporary harness: error law, saturation, quantization, noise statistics, GNSS faults | about 1 min |
+| `checkSensors` | The Sensors subsystem in a temporary harness: error law, saturation, quantization, noise statistics, GNSS faults, temperature-dependent errors | about 1 min |
 | `checkImuCalibration` | Recovery of injected errors by the calibration tools, including the real-data input paths | about 70 s |
-| `checkRocketPlant`, `checkRocketAerodynamics`, `checkRocketMotor`, `checkRocketCenterOfMass`, `checkRocketWeather*`, `checkRocketDispersionOptions`, `checkMagneticField` | Plant physics against closed-form mechanics and invariants; the turbulence field, thrust-misalignment and field-anomaly draws; the IGRF-14 field against `igrfmagm` | seconds to minutes |
+| `checkRocketPlant`, `checkRocketAerodynamics`, `checkRocketMotor`, `checkRocketCenterOfMass`, `checkRocketWeather*`, `checkRocketDispersionOptions`, `checkMagneticField` | Plant physics against closed-form mechanics and invariants; the turbulence field, thrust-misalignment, field-anomaly and sensor-temperature draws; the IGRF-14 field against `igrfmagm` | seconds to minutes |
 | `checkRocketAirbrake*`, `checkAirbrakeLQR`, `checkAirbrakeMPCState`, `checkRocketCd*` | Control laws, actuator and drag lookup | seconds to minutes |
 | `checkAirbrakeCurvesExport` | Mode 5 C++ export: tables and CRC read back from the generated header, float32 rounding, compiles and runs the C++ self-test in `cpp/` with g++ (INFO without g++) | about 30 s |
 | `checkRocketPy*`, `checkMandiocaMotorData`, `checkIrecConfiguration` | Comparison with RocketPy 1.13.0 and the supplied vehicle data | varies |

@@ -18,8 +18,9 @@ function [vars,sample] = rocketMonteCarloSample(nominal,options,runId)
 % calibration seeds still come from the Threefry stream. The default path makes
 % exactly the draws of earlier versions. Thrust misalignment (u.Thrust*,
 % ENV-15), the per-draw Dryden turbulence seed (Weather.TurbulenceW20 > 0,
-% ENV-13) and the magnetic field anomaly (u.MagneticAnomalyNT, ENV-08) are
-% drawn after everything else, in that order, and only when enabled.
+% ENV-13), the magnetic field anomaly (u.MagneticAnomalyNT, ENV-08) and the
+% sensor temperature (u.SensorThermalOffsetK, SEN-21) are drawn after
+% everything else, in that order, and only when enabled.
 rawStream=RandStream('Threefry','Seed',options.Seed);
 rawStream.Substream=runId;
 sobol=isfield(options,'Sampling') && strcmp(char(options.Sampling),'sobol');
@@ -257,6 +258,28 @@ sample.MagneticAnomalyNED=zeros(3,1);
 if isfield(u,'MagneticAnomalyNT') && any(u.MagneticAnomalyNT(:)>0)
     sample.MagneticAnomalyNED=1e-9*normal(stream,u.MagneticAnomalyNT(:),distribution);
     vars.Environment.IGRF.AnomalyNED=sample.MagneticAnomalyNED;
+end
+% Sensor temperature (review item SEN-21), drawn after everything else and
+% only when enabled: the die-minus-calibration offset and every temperature
+% coefficient (zero-mean, standard deviation = its nominal magnitude).
+sample.SensorThermalOffsetK=NaN;
+sample.SensorThermal=struct();
+if isfield(u,'SensorThermalOffsetK') && u.SensorThermalOffsetK>0 && ...
+        isfield(nominal.Sensor,'Thermal')
+    draw=@(value) normal(stream,abs(value),distribution);
+    vars.Sensor.Thermal.Enabled=1;
+    vars.Sensor.Thermal.OffsetK=nominal.Sensor.Thermal.OffsetK+ ...
+        normal(stream,u.SensorThermalOffsetK,distribution);
+    for name={'Gyro','Acc'}
+        coefficients=nominal.Sensor.(name{1}).Thermal;
+        coefficients.BiasPerK=draw(coefficients.BiasPerK);
+        coefficients.ScaleFactorPerK=draw(coefficients.ScaleFactorPerK);
+        vars.Sensor.(name{1}).Thermal=coefficients;
+        sample.SensorThermal.(name{1})=coefficients;
+    end
+    vars.Sensor.Baro.Thermal.PressurePerK=draw(nominal.Sensor.Baro.Thermal.PressurePerK);
+    sample.SensorThermal.BaroPressurePerK=vars.Sensor.Baro.Thermal.PressurePerK;
+    sample.SensorThermalOffsetK=vars.Sensor.Thermal.OffsetK;
 end
 vars.GNSSConfig=vars.Sensor.GPS;
 vars.GNSSInitialState=gnssPositionInitialize(vars.LLA0,vars.GNSSConfig);

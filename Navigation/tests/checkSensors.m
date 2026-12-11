@@ -5,7 +5,8 @@ function report = checkSensors(outputDirectory)
 % against sensorSettings.m: deterministic error law (with gyro g-sensitivity),
 % nonlinearity bound, saturation, quantization, IMU geometry, latency, error
 % profiles and scenarios, white/pink/Brown noise statistics, GNSS error
-% statistics, GNSS fault/latency flags and the GNSS dynamics limit.
+% statistics, GNSS fault/latency flags, the GNSS dynamics limit and the
+% optional temperature-dependent errors (review item SEN-21).
 % report = checkSensors(outputDirectory) also writes sensors-checks.json.
 %
 % The production model is loaded but never modified or saved; it is closed
@@ -447,6 +448,71 @@ nominalReason = round(o.y{6}(8,:));
 add('F14','Nominal scenario: dynamics bit never set at 5 g',nnz(bitand(nominalReason,4)>0),0, ...
     '== 0',~any(bitand(nominalReason,4)>0),'SensorScenario nominal');
 
+%% Sensor temperature (SEN-21): die-temperature law and error terms (3 x 8 s)
+% Off by default, so every new term is exactly 0. On: dT(t) = offset +
+% warm-up after power-on + K/km times the height above the site; each IMU
+% axis adds BiasPerK*dT + ScaleFactorPerK*dT*(OR u) (the bias also reaches
+% the truth bias outputs), the barometer PressurePerK*dT and, with
+% OmitSecondOrder, the MS5611 second-order term (data sheet Figure 3).
+add('T1','Temperature model off by default',S0.Thermal.Enabled,0,'== 0', ...
+    S0.Thermal.Enabled==0,'decision 32 option 2: default off');
+gyroCoefficients = [rad2deg(max(abs(S0.Gyro.Thermal.BiasPerK))) 100*max(abs(S0.Gyro.Thermal.ScaleFactorPerK))];
+add('T2','Gyro temperature coefficients [deg/s/K, %/K]',gyroCoefficients,[0.015 0.03],'rel 1e-12', ...
+    all(abs(gyroCoefficients./[0.015 0.03]-1)<1e-12),'BMI088 rev 1.9 Table 5 (TCO, TCS)');
+accCoefficients = [max(abs(S0.Acc.Thermal.BiasPerK))/9.80665e-3 100*max(abs(S0.Acc.Thermal.ScaleFactorPerK))];
+add('T3','Accel temperature coefficients [mg/K, %/K]',accCoefficients,[0.2 0.002],'rel 1e-12', ...
+    all(abs(accCoefficients./[0.2 0.002]-1)<1e-12),'BMI088 rev 1.9 Table 4 (TCO, TCS)');
+S = S0;
+for k=1:numel(allSensors), S = zeroNoise(S,allSensors{k},{'White','Pink','Brown'}); end
+S = noQuantization(S);
+t = (0:0.02:8).'; n = numel(t);
+w = repmat([0.5 -1 3],n,1); f = repmat([1 2 9.8],n,1); P = 85000*ones(n,1);
+B = repmat([2e-5 3e-6 4e-5],n,1);
+% A height step (0 m, then 1500 m from 3 s): the From Workspace input may land
+% one sample late, so the law is checked away from the step and the error
+% terms against the logged dT.
+h = 1500*(t>=3);
+Gt = [zeros(n,2) LLA0(3)+h zeros(n,3)];
+oOff = runHarness(S,G0,t,w,f,P,Gt,B,'8');
+Son = S;
+Son.Thermal.Enabled = 1; Son.Thermal.OffsetK = 12; Son.Thermal.WarmupK = 6;
+Son.Thermal.WarmupTauS = 3; Son.Thermal.PowerOnTime = 1; Son.Thermal.FlightKPerKm = -3;
+oOn = runHarness(Son,G0,t,w,f,P,Gt,B,'8');
+dTe = (12 - 3*h/1000 + 6*(1-exp(-max(t-1,0)/3))).';
+logOff = oOff.out.get('sensor_temperature'); logOn = oOn.out.get('sensor_temperature');
+dTlog = interp1(logOn.Time(:),logOn.Data(:),t,'nearest').';
+awayFromStep = abs(t.'-3) > 0.05;
+add('T4','Temperature model off: logged dT [K]',max(abs(logOff.Data(:))),0,'== 0', ...
+    max(abs(logOff.Data(:)))==0,'Sensor.Thermal.Enabled = 0');
+dLaw = max(abs(dTlog(awayFromStep)-dTe(awayFromStep)));
+add('T5','dT law: offset + warm-up + K/km x height [K]',dLaw,0,'1e-12', ...
+    dLaw<1e-12,'sensorSettings.m, Sensor.Thermal');
+dTe = dTlog;   % the error terms below use the temperature the block produced
+X = Son.Gyro; vw = X.OR*w(1,:).';
+eGyro = X.Thermal.BiasPerK*dTe + X.Thermal.ScaleFactorPerK.*vw*dTe;
+dGyro = max(abs(oOn.y{1}-oOff.y{1}-eGyro),[],'all');
+add('T6','Gyro change = BiasPerK*dT + ScaleFactorPerK*dT*(OR w) [rad/s]',dGyro,0,'1e-12', ...
+    dGyro<1e-12,'block law');
+X = Son.Acc; vf = X.OR*f(1,:).';
+eAcc = X.Thermal.BiasPerK*dTe + X.Thermal.ScaleFactorPerK.*vf*dTe;
+dAcc = max(abs(oOn.y{2}-oOff.y{2}-eAcc),[],'all');
+add('T7','Accel change, same law [m/s^2]',dAcc,0,'1e-11',dAcc<1e-11,'block law');
+dBias = max([max(abs(oOn.y{7}-oOff.y{7}-Son.Gyro.Thermal.BiasPerK*dTe),[],'all')/1e-15 ...
+    max(abs(oOn.y{8}-oOff.y{8}-Son.Acc.Thermal.BiasPerK*dTe),[],'all')/1e-13]);
+add('T8','Truth bias outputs carry BiasPerK*dT (worst / tolerance)',dBias,0,'<= 1', ...
+    dBias<=1,'gyro 1e-15 rad/s, accel 1e-13 m/s^2');
+dBaro = max(abs(oOn.y{3}-oOff.y{3}-Son.Baro.Thermal.PressurePerK*dTe));
+add('T9','Baro change = PressurePerK*dT [Pa]',dBaro,0,'1e-8',dBaro<1e-8,'block law');
+Son2 = Son; Son2.Baro.Thermal.OmitSecondOrder = 1; Son2.Thermal.CalibrationTempC = -5;
+oOn2 = runHarness(Son2,G0,t,w,f,P,Gt,B,'8');
+e2 = ms5611SecondOrderError(-5+dTe,85000);
+d2 = max(abs(oOn2.y{3}-oOn.y{3}-e2));
+add('T10','Baro with OmitSecondOrder: + MS5611 second-order term [Pa]',d2,0,'1e-6', ...
+    d2<1e-6 && min(e2)>50,'MS5611 data sheet Figures 2-3 (die 5.4-9.9 degC here)');
+add('T11','Second-order term at 10 degC and 1000.09 mbar [Pa]', ...
+    ms5611SecondOrderError(10,100009),88.97,'+/-0.01', ...
+    abs(ms5611SecondOrderError(10,100009)-88.97)<0.01,'data sheet example words');
+
 %% Report
 results = {rows.Result};
 failed = strcmp(results,'FAIL');
@@ -530,6 +596,7 @@ assert(report.Passed,'SensorsCheck:Failed','Sensors checks failed: %s.', ...
             end
             o.y{j} = d;
         end
+        o.out = out;
     end
 
 end
@@ -556,6 +623,20 @@ function S = zeroNoise(S,name,kinds)
 for k=1:numel(kinds)
     S.(name).Noise.(kinds{k}).Variance = 0*S.(name).Noise.(kinds{k}).Variance;
 end
+end
+
+function e = ms5611SecondOrderError(temperatureC,p)
+% Pressure error [Pa] of firmware that skips the MS5611 second-order
+% compensation (data sheet 06/2017, Figures 2-3, example words SENS =
+% 1315097036 and OFF = 2420281617): +(D1*SENS2/2^21 - OFF2)/2^15 below 20 degC.
+TEMP = 100*temperatureC;
+D1 = (p*2^15 + 2420281617)*2^21/1315097036;
+OFF2 = 5*(TEMP-2000).^2/2; SENS2 = 5*(TEMP-2000).^2/4;
+veryLow = TEMP < -1500;
+OFF2(veryLow) = OFF2(veryLow) + 7*(TEMP(veryLow)+1500).^2;
+SENS2(veryLow) = SENS2(veryLow) + 11*(TEMP(veryLow)+1500).^2/2;
+e = (D1.*SENS2/2^21 - OFF2)/2^15;
+e(TEMP >= 2000) = 0;
 end
 
 function S = noQuantization(S)

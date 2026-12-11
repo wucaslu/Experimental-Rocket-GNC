@@ -68,6 +68,8 @@ run(fullfile(rocketNavigationDir,'settings','airbrakeSettings.m'));
 run(fullfile(rocketNavigationDir,'settings','environment','magneticFieldSettings.m'));
 
 stationaryTime = Rocket.IgnitionTime;
+% Avionics power-on time for the sensor warm-up (review item SEN-21).
+Sensor.Thermal.PowerOnTime = Rocket.IgnitionTime - Sensor.Thermal.PowerOnBeforeIgnitionS;
 marginTime = 5;
 RocketInitialState = rocketPlantInitialize(Rocket);
 LLA0 = [Rocket.Latitude; Rocket.Longitude; Rocket.AltitudeMSL];

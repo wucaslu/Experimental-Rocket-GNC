@@ -4,8 +4,9 @@ classdef rocketMonteCarloUniforms < handle
 % STREAM, so every draw is the one the sampler made before this class existed.
 % U = rocketMonteCarloUniforms(STREAM,POINT) serves the continuous draws
 % (rand) from the row vector POINT, one Sobol point in (0,1), in the order they
-% are requested; randi (integer noise seeds, calibration seed) always comes from
-% STREAM. The sampler's draws are inverse-CDF transforms of uniforms, so a
+% are requested; randi (the integer noise seeds) always comes from STREAM. The
+% optional effects draw from their own Threefry substreams, not through this
+% class (rocketMonteCarloSample, review item INT-09). The sampler's draws are inverse-CDF transforms of uniforms, so a
 % quasi-random point maps to the same distributions as pseudo-random numbers.
 % rand(U,SIZE) takes a size vector, as the sampler always calls it. A request
 % beyond the length of POINT raises RocketMC:SobolDimensions.

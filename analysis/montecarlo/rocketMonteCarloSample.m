@@ -11,16 +11,31 @@ function [vars,sample] = rocketMonteCarloSample(nominal,options,runId)
 % (bias, scale factor, non-orthogonality, mounting rotation, gyro
 % g-sensitivity, barometer bias) are drawn around the active
 % SensorErrorProfile when u.SensorSystematicRelative > 0.
-% options.Sampling='sobol' (default 'pseudorandom') serves every continuous
-% draw from run RUNID of an Owen-scrambled Sobol sequence instead of the
-% Threefry stream, in the order of the calls below (the draw order is the Sobol
-% dimension order unless options.SobolOrder permutes it). The integer noise and
-% calibration seeds still come from the Threefry stream. The default path makes
-% exactly the draws of earlier versions. Thrust misalignment (u.Thrust*,
-% ENV-15), the per-draw Dryden turbulence seed (Weather.TurbulenceW20 > 0,
-% ENV-13), the magnetic field anomaly (u.MagneticAnomalyNT, ENV-08) and the
-% sensor temperature (u.SensorThermalOffsetK, SEN-21) are drawn after
-% everything else, in that order, and only when enabled.
+% Random streams (review item INT-09, 2026-12-13): the fixed draws below and
+% the sensor noise seeds come from substream RUNID of the Threefry stream of
+% options.Seed. Every optional effect draws from its own substream,
+% (EFFECT + 16*(REPLICATE-1))*2^40 + RUNID of the same seed (REPLICATE =
+% options.SobolReplicate in Sobol mode, 1 otherwise), so switching one effect
+% on or off, or adding one, changes no other draw of the run:
+%   1 sensor systematic errors (u.SensorSystematicRelative, SEN-18)
+%   2 simulated onboard calibration seed (NavCalibration.Mode 2, NAV-18)
+%   3 thrust misalignment (u.ThrustMisalignmentRad, ENV-15)
+%   4 thrust offset (u.ThrustOffsetM, ENV-15)
+%   5 Dryden turbulence seed (Weather.TurbulenceW20 > 0, ENV-13), renewed only
+%     with options.RandomizeNoiseSeeds, like the sensor noise seeds (INT-08)
+%   6 magnetic field anomaly (u.MagneticAnomalyNT, ENV-08)
+%   7 sensor temperature (u.SensorThermalOffsetK, SEN-21)
+% A new effect takes the next number (at most 15). Before INT-09 every draw came from the
+% one substream in this order, so an effect switched on or off shifted every
+% draw after it; campaigns from that layout are reproduced from git history.
+% options.Sampling='sobol' (default 'pseudorandom') serves the fixed
+% continuous draws from run RUNID of an Owen-scrambled Sobol sequence instead
+% of the Threefry stream, in the order of the calls below (the draw order is
+% the Sobol dimension order unless options.SobolOrder permutes it). The noise
+% seeds and every effect still come from their Threefry substreams; the
+% effects change with the replicate, the noise seeds do not.
+assert(runId>=1 && runId<2^40 && runId==fix(runId),'RocketMC:RunId', ...
+    'RUNID must be an integer in [1, 2^40) so that the effect substreams stay distinct.');
 rawStream=RandStream('Threefry','Seed',options.Seed);
 rawStream.Substream=runId;
 sobol=isfield(options,'Sampling') && strcmp(char(options.Sampling),'sobol');
@@ -30,6 +45,11 @@ if sobol
         options.SobolDimensions,options.SobolOrder);
 end
 stream=rocketMonteCarloUniforms(rawStream,point);
+replicate=1;
+if sobol, replicate=options.SobolReplicate; end
+assert(replicate>=1 && replicate<=512 && replicate==fix(replicate),'RocketMC:SobolReplicate', ...
+    'SobolReplicate must be an integer in [1, 512] so that the effect substreams stay distinct.');
+effect=@(number) effectStream(options.Seed,runId,number,replicate);
 u=options.Uncertainty;
 distribution=struct('Family','normal-lognormal','Bound',options.TruncationSigma);
 if isfield(options,'UncertaintyDistribution')
@@ -173,16 +193,17 @@ if options.RandomizeNoiseSeeds
 else
     sample.NoiseSeeds=zeros(0,1);
 end
-% Sensor systematic errors (review item SEN-18, phase 1): zero-mean draws
-% whose standard deviation is the profile's deterministic magnitude times
-% u.SensorSystematicRelative. They come last in the stream, so every earlier
-% draw is unchanged. Gyroscope and accelerometer share one board-rotation draw
-% (one BMI088 package); the magnetometer is mounted separately.
+% Sensor systematic errors (review item SEN-18, phase 1; effect stream 1):
+% zero-mean draws whose standard deviation is the profile's deterministic
+% magnitude times u.SensorSystematicRelative. Gyroscope and accelerometer
+% share one board-rotation draw (one BMI088 package); the magnetometer is
+% mounted separately.
 sample.SensorErrors=struct();
 if isfield(u,'SensorSystematicRelative') && u.SensorSystematicRelative>0 && ...
         isfield(nominal.Sensor,'ImuBoardRotation')
     scale=u.SensorSystematicRelative;
-    draw=@(value) normal(stream,scale*abs(value),distribution);
+    systematicStream=effect(1);
+    draw=@(value) normal(systematicStream,scale*abs(value),distribution);
     board=draw(nominal.Sensor.ImuBoardRotation);
     sensorNames={'Gyro','Acc','Mag'};
     for k=1:numel(sensorNames)
@@ -208,22 +229,22 @@ if isfield(u,'SensorSystematicRelative') && u.SensorSystematicRelative>0 && ...
 end
 % Onboard calibration of each dispersed sensor set (review item NAV-18). With
 % NavCalibration.Mode 2 (simulated), every Monte Carlo IMU is calibrated on its
-% own simulated bench session (imuSimulatedBenchCalibration, about 10 s). The
-% seed is drawn last, so every earlier draw is unchanged, and nothing is
-% drawn in the other modes. The MEKF tuning stays nominal.
+% own simulated bench session (imuSimulatedBenchCalibration, about 10 s). Its
+% seed is the first draw of effect stream 2, so the runs of a profile with a
+% simulated calibration share every other draw with the same runs of the
+% profiles without one (INT-09). The MEKF tuning stays nominal.
 sample.NavCalibrationSeed=NaN;
 if isfield(vars,'NavCalibration') && vars.NavCalibration.Enabled && ...
         isfield(vars.NavCalibration,'Mode') && isequal(vars.NavCalibration.Mode,2)
-    calibrationSeed=randi(stream,2^31-1);
-
+    calibrationSeed=randi(effect(2),2^31-1);
     vars.NavCalibration=imuSimulatedBenchCalibration(vars.Sensor,struct('Seed',calibrationSeed));
     sample.NavCalibrationSeed=calibrationSeed;
 end
-% Thrust misalignment (review item ENV-15) and the Dryden turbulence seed
-% (ENV-13) are drawn last and only when enabled, so every earlier draw, and
-% every campaign with both off, is unchanged. The tilt angle and the lateral
-% offset each take a signed normal draw toward a uniform azimuth in [0,pi)
-% about the nominal thrust axis (Le et al. 2021). A vehicle in RocketPy
+% Thrust misalignment and offset (review item ENV-15; effect streams 3 and 4)
+% and the Dryden turbulence seed (ENV-13; effect stream 5), each only when
+% enabled. The tilt angle and the lateral offset each take a signed normal
+% draw toward a uniform azimuth in [0,pi) about the nominal thrust axis
+% (Le et al. 2021). A vehicle in RocketPy
 % replay mode (Rocket.MomentumModel 1) keeps RocketPy's axial thrust line:
 % both are skipped there without drawing (runRocketMonteCarlo warns once
 % per campaign; since 2026-12-11 the misalignment is on by default).
@@ -233,44 +254,55 @@ sample.ThrustMisalignmentAzimuthRad=0;
 sample.ThrustOffsetM=0;
 sample.ThrustOffsetAzimuthRad=0;
 if ~replayMode && isfield(u,'ThrustMisalignmentRad') && u.ThrustMisalignmentRad>0
-    sample.ThrustMisalignmentRad=normal(stream,u.ThrustMisalignmentRad,distribution);
-    sample.ThrustMisalignmentAzimuthRad=pi*rand(stream,[1 1]);
+    misalignmentStream=effect(3);
+    sample.ThrustMisalignmentRad=normal(misalignmentStream,u.ThrustMisalignmentRad,distribution);
+    sample.ThrustMisalignmentAzimuthRad=pi*rand(misalignmentStream,[1 1]);
 end
 if ~replayMode && isfield(u,'ThrustOffsetM') && u.ThrustOffsetM>0
-    sample.ThrustOffsetM=normal(stream,u.ThrustOffsetM,distribution);
-    sample.ThrustOffsetAzimuthRad=pi*rand(stream,[1 1]);
+    offsetStream=effect(4);
+    sample.ThrustOffsetM=normal(offsetStream,u.ThrustOffsetM,distribution);
+    sample.ThrustOffsetAzimuthRad=pi*rand(offsetStream,[1 1]);
 end
 if sample.ThrustMisalignmentRad~=0 || sample.ThrustOffsetM~=0
     [vars.Rocket.ThrustDirection,vars.Rocket.ThrustOffset]=misalignThrust(vars.Rocket,sample);
     rocketPlantValidateConfig(vars.Rocket);
 end
+% The field is a random realization, like the sensor noise: a new seed only
+% with options.RandomizeNoiseSeeds (INT-08), so a zero-uncertainty run keeps
+% the nominal field. TurbulenceSeed records the seed drawn (NaN = none: the
+% nominal seed stays). The field is rebuilt either way, so that it follows
+% the sampled mean wind at 20 ft.
 sample.TurbulenceSeed=NaN;
 if isfield(vars.Weather,'TurbulenceW20') && vars.Weather.TurbulenceW20>0
-    sample.TurbulenceSeed=randi(stream,2^31-1);
-    vars.Weather.TurbulenceSeed=sample.TurbulenceSeed;
+    if options.RandomizeNoiseSeeds
+        sample.TurbulenceSeed=randi(effect(5),2^31-1);
+        vars.Weather.TurbulenceSeed=sample.TurbulenceSeed;
+    end
     vars.Weather=rocketWeatherTurbulence(vars.Weather);
     rocketWeatherValidateConfig(vars.Weather,true);
 end
-% Local magnetic field anomaly (review item ENV-08), drawn after everything
-% else and only when enabled: one constant North-East-Down vector per flight
-% with the u.MagneticAnomalyNT standard deviations, added by the truth field
-% block only (the onboard IGRF reference does not know it).
+% Local magnetic field anomaly (review item ENV-08; effect stream 6), only
+% when enabled: one constant North-East-Down vector per flight with the
+% u.MagneticAnomalyNT standard deviations, added by the truth field block only
+% (the onboard IGRF reference does not know it).
 sample.MagneticAnomalyNED=zeros(3,1);
 if isfield(u,'MagneticAnomalyNT') && any(u.MagneticAnomalyNT(:)>0)
-    sample.MagneticAnomalyNED=1e-9*normal(stream,u.MagneticAnomalyNT(:),distribution);
+    sample.MagneticAnomalyNED=1e-9*normal(effect(6), ...
+        u.MagneticAnomalyNT(:),distribution);
     vars.Environment.IGRF.AnomalyNED=sample.MagneticAnomalyNED;
 end
-% Sensor temperature (review item SEN-21), drawn after everything else and
-% only when enabled: the die-minus-calibration offset and every temperature
+% Sensor temperature (review item SEN-21; effect stream 7), only when
+% enabled: the die-minus-calibration offset and every temperature
 % coefficient (zero-mean, standard deviation = its nominal magnitude).
 sample.SensorThermalOffsetK=NaN;
 sample.SensorThermal=struct();
 if isfield(u,'SensorThermalOffsetK') && u.SensorThermalOffsetK>0 && ...
         isfield(nominal.Sensor,'Thermal')
-    draw=@(value) normal(stream,abs(value),distribution);
+    thermalStream=effect(7);
+    draw=@(value) normal(thermalStream,abs(value),distribution);
     vars.Sensor.Thermal.Enabled=1;
     vars.Sensor.Thermal.OffsetK=nominal.Sensor.Thermal.OffsetK+ ...
-        normal(stream,u.SensorThermalOffsetK,distribution);
+        normal(thermalStream,u.SensorThermalOffsetK,distribution);
     for name={'Gyro','Acc'}
         coefficients=nominal.Sensor.(name{1}).Thermal;
         coefficients.BiasPerK=draw(coefficients.BiasPerK);
@@ -292,6 +324,15 @@ if sobol
     sample.SobolReplicate=options.SobolReplicate;
     sample.SobolDimensionsUsed=stream.Used;
 end
+end
+
+function stream=effectStream(seed,runId,number,replicate)
+% Substream (NUMBER + 16*(REPLICATE-1))*2^40 + RUNID of the campaign's Threefry
+% stream: distinct from every run's main substream (RUNID < 2^40), from the
+% other effects (NUMBER <= 15) and from the other Sobol replicates; exact in
+% double precision (below 2^53 for REPLICATE <= 512).
+stream=RandStream('Threefry','Seed',seed);
+stream.Substream=(number+16*(replicate-1))*2^40+runId;
 end
 
 function value=normal(stream,sigma,distribution)

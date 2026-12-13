@@ -30,7 +30,8 @@ options.TargetApogeeAGL=[];
 % Dryden turbulence (review item ENV-13): [] keeps the nominal
 % Weather.TurbulenceW20 (light, 15 kt, by default; 0 = off); a value [m/s]
 % sets W20 for the campaign.
-% Each draw gets its own field seed, drawn last in the stream.
+% Each draw gets its own field seed from its own random stream when
+% RandomizeNoiseSeeds is true; otherwise the nominal field seed stays.
 options.TurbulenceW20=[];
 options.TruncationSigma=3;
 options.UncertaintyDistribution='normal-lognormal'; % alternative: 'uniform'
@@ -47,8 +48,9 @@ options.MotorProperties=[];
 % independent replicates give independent randomizations, and the spread of
 % a statistic across replicates is its error (the iid Student-t limits of the
 % analysis do not apply to one Sobol campaign). SobolDimensions bounds the
-% number of continuous draws per run (about 120 are used; needs the Statistics
-% and Machine Learning Toolbox). SobolOrder ([] = call order of the sampler) is
+% number of continuous draws per run (71 are used by the IREC defaults: the
+% fixed draws; the optional effects come from their own Threefry streams
+% since INT-09; needs the Statistics and Machine Learning Toolbox). SobolOrder ([] = call order of the sampler) is
 % a permutation of 1:SobolDimensions that moves the most influential draws to
 % the best-distributed Sobol dimensions.
 options.Sampling='pseudorandom';
@@ -111,7 +113,7 @@ u.SensorSystematicRelative=1;
 % uniform azimuth, as in Le et al. 2021 (doi 10.1007/s42405-021-00383-x:
 % 0.1 deg; most fixed-nozzle solid motors stay below 0.25 deg). ThrustOffsetM
 % offsets the thrust line laterally the same way (no published value found).
-% Both are drawn last in the stream, so every other draw is unchanged. They
+% Each has its own random stream, so switching it changes no other draw. They
 % need MomentumModel 0 (mode 1 replays RocketPy's axial thrust line).
 u.ThrustMisalignmentRad=deg2rad(.1);
 u.ThrustOffsetM=0;
@@ -119,7 +121,7 @@ u.ThrustOffsetM=0;
 % field that the onboard IGRF model does not know, constant over a flight and
 % added to the truth field only. Standard deviations [nT] along North, East
 % and Down: the WMM2025 error model, X 137, Y 89, Z 141 nT (NOAA NCEI, "WMM
-% accuracy, limitations and error model", Table 3). Drawn last in the stream;
+% accuracy, limitations and error model", Table 3). Own random stream;
 % zeros(3,1) turns it off.
 u.MagneticAnomalyNT=[137;89;141];
 % Sensor temperature (review item SEN-21), 0 = off; 10 K by default since
@@ -130,8 +132,8 @@ u.MagneticAnomalyNT=[137;89;141];
 % (gyroscope and accelerometer bias and scale factor per axis, barometer) is
 % a zero-mean normal draw with its sensorSettings.m magnitude as standard
 % deviation (the data sheets give typical values and no sign). Warm-up and
-% the change in flight stay as set in sensorSettings.m. Drawn last in the
-% stream. The 2026-12-10 study (SEN-21) used offsets of 10 to 25 K.
+% the change in flight stay as set in sensorSettings.m. Own random stream.
+% The 2026-12-10 study (SEN-21) used offsets of 10 to 25 K.
 u.SensorThermalOffsetK=10;
 options.Uncertainty=u;
 end

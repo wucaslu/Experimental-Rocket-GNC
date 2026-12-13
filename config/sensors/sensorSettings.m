@@ -118,8 +118,9 @@ end
 % already stands for about 10 K of drift after calibration.
 % Default profile (an assumption until the bay temperature is logged): the
 % IMU is calibrated in a lab at about 25 degC and flown from a sunny IREC
-% pad in June, so the die starts 20 K above the calibration temperature at
-% power-on, warms 5 K more after power-on and cools 1 K per km in flight
+% pad in June, so the die starts 10 K above the calibration temperature at
+% power-on (20 K from 2026-12-11; 10 K since 2026-12-13, review-issues.md
+% SEN-21), warms 5 K more after power-on and cools 1 K per km in flight
 % (-3.5 K at the IREC apogee). Monte Carlo spreads the offset by
 % u.SensorThermalOffsetK and draws the coefficient signs.
 Sensor.Thermal.Enabled = 1;                   % 1 = add the temperature errors, 0 = off

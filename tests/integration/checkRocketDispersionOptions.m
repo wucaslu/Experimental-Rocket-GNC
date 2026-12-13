@@ -309,14 +309,15 @@ end
 
 function metrics=checkSensorThermal(nominal)
 % Review item SEN-21: the temperature model is on by default since
-% 2026-12-11 (20 K offset, 5 K warm-up, -1 K/km; Monte Carlo sigma 10 K).
+% 2026-12-11 (10 K offset since 2026-12-13, 20 K before; 5 K warm-up,
+% -1 K/km; Monte Carlo sigma 10 K).
 % With u.SensorThermalOffsetK > 0 every draw switches it on, draws the offset
 % around the nominal one and every coefficient as a zero-mean normal with its
 % nominal magnitude, after every other draw.
 T=nominal.Sensor.Thermal;
-assert(isequal([T.Enabled T.OffsetK T.WarmupK T.FlightKPerKm],[1 20 5 -1]), ...
+assert(isequal([T.Enabled T.OffsetK T.WarmupK T.FlightKPerKm],[1 10 5 -1]), ...
     'DispersionCheck:ThermalNominal', ...
-    'The nominal flight must have the temperature model on (20 K, 5 K warm-up, -1 K/km).');
+    'The nominal flight must have the temperature model on (10 K, 5 K warm-up, -1 K/km).');
 on=rocketMonteCarloSettings();
 assert(on.Uncertainty.SensorThermalOffsetK==10,'DispersionCheck:ThermalDefault', ...
     'The temperature dispersion must be 10 K by default.');

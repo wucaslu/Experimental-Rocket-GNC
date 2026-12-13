@@ -27,9 +27,9 @@ Use saved evidence for replay or analysis requests. Identify its revision, setti
 - Inspect `out.who` and `analysis/postflight/postFlightData.m` for signal definitions. Use temporary logging as in `analysis/postflight/postFlightSimulate.m` when needed.
 - **Modes.**
   - `Rocket.MomentumModel`: 0 is physical, 1 copies RocketPy (ENV-01).
-  - `Airbrake.ControlLawMode`: 0 predictor, 1 RocketPy law, 2 legacy, 3 LQR, 4 MPC, 5 reference curves.
+  - `Airbrake.ControlLawMode`: 0 predictor, 1 RocketPy law, 2 legacy, 3 LQR, 4 MPC, 5 reference curves (the default of IREC and of the Calisto `rocketpy-airbrakes` scenario, decision 22).
 
-  The IREC preset has no airbrake authority (CTL-01).
+  The IREC preset has no airbrake authority (CTL-01): its airbrake is disabled.
 
 - Verify both the selected mode and actual authority from enabled state, drag data, phase and actuator logs. The airbrake example overrides the preset.
 - For a campaign use `rocketMonteCarloSettings()` with an explicit seed and unique `OutputDirectory`. Preview draws with `RunSimulations=false`. Load the model, choose a new output directory and set `RunSimulations=true` for `runRocketMonteCarlo(N,options)`. Keep planned, failed, censored and completed cases separate.

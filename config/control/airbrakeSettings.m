@@ -58,7 +58,10 @@ end
 if strcmp(RocketParameterSet,'irec')
     Airbrake.NominalMach=IrecRocketParameters.AeroMach;
     Airbrake.NominalCdCoast=IrecRocketParameters.AeroCdCoast;
-    Airbrake.ControlLawMode=4;
+    % Mode 5, the default law since 2026-12-13 (decision 22, your decision);
+    % mode 4 before. The airbrake stays disabled until IREC airbrake drag data
+    % exist (CTL-01).
+    Airbrake.ControlLawMode=5;
     Airbrake.ControllerPeriod=Airbrake.MPC.ControllerPeriod;
     Airbrake.MaxLevelRate=Airbrake.MPC.MaxDeploymentRate;
 end

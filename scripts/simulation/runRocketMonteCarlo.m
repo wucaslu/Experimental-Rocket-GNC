@@ -17,8 +17,11 @@ function [results,cases,summary] = runRocketMonteCarlo(numRuns,options)
 %
 % Forecast/CSV data are imported once into a local nominal snapshot. Per-run
 % InitFcn is suppressed so it cannot overwrite draws or fetch weather again.
-% Onboard calibration and MEKF tuning stay nominal. Sensor noise levels and
-% calibration are fixed; existing random streams optionally receive new seeds.
+% The onboard models (MEKF tuning, Cd table, airbrake constants) stay nominal.
+% Sensor noise levels stay fixed; their seeds are optionally renewed. Sensor
+% systematic errors, the simulated onboard IMU calibration and the optional
+% plant effects follow OPTIONS and the nominal settings; SUMMARY.Configuration
+% records what the campaign used, derived from them (review item INT-12).
 % No persistent variables, set_param, model saving or base-workspace writes.
 % Model must be open: its existing PostLoadFcn writes sensor settings to base.
 % Outputs: manifest.mat, samples.csv, results.csv, summary.json, optional
@@ -174,7 +177,7 @@ for index=1:numRuns
     writetable(struct2table(rows(1:index)),fullfile(folder,'results.csv'));
 end
 results=struct2table(rows);
-summary=summarize(results,options);
+summary=summarize(results,options,nominal,cases);
 if options.RunSimulations
     summary.ModelParametersRestored=strcmp(originalInit,get_param(model,'InitFcn')) && ...
         strcmp(originalStop,get_param(model,'StopTime')) && ...
@@ -335,7 +338,7 @@ end
 samples=struct2table(flat,'AsArray',true);
 end
 
-function summary=summarize(results,options)
+function summary=summarize(results,options,nominal,cases)
 summary.Seed=options.Seed;
 summary.UncertaintyDistribution=options.UncertaintyDistribution;
 summary.TruncationSigma=options.TruncationSigma;
@@ -380,12 +383,122 @@ for k=1:numel(metrics)
     summary.Statistics.(metrics{k})=stats;
 end
 summary.UncertaintySource='Editable illustrative distributions; not identified operational probabilities.';
-summary.OnboardCalibrationFixed=true;
-summary.SensorCalibrationFixed=true;
 summary.NoiseSeedsRandomized=options.RandomizeNoiseSeeds;
 summary.OutputDirectory=options.OutputDirectory;
-summary.GustModel='Existing finite Fourier gust ensemble; not validated atmospheric turbulence.';
-summary.DragModel='AxialDragScale changes true axial Cd; geometric reference area and onboard calibration preserved.';
+summary.DragModel='AxialDragScale changes true axial Cd; geometric reference area and onboard Cd table preserved.';
+summary.Configuration=campaignConfiguration(options,nominal,cases);
+end
+
+function c=campaignConfiguration(options,nominal,cases)
+% Review item INT-12: what the campaign sampled, derived from its options,
+% its nominal snapshot and the sampled cases, never fixed text (the summary
+% wrote "calibration fixed" and a Fourier gust model whatever was set).
+u=options.Uncertainty;
+valid=cases(arrayfun(@(x) strlength(x.SampleError)==0,cases));
+c.RandomStreams=['Threefry seed ' num2str(options.Seed) ': substream = run for the ' ...
+    'fixed draws and the sensor noise seeds; one substream per optional effect (INT-09)'];
+% Onboard models: not sampled. The airbrake launch altitude and its mode 5
+% reference curves follow a sampled site altitude (u.LaunchAltitudeM).
+site={'LaunchAltitudeMSL','Curves'};
+c.OnboardModels=struct('CasesChecked',numel(valid), ...
+    'MekfTuningNominal',all(arrayfun(@(x) isequaln(x.Variables.MEKF,nominal.MEKF),valid)), ...
+    'CdLookupNominal',all(arrayfun(@(x) isequaln(x.Variables.CdLookup,nominal.CdLookup),valid)), ...
+    'AirbrakeConstantsNominal',all(arrayfun(@(x) isequaln(without(x.Variables.Airbrake,site), ...
+        without(nominal.Airbrake,site)),valid)));
+calibration=nominal.NavCalibration;
+if ~calibration.Enabled
+    c.ImuCalibrationCorrection='none: raw sensor outputs reach the MEKF';
+elseif calibration.Mode==2
+    c.ImuCalibrationCorrection=['simulated bench calibration of each run''s own ' ...
+        'sensors, new seed per run (effect stream 2)'];
+elseif calibration.Mode==1
+    c.ImuCalibrationCorrection='from a calibration file, the same in every run';
+else
+    c.ImuCalibrationCorrection=sprintf('NavCalibration mode %d, the same in every run', ...
+        calibration.Mode);
+end
+profile='';
+if isfield(nominal.Sensor,'ErrorProfile'), profile=char(nominal.Sensor.ErrorProfile); end
+if isfield(u,'SensorSystematicRelative') && u.SensorSystematicRelative>0 && ...
+        isfield(nominal.Sensor,'ImuBoardRotation')
+    c.SensorSystematicErrors=sprintf(['dispersed per run: zero-mean, sigma = %g x the ' ...
+        '''%s'' profile magnitudes (effect stream 1)'],u.SensorSystematicRelative,profile);
+else
+    c.SensorSystematicErrors=sprintf('fixed at the ''%s'' profile in every run',profile);
+end
+if options.RandomizeNoiseSeeds
+    c.SensorNoiseSeeds='new seeds per run; noise levels fixed';
+else
+    c.SensorNoiseSeeds='nominal seeds in every run; noise levels fixed';
+end
+W=nominal.Weather;
+w20=0;
+if isfield(W,'TurbulenceW20'), w20=W.TurbulenceW20; end
+if w20>0
+    if options.RandomizeNoiseSeeds
+        field='new field per run (effect stream 5)';
+    else
+        field=sprintf('the nominal field (seed %d) in every run',W.TurbulenceSeed);
+    end
+    c.Turbulence=sprintf('Dryden (MIL-F-8785C), W20 = %.2f m/s (%.1f kt); %s', ...
+        w20,w20/0.514444,field);
+else
+    c.Turbulence='off';
+end
+base=zeros(3,1);
+if isfield(W,'GustRmsNED') && (~isfield(W,'GustEnabled') || W.GustEnabled)
+    base=W.GustRmsNED(:);
+end
+added=u.AdditionalGustRmsNED(:);
+if any(base>0) || any(added>0)
+    c.SinusoidGusts=sprintf(['finite Fourier ensemble, not validated turbulence: ' ...
+        'nominal RMS %s m/s NED plus a dispersed RMS of sigma %s m/s, random phases'], ...
+        mat2str(base.',3),mat2str(added.',3));
+else
+    c.SinusoidGusts='off (zero RMS)';
+end
+if isfield(W,'DiscreteGustPeakNED') && any(W.DiscreteGustPeakNED~=0)
+    c.DiscreteGust=sprintf('1-cosine pulse, peak %s m/s NED',mat2str(W.DiscreteGustPeakNED(:).',3));
+else
+    c.DiscreteGust='off';
+end
+thermal=struct('Enabled',0,'OffsetK',0);
+if isfield(nominal.Sensor,'Thermal'), thermal=nominal.Sensor.Thermal; end
+if isfield(u,'SensorThermalOffsetK') && u.SensorThermalOffsetK>0 && isfield(nominal.Sensor,'Thermal')
+    c.SensorTemperature=sprintf(['on: die %g K above the calibration temperature, ' ...
+        'sigma %g K per run, coefficients dispersed (effect stream 7)'], ...
+        thermal.OffsetK,u.SensorThermalOffsetK);
+elseif thermal.Enabled
+    c.SensorTemperature=sprintf(['on: die %g K above the calibration temperature ' ...
+        'in every run, nominal coefficients'],thermal.OffsetK);
+else
+    c.SensorTemperature='off';
+end
+if isfield(nominal.Rocket,'MomentumModel') && nominal.Rocket.MomentumModel==1
+    c.ThrustMisalignment='off: Rocket.MomentumModel 1 replays RocketPy''s axial thrust line';
+    c.ThrustOffset=c.ThrustMisalignment;
+else
+    c.ThrustMisalignment='off';
+    if u.ThrustMisalignmentRad>0
+        c.ThrustMisalignment=sprintf(['sigma %.3g deg toward a uniform azimuth ' ...
+            '(effect stream 3)'],rad2deg(u.ThrustMisalignmentRad));
+    end
+    c.ThrustOffset='off';
+    if u.ThrustOffsetM>0
+        c.ThrustOffset=sprintf('sigma %.3g mm toward a uniform azimuth (effect stream 4)', ...
+            1e3*u.ThrustOffsetM);
+    end
+end
+if any(u.MagneticAnomalyNT(:)>0)
+    c.MagneticAnomaly=sprintf(['constant per run, sigma %s nT North-East-Down, ' ...
+        'truth field only (effect stream 6)'],mat2str(u.MagneticAnomalyNT(:).',4));
+else
+    c.MagneticAnomaly='off';
+end
+end
+
+function s=without(s,names)
+s=rmfield(s,intersect(fieldnames(s),names));
 end
 
 function makePlots(results,folder)

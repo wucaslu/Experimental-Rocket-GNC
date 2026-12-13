@@ -10,6 +10,7 @@ Backlog from the gated subsystem review of `Navigation/RocketPlant/NavigationRoc
 - The review itself changed nothing. A fix phase started 2026-11-30, one subsystem at a time, each change approved first. Fixed items say so in the overview and in their section.
 - Fix phase, Sensors batch A (2026-11-30): SEN-01, SEN-07, SEN-08 (relabel), SEN-09, SEN-10 (units), SEN-11 (documented), SEN-13. Models after it: NavigationRocketPlant ModelVersion 1.489, SHA-256 `657d033089b3c4df402153642690a09a4952c5c11e6b6c2c472b91a234f73959`; Navigation.slx 1.408, SHA-256 `ca4ddbb8744f1b28079d1f70a767e09717db2d1875664792e1911783ade26b47`.
 - Fix phase, Sensors batch B (2026-11-30): SEN-02, SEN-03, SEN-04, SEN-05, SEN-14 (BMI088 accelerometer), SEN-15, SEN-18 phase 1, SEN-20 (also completes SEN-08), SEN-22 settings part. Models after it: NavigationRocketPlant 1.490, SHA-256 `5e71505d7e81697cdbd585ed5ae70de91b856b07ee5a0f8961fbefa9918e8188`; Navigation.slx 1.409, SHA-256 `ca6fa2b9fcd40a50eb60330dd468f889e35fbd2860b198028e4c1d343114ef7a`. **All earlier Navigation/Control numbers in this file were produced with the ADXL375 stressed IMU and are superseded for the default configuration.**
+- External review summary (`review-summary.md`, 2026-12-13, evidence from `0455261`): incorporated the same day: new INT-08 to INT-12, VAL-02 to VAL-05 and PA-16; dated additions on the 44 existing entries it named ("Review summary (2026-12-13), proposed addition"); priority changes in decisions 35 and 36; the topics on which the analysis had disagreed or added something decided one by one (decision 36); references in section H.
 
 | Subsystem | Review status |
 |---|---|
@@ -22,7 +23,7 @@ Backlog from the gated subsystem review of `Navigation/RocketPlant/NavigationRoc
 | Performance Analysis | Manually approved 2026-11-30; issues remain open |
 | Final integration review | Delivered 2026-11-30 (section F) |
 
-Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet confirmed; **Gap** = missing evidence, data or requirement; **Approx** = known modeling approximation, quantified; **Provenance** = parameter not traceable to its stated source; **Cleanup** = maintainability. Every acceptance threshold here is a *proposal*; no requirements document exists in the repository.
+Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet confirmed; **Gap** = missing evidence, data or requirement; **Approx** = known modeling approximation, quantified; **Provenance** = parameter not traceable to its stated source; **Cleanup** = maintainability; **Configuration** = documentation differs from the effective settings. Every acceptance threshold here is a *proposal*; no requirements document exists in the repository.
 
 ## Overview
 
@@ -34,7 +35,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | ENV-04 | Medium | Defect (init) | PostLoadFcn depends on the current folder; base-workspace selectors change the vehicle silently — **path part fixed 2026-12-09 (your decision: path fix only)**: the PostLoadFcn finds `settings/` from the model file, loads cleanly from any folder; the 24 selectors are unchanged (options B1/B3 not chosen) | Model level |
 | ENV-05 | Low | Gap (doc) | Known deviations from RocketPy are undocumented — **done 2026-12-09**: a "Known differences from RocketPy 1.13.0" table in the Mandioca README, items re-measured with RocketPy 1.13.0 | Enviroment |
 | ENV-06 | Low | Suspected | Weather table covers 1200–7400 m MSL; an assert aborts the run outside it — **measured 2026-12-09**: 100 dispersed IREC runs, highest apogee 3666 m AGL (5066 m MSL), 2334 m below the top (28.6 σ); the bottom is guarded at initialization — **closed 2026-12-09 (your decision 23: record and close)**; a taller RocketPy table if a vehicle above about 6000 m AGL is configured | Enviroment / Monte Carlo |
-| ENV-07 | Low | Gap | IREC placeholder site, attitude, IMU station, recovery inputs; Calisto weather file | Enviroment |
+| ENV-07 | High | Gap | IREC placeholder site, attitude, IMU station, recovery inputs; Calisto weather file | Enviroment |
 | ENV-08 | Low | Approx | Magnetic field: spherical-Earth IGRF-13 at 2020.0, no secular variation — **measured 2026-12-08**: the table is 0.63° and +1.9 % off WMM2025 and IGRF-14 at the IREC pad, which agree with each other to 0.013° — **fixed 2026-12-10 (your decision 31: option 3)**: the truth and onboard field blocks evaluate IGRF-14 at the flight date in geodetic coordinates (shared `magneticFieldIgrf.m`, equal to `igrfmagm` within 0.0001 nT); each Monte Carlo run adds a truth-only field anomaly from the WMM2025 error model (σ 137 / 89 / 141 nT North / East / Down); Navigation Monte Carlo baselines rewritten | Enviroment / Navigation |
 | ENV-09 | Low | Approx | `NEU to LLA` small-area mapping (metre-level vs exact geodesy) — **fixed on the truth side 2026-12-10 (your decision 30: option 4)**: the Enviroment block and the GNSS receiver model convert exactly on WGS-84 (`neuToLlaExact.m`); the flight code's small-area inverse is unchanged, so Navigation now sees its real error (0.3 m at an IREC apogee); Navigation Monte Carlo baselines rewritten | Enviroment |
 | ENV-10 | Low | Approx | Rail exit not localized within the RK4 substep — **fixed 2026-12-10 (your decision 29: option 3)**: the plant splits the substep at the exit time, found on a cubic Hermite of the along-rail distance as RocketPy does; the release had been 0–2 ms late (up to 0.19 m/s fast and 48 mm past the rail end), worth at most 0.36 m of apogee and 1.6 m of apogee position in a 10 m/s crosswind; Navigation Monte Carlo baselines rewritten | Enviroment |
@@ -60,7 +61,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | SEN-18 | Medium | Enhancement | Split bias into per-run turn-on draw + Allan-fitted in-run instability — **phase 1 (per-run draws) done 2026-11-30**; phase 2 (Gauss–Markov) open | Sensors / Monte Carlo |
 | SEN-19 | Medium | Enhancement | Barometer pneumatic lag (port tube/cavity time constant) | Sensors |
 | SEN-20 | Low | Enhancement | Full IMU geometry calibration model (per-axis SF, non-orthogonality, orthonormal mounting) — **implemented 2026-11-30**; tumble-calibration recovery test **covered by `tests/checkImuCalibration.m`** (rerun 2026-12-01: 40 PASS, 0 FAIL) | Sensors |
-| SEN-21 | Low | Enhancement | Temperature effects on IMU bias/scale factor and baro compensation residuals — **studied 2026-12-10** (offline replay, datasheet coefficients): only the gyro scale-factor temperature coefficient matters: a gyro calibration 10–25 K away from the flight temperature raises the calibrated attitude error at burnout from 0.9° to 3.0–7.7° and at apogee from 1.0° to 3.6–8.8° (the vehicle rolls 1000–1400° by burnout); bias, accelerometer, barometer and warm-up terms are small; the 20 s and 50 s pads give the same results — **built 2026-12-11 (your decision 32: option 2)**: temperature-dependent gyroscope, accelerometer and barometer errors in the Sensors subsystem (`Sensor.Thermal`, off by default, bit-identical) and a Monte Carlo temperature draw (`u.SensorThermalOffsetK`, off by default) — **on by default since 2026-12-11 (your decision 34)**: die 20 K above the calibration temperature, 5 K warm-up, −1 K/km, Monte Carlo spread 10 K; nominal `calibrated` attitude error at burnout 0.62° → 7.76° — **offset 10 K since 2026-12-13 (your decision)**: the value set in `0455261`; Monte Carlo baselines rewritten at 10 K (calibrated coast attitude RMS 4.85° → 2.92°; section A, "Temperature offset 10 K") | Sensors |
+| SEN-21 | High | Enhancement | Temperature effects on IMU bias/scale factor and baro compensation residuals — **studied 2026-12-10** (offline replay, datasheet coefficients): only the gyro scale-factor temperature coefficient matters: a gyro calibration 10–25 K away from the flight temperature raises the calibrated attitude error at burnout from 0.9° to 3.0–7.7° and at apogee from 1.0° to 3.6–8.8° (the vehicle rolls 1000–1400° by burnout); bias, accelerometer, barometer and warm-up terms are small; the 20 s and 50 s pads give the same results — **built 2026-12-11 (your decision 32: option 2)**: temperature-dependent gyroscope, accelerometer and barometer errors in the Sensors subsystem (`Sensor.Thermal`, off by default, bit-identical) and a Monte Carlo temperature draw (`u.SensorThermalOffsetK`, off by default) — **on by default since 2026-12-11 (your decision 34)**: die 20 K above the calibration temperature, 5 K warm-up, −1 K/km, Monte Carlo spread 10 K; nominal `calibrated` attitude error at burnout 0.62° → 7.76° — **offset 10 K since 2026-12-13 (your decision)**: the value set in `0455261`; Monte Carlo baselines rewritten at 10 K (calibrated coast attitude RMS 4.85° → 2.92°; section A, "Temperature offset 10 K") | Sensors |
 | SEN-22 | Low | Enhancement | Magnetometer hard iron, soft iron and current-induced fields — **hard/soft iron per profile 2026-11-30**; **calibration test T10 with ellipsoid fit, IMU alignment and recovery test added 2026-12-01** (`imuMagCalibrate`, `checkImuCalibration` H); **real bench logs through `runImuCalibration` 2026-12-02** (magnetometer columns, T10 acceptance rows, `calMag` saved for `NavCalibrationSource 'file'`; `checkImuCalibration` I); current-induced fields: bench survey T11 added to the procedure 2026-12-02 (NAV-24), not measured yet | Sensors |
 | SEN-23 | Low | Enhancement | GNSS flight dynamics: tracking-loop lag, roll/attitude-driven fades, antenna lever arm | Sensors |
 | SEN-24 | Low | Enhancement | Timing: sample jitter, inter-sensor timestamp skew | Sensors |
@@ -72,8 +73,12 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | SEN-30 | Medium | Enhancement | Second (or third) barometer: redundancy for the apogee flag, whose 2-of-3 vote (decision 20) needs three barometers; the model has one — **added 2026-12-09 (sensor additions survey, section G)**, not measured | Sensors / Navigation |
 | SEN-31 | Low | Enhancement | Second IMU: redundancy and fault detection; lower white noise if averaged — **added 2026-12-09 (sensor additions survey)**, not measured | Sensors / Navigation |
 | SEN-32 | Low | Enhancement | Air-data probe (pitot, differential pressure) to measure airspeed for the guidance (CTL-10) — **added 2026-12-09 (sensor additions survey)**; hard to fly (nose probe, Mach 0.94); a wind profile uploaded before launch (ENV-18) addresses the same error without hardware | Sensors / Control |
-| VAL-01 | Medium | Gap | No real sensor logs; adopt Allan/PSD from static logs, tumble calibration, filter error-model table | Sensors / Navigation |
-| ENV-13 | Low | Enhancement | Stochastic altitude-dependent turbulence (Dryden or von Kármán) — **built 2026-12-10 (your decision 28: option 2)**: a frozen Dryden field along height, `Weather.TurbulenceW20` (0 = off); light turbulence adds 6 m of apogee and 40 m of drift spread (IREC) and +2° of angle of attack after rail exit; the sinusoid gusts add almost nothing; Navigation unaffected — **light turbulence on by default since 2026-12-11 (your decision 34)**, replacing the Monte Carlo sinusoid gust draws | Enviroment |
+| VAL-01 | High | Gap | No real sensor logs; adopt Allan/PSD from static logs, tumble calibration, filter error-model table | Sensors / Navigation |
+| VAL-02 | High | Gap | No experimental validation matrix linking each modeled quantity to a measurement, test conditions, metric, uncertainty and evidence — **added 2026-12-13 (review summary)** | Sensors / Enviroment / integration |
+| VAL-03 | High | Provenance | The temperature model treats typical data-sheet magnitudes as population standard deviations; which distributions are assumed, measured or manufacturer-specified is not documented — **added 2026-12-13 (review summary)** | Sensors / Monte Carlo |
+| VAL-04 | High | Gap | The validated range and assumptions of each model are undefined; results that rely on extrapolation are not flagged — **added 2026-12-13 (review summary)** | All subsystems |
+| VAL-05 | Medium | Gap | No rule reserving independent recordings for validation (sensor, session and run IDs) — **added 2026-12-13 (review summary)** | Sensors |
+| ENV-13 | Medium | Enhancement | Stochastic altitude-dependent turbulence (Dryden or von Kármán) — **built 2026-12-10 (your decision 28: option 2)**: a frozen Dryden field along height, `Weather.TurbulenceW20` (0 = off); light turbulence adds 6 m of apogee and 40 m of drift spread (IREC) and +2° of angle of attack after rail exit; the sinusoid gusts add almost nothing; Navigation unaffected — **light turbulence on by default since 2026-12-11 (your decision 34)**, replacing the Monte Carlo sinusoid gust draws | Enviroment |
 | ENV-14 | Low | Enhancement | Rail-button tip-off at rail exit | Enviroment |
 | ENV-15 | Low | Enhancement | Thrust misalignment/offset with Monte Carlo dispersion — **built 2026-12-10 (your decision 27: option 2)**: `u.ThrustMisalignmentRad`, `u.ThrustOffsetM` (0 = off); 0.1° adds 189 m of drift and 2° of burnout-tilt spread (IREC; today's whole drift spread is 90 m); Navigation unaffected — **0.1° on by default since 2026-12-11 (your decision 34)**; skipped for a `MomentumModel` 1 vehicle | Enviroment / Monte Carlo |
 | ENV-16 | Low | Enhancement | Pitch damping and nonlinear body lift at high angle of attack | Enviroment |
@@ -81,7 +86,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | ENV-19 | Low | Enhancement | Nozzle pressure-thrust correction (≈25 N at burnout altitude) | Enviroment |
 | ENV-20 | Medium | Enhancement | Distinct power-on drag curve | Enviroment |
 | ENV-21 | Medium | Enhancement | Roll dynamics check against flight data; roll–pitch resonance | Enviroment |
-| ENV-22 | Low | Enhancement | Parachute opening loads | Enviroment |
+| ENV-22 | Medium | Enhancement | Parachute opening loads | Enviroment |
 | ENV-23 | Low | Enhancement | Rail friction and rail-button drag | Enviroment |
 | NAV-01 | — | Closed | Quaternion and datum conventions consistent with truth (checks C1–C4) | — |
 | NAV-02 | Low | Approx | Baro profile model vs truth atmosphere: ≤6.6 m at s=1; the scale state absorbs it (0.9 m residual); on a real forecast day the single-exponent residual is 11 m (NAV-33, 2026-12-05) | Navigation |
@@ -155,18 +160,19 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | PA-01 | Medium | Defect | Error sign convention differs: truth − estimate for q/v/p, estimate − truth for biases | Performance Analysis |
 | PA-02 | Medium | Defect (misleading) | Bias errors use the additive bias as reference; accelerometer ranking inverted vs the effective error | Performance Analysis |
 | PA-03 | Medium | Defect (misleading) | `q_error` is a component-wise quaternion difference (≈ half the angle in radians, no physical frame, sign-ambiguous) | Performance Analysis |
-| PA-04 | Medium | Gap | No consistency metrics (±σ, NEES/NIS); covariance is not routed to PA or the Monte Carlo metrics | Performance Analysis |
+| PA-04 | High | Gap | No consistency metrics (±σ, NEES/NIS); covariance is not routed to PA or the Monte Carlo metrics | Performance Analysis |
 | PA-05 | Low | Gap | No phase/event windows in PA; scope outputs include post-landing artifacts | Performance Analysis |
 | PA-06 | Low | Gap | Error outputs feed scopes only (no named log with units); quantitative results depend on external scripts | Performance Analysis |
 | PA-07 | Low | Cleanup | Redundant ZOHs; NEU errors vs NED covariance; units not labelled | Performance Analysis |
 | PA-08 | Low | Suspected | Position truth is the body origin O while Navigation estimates the IMU position; equal only while `IMUOffset = 0` | Performance Analysis / integration |
-| PA-09 | Medium | Enhancement | Monte Carlo statistics: percentiles, dispersion ellipses, confidence intervals, run-count adequacy | Performance Analysis |
-| PA-10 | Medium | Enhancement | Requirements traceability and automatic pass/fail | Performance Analysis |
+| PA-09 | High | Enhancement | Monte Carlo statistics: percentiles, dispersion ellipses, confidence intervals, run-count adequacy | Performance Analysis |
+| PA-10 | High | Enhancement | Requirements traceability and automatic pass/fail | Performance Analysis |
 | PA-11 | Medium | Enhancement | Golden per-configuration regression baselines with tolerances | Performance Analysis / tests |
 | PA-12 | Medium | Enhancement | Truth-feedback ("oracle") run to split Navigation-induced from control-law apogee error | Performance Analysis |
 | PA-13 | Low | Enhancement | Control-effort metrics (travel, time saturated, duty) | Performance Analysis |
 | PA-14 | Low | Enhancement | Same metrics on replayed flight data (`Navigation.slx`) | Performance Analysis |
 | PA-15 | Medium | Enhancement | Standard post-flight analysis plots for one flight (simulated or replayed): event markers, ±3σ bounds, consistency, airbrake, phase — **added 2026-12-11** (today's plots are scattered and use none of the covariance, innovation or phase logs) | Performance Analysis |
+| PA-16 | High | Gap | Physical apogee, estimated peak, detection time and the official logger reading are not reported separately with their datum and timestamp; IREC scores the COTS barometric logger, which under-reads true height by about 100–200 m on a hot day — **added 2026-12-13 (review summary, with the scoring evidence)** | Performance Analysis / Control |
 | INT-01 | — | Done | Full-flight RocketPy comparisons (IREC both momentum modes, calm and 8 m/s wind; Calisto with and without airbrakes) | Section F |
 | INT-02 | Medium | Separation | Parachute deployment is triggered from truth apogee/height inside Enviroment, not by onboard logic | Integration |
 | INT-03 | Medium | Gap | No step-size convergence study (Ts 0.02 s, RK4 MaxStep 2 ms) for truth or closed loop | Integration |
@@ -174,6 +180,11 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | INT-05 | Medium | Enhancement | Continuous integration: tracked checks plus golden full-flight references with hashes | Integration |
 | INT-06 | Medium | Enhancement | Processor-in-the-loop for Navigation + Control on the target (float32, timing) | Integration |
 | INT-07 | Medium | Defect (test) | `checkRocketMonteCarlo` golden nominal apogee fails: 1.9e-5 m off before this fix phase; +4.49 m after Sensors batch B; 3250.68 m on 2026-12-11 with the decision-34 effects off (stale by about 254 m since an earlier change) | Monte Carlo / tests |
+| INT-08 | Medium | Defect | The zero-uncertainty Monte Carlo run renews the Dryden turbulence seed (66,229,865 instead of the nominal 1), so it is not the nominal flight — **added 2026-12-13 (review summary; Medium, your decision)** | Monte Carlo / tests |
+| INT-09 | High | Defect | Simulated calibration shifts the later Monte Carlo draws, so the `stressed` + simulated-calibration runs are not paired with the other profiles — **added 2026-12-13 (review summary)**; measured: with the calibration seed on its own stream the profile's coast attitude RMS is 2.94° against 7.11°, equal to `calibrated` (2.92°) | Monte Carlo / tests |
+| INT-10 | Medium | Configuration | Documentation and ledger differ from the effective defaults — **added 2026-12-13 (review summary)**; the temperature-offset and overview parts fixed the same day; decision 22 still says Calisto uses mode 4 (the code selects mode 5) | Integration / docs |
+| INT-11 | High | Gap | No assessment of simulation credibility for each intended decision (NASA-STD-7009B): supporting verification, validation, uncertainty and limitations — **added 2026-12-13 (review summary)** | Integration |
+| INT-12 | Medium | Defect | The Monte Carlo campaign summary writes fixed calibration and gust descriptions whatever the configuration — **added 2026-12-13 (review summary)**, confirmed in the code | Monte Carlo |
 
 ---
 
@@ -256,7 +267,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
   | Apogee altitude error [m] | 0.58 → 0.60 | 0.72 → 0.74 | 0.80 → 0.80 |
 
 - *Checks* (headless, one fresh MATLAB session): baselines written (34 PASS, 0 FAIL, 40 INFO; simulated calibration 17 / 0 / 20), then R1 = 0 on a rerun (36 / 0 / 38; 18 / 0 / 19); `checkSensors` 90 PASS, 0 FAIL; `checkRocketDispersionOptions` passes. The model and the flight code are unchanged, so no other check is affected.
-- *Not a paired comparison:* the simulated-calibration column still gets different late draws from the other two (thrust misalignment, turbulence seed, field anomaly and temperature come after its calibration seed in the stream). With the calibration seed taken from its own stream (scratch probe, 10 K, same 10 runs) its coast attitude RMS is 2.94° (max 8.6°) against 2.92° (max 7.5°) for `calibrated`, with the same runs high in both: the gap in the table comes from the draws, not from the calibration. Proposed as INT-09 in `review-summary.md`; not fixed. Evidence in section E.
+- *Not a paired comparison:* the simulated-calibration column still gets different late draws from the other two (thrust misalignment, turbulence seed, field anomaly and temperature come after its calibration seed in the stream). With the calibration seed taken from its own stream (scratch probe, 10 K, same 10 runs) its coast attitude RMS is 2.94° (max 8.6°) against 2.92° (max 7.5°) for `calibrated`, with the same runs high in both: the gap in the table comes from the draws, not from the calibration. Recorded as INT-09 (section G, integration); not fixed. Evidence in section E.
 
 **Re-check of the Enviroment checks (2026-12-09, main `56f2931`).** The 16 tracked checks that need no model, run headless with reports written to a scratch folder:
 
@@ -386,11 +397,12 @@ Not run: `checkRocketAirbrakeSimulation` and `checkRocketMonteCarlo` (they need 
   - *Options (section D item 23):* (1) record and close, keeping the loud failure (the Monte Carlo already isolates a failed run); (2) an initialization check that the table reaches a configurable height above the launch site (for example twice the target apogee), so a too-short table is caught before flying; (3) above the table, continue the atmosphere with the ISA lapse from its last sample and count the samples so extrapolated (no change inside the table, bit-identical today); (4) regenerate the standard table with RocketPy over a taller range when a higher-flying vehicle is configured.
 - **Closed (2026-12-09; your decision: option 1, record and close).** No code or setting changed; option 4 stays the remedy if a vehicle with an apogee above about 6000 m AGL is configured.
 
-### ENV-07 (Low): IREC uses placeholder inputs
+### ENV-07 (High): IREC uses placeholder inputs
 
 - **Where:** `settings/rocketPlantSettings.m:110-123` (site, heading, inclination, roll); `:79-98` (recovery inflation/attachments, `IMUOffset`); `settings/weatherSourceSettings.m:18-24` (Calisto weather file).
 - **Recovery convention (2026-12-10):** the main parachute replaces the drogue (your statement); now the default, `Rocket.MainReplacesDrogue = 1` (ENV-12). Inflation times and attachments remain assumptions.
 - **Note (2026-12-09):** the IREC preset keeps the Spaceport America site, where the competition ran until 2024; the 2025 edition moved to Midland, Texas (June 9–14, 2025; source in section G, ENV-18). The weather snapshots of ENV-18 are tied to their site, so real days at a new site need the site set here first.
+- **Review summary (2026-12-13), proposed addition:** Keep the Spaceport America reference case separate from IREC 2027. ESRA lists Midland, Texas. Confirm the actual launch location and elevation before using site-dependent results. *Checked 2026-12-13:* the ESRA 2027 IREC page gives Midland, Texas, June 14–19, 2027, with the launch-site directions still "TBD"; the 2027 DTEG (revision P1, D&T-6.3.2 and its footnote 9) bases descent-rate calculations on the launch-site elevation and says the site was not known when it was published. The IREC preset still uses the Spaceport America pad (1400 m MSL). priority change Low → High approved 2026-12-13 (decision 35).
 
 ### ENV-08 (Low): magnetic field approximation
 
@@ -541,6 +553,7 @@ Not run: `checkRocketAirbrakeSimulation` and `checkRocketMonteCarlo` (they need 
 These are modeling additions, not defects. None of them changes the RocketPy-matching baseline unless enabled. Since 2026-12-11 (decision 34) ENV-13 (light turbulence) and ENV-15 (0.1° misalignment in the Monte Carlo) are on by default; the RocketPy comparisons switch them off (section A, "Realism defaults switched on").
 
 - **ENV-13, turbulence:** replace or supplement the deterministic gusts (`functions/aux_Rocket/rocketWeatherGust.m`) with stochastic, altitude-dependent turbulence (Dryden or von Kármán, MIL-HDBK-1797 scale lengths and intensities). *Verify:* PSD and variance of the generated wind against the target spectrum.
+  - *Review summary (2026-12-13), proposed addition:* Compare simulated turbulence statistics with reference spectra and observations. Document the limitations of a frozen field indexed by altitude. priority change Low → Medium approved 2026-12-13 (decision 35).
 - **ENV-14, rail tip-off:** the rail is currently a single axial constraint on travel (`rocketPlantStep.m:48-82`). Modeling the upper and lower buttons separately would let the rocket pitch about the lower button as the upper one leaves the rail. *Verify:* tip-off rate vs closed-form pivot estimate; RocketPy has no equivalent, so this is a deliberate departure.
 - **ENV-15, thrust misalignment:** angular and lateral thrust offsets (RocketPy has `thrust_eccentricity`), dispersed in Monte Carlo. *Verify:* induced moment = offset × thrust; dispersion in landing point and attitude.
 - **ENV-16, high-AoA aerodynamics:** pitch-damping (Cmq) terms beyond the implicit local-velocity damping, and nonlinear body lift (∝ α²) for large angles of attack (e.g. after main deployment or in strong wind). *Verify:* against a reference aero code or wind-tunnel data, which are not available today.
@@ -657,6 +670,7 @@ Interpretation: the Navigation baro model is pad-zeroed, so h0 only shapes the p
 - **Where:** `settings/rocketMonteCarloSettings.m:86-88` (`WindOffsetNED` σ = [2; 2; 0.25] m/s, `WindShearNED` [0.4; 0.4; 0.05] m/s per km, `AdditionalGustRmsNED` [0.6; 0.6; 0.1] m/s); `functions/aux_MonteCarlo/rocketMonteCarloWeather.m`.
 - **What (found 2026-12-09 in the ENV-12 study):** every draw carries a constant vertical wind through the whole column. Draw 2 of the tracked campaign has a 0.43 m/s downdraft: the main descent is 5.6 % (IREC) and 8 % (Calisto) faster over the ground than through the air, and Calisto lands 13.4 s before the point mass without vertical wind (1.9 s of it from finite inflation). Near the ground the mean vertical wind tends to zero; RocketPy models none. The effect on the ascent was not measured.
 - **Possible actions (none decided):** keep; taper the vertical offset to zero near the ground; or set its σ to 0 and keep the vertical gusts. A change moves the Navigation Monte Carlo baselines.
+- **Review summary (2026-12-13), proposed addition:** Document the evidence for vertical-wind variability and quantify how the assumed height correlation affects reported descent statistics.
 
 ## B. Sensors issues (subsystem approved; fix phase started 2026-11-30)
 
@@ -727,6 +741,7 @@ After batch B: `checkSensors` 78 PASS, 0 FAIL, 7 INFO (about 2 min; adds profile
 - **Proposed action:** run an enforced-limit scenario as a required case, or document why the nominal case keeps the fix.
 - **Verify:** reason bit 4 is set during the boost; Navigation still behaves.
 - **Status: scenario added 2026-11-30 (your decision: nominal unchanged).** `SensorScenario = 'gnss-dynamics-limit'` sets `Sensor.GPS.EnforceDynamicsLimits = true`; `'nominal'` (default) keeps it false. `checkSensors` F11–F14: no trip at 3 g, every fix invalid with bit 4 at 5 g, first valid fix at window end + Ts + ReacquisitionTime (53.1 s), never tripped in the nominal scenario. Full-flight run (stressed profile): GNSS invalid 50.70–54.18 s (3.5 s), burnout velocity error 23.2 m/s (vs 0.95), maximum position error during the outage 56 m, apogee altitude error unchanged (+3.05 m) because the fix returns before apogee.
+- **Review summary (2026-12-13), proposed addition:** Document the receiver configuration and conditions attached to manufacturer limits. Compare simulated availability with time-tagged receiver records (VAL-01).
 
 ### SEN-06 (Medium): barometer measures ideal static pressure at O
 
@@ -855,6 +870,7 @@ After batch B: `checkSensors` 78 PASS, 0 FAIL, 7 INFO (about 2 min; adds profile
   - Not used, could not be verified: the DTIC report on T-38C pressure-error corrections (ADA614715, access refused), a Raven3 wiring note (no Mach statement readable) and D. W. Schultz's Kalman-filter apogee-detection paper (PDF unreadable).
 - **Linked:** SEN-19 (lag, measured here as a port-error case), SEN-21 (thermal), SEN-26 (pressure transients), NAV-24 (no re-admission after a rejection), NAV-25 (barometer R near Mach 1), NAV-33 (`s` after GNSS loss), NAV-34 (apogee flag uses the barometer), CTL-03.
 - **Status: measured 2026-12-08** (research, effect study, mitigation study). No model, setting or baseline changed. Decision 21 pending.
+- **Review summary (2026-12-13), proposed addition:** Use NASA airdata guidance to distinguish static-pressure error, pneumatic lag and instrument error. Cross-reference SEN-19 for lag. (The review cites NASA airdata calibration, NTRS 19990063780, in its proposed section H; not checked.)
 
 ### SEN-07 (Low): barometer saturation commented through
 
@@ -883,6 +899,7 @@ After batch B: `checkSensors` 78 PASS, 0 FAIL, 7 INFO (about 2 min; adds profile
 - **What:** no dropout, invalid flag or timestamp. `Sensor.{Gyro,Acc,Mag,Baro}.Delay` is a Delay-block length in **samples**, while `Sensor.GPS.Delay` is in **seconds**.
 - **Proposed action:** document units; add optional dropout/latency scenarios if Navigation's fault handling is to be tested.
 - **Status: units fixed 2026-11-30.** New `DelayTime` [s] per sensor; `Delay` [samples] is derived from it, and `sensorSettings.m` asserts a whole number of samples. `Sensor.Baro.DelayTime` must stay 0 because the barometer chain has no Delay block (asserted). Evidence: `checkSensors` S21 (settings) and S22 (a 2-sample gyro delay appears at +0.04 s). Open: dropout and validity flags (with NAV-24).
+- **Review summary (2026-12-13), proposed addition:** Give every sensor record an acquisition time, delivery time, sequence number, validity flag and data age. (The GNSS record already carries fresh, valid and age flags: NAV-06.)
 
 ### SEN-11 (Low): sampling and noise-shape approximations
 
@@ -923,6 +940,7 @@ Added 2026-11-30 at your request. These are missing modeling effects, not defect
   - *Proposed:* run the sensor front end at the internal rate with the datasheet filter, and output angle and velocity increments over each 0.02 s step.
   - *Tradeoff:* needs a faster plant output rate or sub-step truth; Navigation must accept increments.
   - *Verify:* coning test (circular wobble) against the analytic coning rate; delay from a step input.
+  - *Review summary (2026-12-13), proposed addition:* Characterize the complete sampling chain against recorded measurements, including filtering, delay and aliasing (VAL-01).
 - **SEN-17 (Medium): motor vibration.**
   - *What:* combustion and structural vibration during the burn cause a steady accelerometer offset (vibration rectification) and extra gyro/accel noise. The plant has no vibration environment.
   - *Where:* a burn-phase vibration source in Enviroment (or at the Sensors input) with a specified PSD, plus a rectification coefficient in the accelerometer.
@@ -932,6 +950,7 @@ Added 2026-11-30 at your request. These are missing modeling effects, not defect
   - *Benefit:* replaces the fixed worst-case signs, gives SEN-02 a traceable source, and lets Monte Carlo disperse sensor errors.
   - *Verify:* Allan deviation of simulated static output matches the fitted curve over 0.1–1000 s.
   - **Status: phase 1 done 2026-11-30.** `rocketMonteCarloSample.m` draws every systematic term (bias, scale factor, non-orthogonality, package and shared board rotation, gyro g-sensitivity, barometer bias) as a zero-mean draw with σ = `u.SensorSystematicRelative` (default 1) × the active profile's magnitude, using the campaign's distribution family. The draws are appended after all existing draws, so earlier samples are unchanged; 0 keeps the deterministic profile. `checkRocketMonteCarlo` asserts dispersion and consistent rebuilding (passes; its later golden-apogee assertion fails for the separate reason in INT-07), and dispersed coupled flights complete without warnings. Open: phase 2 (Gauss–Markov in-run instability from Allan data).
+  - *Review summary (2026-12-13), proposed addition:* Compare Allan deviation and power spectral density against independent stationary recordings (VAL-01).
 - **SEN-19 (Medium): barometer pneumatic lag.**
   - *What:* air in the port tube and cavity responds with a time constant τ. Altitude error ≈ vertical speed × τ; at about 300 m/s, τ = 50 ms already gives about 15 m. This adds to the port/transonic error in SEN-06.
   - *Proposed:* first-order (or Helmholtz second-order) filter on pressure, with τ from the port geometry.
@@ -940,7 +959,7 @@ Added 2026-11-30 at your request. These are missing modeling effects, not defect
 - **SEN-20 (Low): full IMU geometry calibration model.** Separate scale factor per axis, a 3-parameter non-orthogonality term, and a separate orthonormal mounting rotation (e.g. from a rotation vector). Replaces `I + ε·E_cross` and fixes SEN-08 properly. *Verify:* recover the injected parameters with a simulated tumble calibration.
   - **Status: implemented 2026-11-30 (settings only).** `OR = (I + N)·expm(skew(θ))` with symmetric zero-diagonal N, per-axis `ScaleFactor` vectors, `MisalignmentAngle = |θ|`; `E_cross`/`eps_*` removed. Evidence: `checkSensors` S18 and S24 (polar factors equal I + N and the exact rotation to 1e-12). ~~Open: the tumble-calibration recovery test.~~
   - **Recovery test covered (recorded 2026-12-01).** `tests/checkImuCalibration.m` (commit 9364908, tools ad6a8a2) builds synthetic calibration data with this error law and the stressed profile and recovers the injected parameters: B1–B2 six/26-position tumble (bias, scale factor, non-orthogonality, quadratic term) within 4σ; B3 covariance consistency over 200 runs (0.976); B4 hand tumble with 24 unknown orientations within 4σ; B5 body alignment, residual rotation 0.001°; B6 centrifuge; C4–C5 gyro rotation methods. Rerun 2026-12-01: 40 PASS, 0 FAIL, 25 INFO (≈70 s). It tests the data reduction on simulated data, not a real IMU (VAL-01).
-- **SEN-21 (Low): temperature effects.** Bias and scale-factor drift with temperature (electronics self-heating, ascent cooling); MS5611 second-order compensation residuals. *Needs:* a temperature profile and thermal coefficients. **Link (2026-12-07):** the default prelaunch pad is 20 s (NAV-35) on your instruction until temperature effects are modelled; a pad soak and warm-up model is the moment to revisit the pad length. The plant has no sensor temperature input (the Sensors subsystem has none and no block, parameter or code under it mentions temperature); only the offline `imuThermalFit`/`imuThermalEvaluate` calibration tools do.
+- **SEN-21 (High): temperature effects.** Bias and scale-factor drift with temperature (electronics self-heating, ascent cooling); MS5611 second-order compensation residuals. *Needs:* a temperature profile and thermal coefficients. **Link (2026-12-07):** the default prelaunch pad is 20 s (NAV-35) on your instruction until temperature effects are modelled; a pad soak and warm-up model is the moment to revisit the pad length. The plant has no sensor temperature input (the Sensors subsystem has none and no block, parameter or code under it mentions temperature); only the offline `imuThermalFit`/`imuThermalEvaluate` calibration tools do.
   - **Status: studied 2026-12-10 (offline replay); option 2 of decision 32 built 2026-12-11 (your decision), off by default; switched on by default the same day (your decision 34: die 20 K above the calibration temperature, 5 K warm-up, −1 K/km, Monte Carlo spread 10 K; baselines rewritten; section A, "Realism defaults switched on", with the nominal, Monte Carlo and Calisto numbers).** **Offset 10 K since 2026-12-13 (your decision; section A, "Temperature offset 10 K"), baselines rewritten.**
   - **Study (2026-12-10, asked by you).**
     - *Question:* how much do the datasheet temperature coefficients corrupt Navigation, which term matters, and does the 20 s pad (decision 18) hide a warm-up effect that a 50 s pad would show?
@@ -1000,6 +1019,7 @@ Added 2026-11-30 at your request. These are missing modeling effects, not defect
       - `checkSensors` 90 PASS, 0 FAIL, 7 INFO (was 79), with the new group T (11 rows): off by default with dT exactly 0; the data-sheet coefficients; the dT law within 2e-15 K; gyro, accelerometer and barometer changes equal the error law within 1e-15 rad/s, 5e-15 m/s² and 5e-10 Pa; the truth bias outputs carry BiasPerK·dT; the MS5611 second-order term within 1e-9 Pa, and 88.97 Pa at 10 °C and 1000.09 mbar.
       - `checkRocketDispersionOptions` 9 of 9, with the new `sensorThermal` check: off by default; 120 draws at σ = 10 K give spreads within 25 % of the offset and coefficient sigmas; the draws reach `vars.Sensor`; every other draw is unchanged.
     - *Option on against the study.* The repository model with the option on, for the study's draws and per-run signs (`calibrated`, pad 20 s, runs 1–10), reproduces the offline replay. +25 K offset: burnout attitude 7.657° against 7.659° (worst run difference 0.012°), apogee 8.787° against 8.782° (0.025°), coast attitude RMS 12.359° against 12.358°. Fast warm-up: every metric within 0.02°. No injection: identical. The small differences come from where the error enters (before quantization and the Launch Detector in the plant, after them in the replay).
+  - *Review summary (2026-12-13), proposed addition:* Validate temperature coefficients across physical units, power cycles and independent sessions (test T6, VAL-01). Preserve the existing thermal model implementation record. priority change Low → High, for the experimental validation, approved 2026-12-13 (decision 35).
 - **SEN-22 (Low): magnetometer hard and soft iron.**
   - *What:* a constant hard-iron offset, a 3×3 soft-iron matrix, and avionics/pyro current fields.
   - *Size:* the site's horizontal field is about 23.6 µT, so each 1 µT of uncompensated offset is about 2.4° of heading. The current 1 µT bias already gives that.
@@ -1010,9 +1030,10 @@ Added 2026-11-30 at your request. These are missing modeling effects, not defect
   - *What:* tracking-loop lag that grows with acceleration and jerk; fades as the rolling rocket points its antenna away (outages tied to roll and attitude); antenna offset from the IMU (at 2 rad/s and 0.5 m: about 1 m/s apparent velocity, 0.5 m position).
   - *Where:* `Sensors/GNSS/GNSS Receiver`, which already supports outage and quality windows; these would become state-driven.
 - **SEN-24 (Low): timing.** Sample-time jitter and fixed timestamp skew between IMU, baro and GNSS. At 17 g, a few milliseconds of skew is visible in Navigation. *Verify:* a skew-injection scenario.
+  - *Review summary (2026-12-13), proposed addition:* Quantify clock offset, drift, jitter and timestamp consistency. Link clock drift to SEN-29.
 - **SEN-25 (Low): quantization order.** A real sensor rounds raw ADC counts first and applies scale/bias calibration in software afterwards. The model applies the errors first and rounds the corrected value. This matters for the coarse ADXL375 (48.8 mg/LSB).
 
-### VAL-01 (Medium): validation evidence for sensor parameters
+### VAL-01 (High): validation evidence for sensor parameters
 
 - **What:** the repository has no raw sensor logs. `Navigation/flight_data_corrected.csv` is a RocketPy trajectory export (position, velocity, attitude, pressure as truth), not sensor data.
 - **Proposed:**
@@ -1020,6 +1041,29 @@ Added 2026-11-30 at your request. These are missing modeling effects, not defect
   2. Do a multi-orientation tumble calibration to get the realistic residual scale factor and misalignment (feeds SEN-04, SEN-20).
   3. Write a table of which sensor errors the navigation filter models and which it deliberately ignores (for the Navigation review).
 - **State (2026-12-01):** the procedure and data-reduction tools for steps 1 and 2 now exist: `docs/imu-calibration-procedure.md` (tests T1–T9; magnetometer and barometer not covered), `functions/aux_Calibration`, `runImuCalibration.m` and `runImuAllan.m` (simulated or real `.csv`/`.mat` logs), checked by `tests/checkImuCalibration.m`. The magnetometer (T10, `imuMagCalibrate`) was added 2026-12-01. No real log has been recorded or reduced yet, so the gap itself is open. Step 3 is not done.
+- **Review summary (2026-12-13), proposed addition:** Organize the hardware characterization campaign. Record instrument references, test conditions, raw logs and repeatability for use in the validation matrix (proposed VAL-02, decision 36). priority change Medium → High approved 2026-12-13 (decision 35).
+
+### VAL-02 (High): no experimental validation matrix (added 2026-12-13, review summary)
+
+- **What:** create an experimental validation matrix. Link each modeled quantity to a physical measurement, test conditions, comparison metric, uncertainty and evidence location. Mark missing evidence explicitly.
+- **Linked:** VAL-01 (the hardware campaign that fills it), VAL-04, VAL-05, INT-11.
+
+### VAL-03 (High): temperature-error distributions are assumed (added 2026-12-13, review summary)
+
+- **What:** the temperature model treats typical data-sheet magnitudes as population standard deviations. Each Monte Carlo draw takes every temperature coefficient (gyroscope and accelerometer bias and scale factor per axis, barometer) as a zero-mean normal with its `sensorSettings.m` magnitude as standard deviation (`config/simulation/rocketMonteCarloSettings.m`, `u.SensorThermalOffsetK`); the BMI088 data sheet (revision 1.9, Tables 4 and 5) gives typical values with no sign and no maximum.
+- **Proposed action (review summary):** identify which distributions are assumed, measured or manufacturer-specified and document the basis for each.
+- **Why it matters:** the assumed temperature profile alone moves the results: the default offset of 10 K instead of 20 K takes the `calibrated` coast attitude RMS from 4.85° to 2.92° (section A, "Temperature offset 10 K").
+- **Linked:** SEN-21, VAL-01 (test T6).
+
+### VAL-04 (High): validated ranges undefined (added 2026-12-13, review summary)
+
+- **What:** define each model's validated range and assumptions. Flag results that depend on extrapolation or on unvalidated operating conditions.
+- **Linked:** VAL-02, INT-11, ENV-06 (weather-table range).
+
+### VAL-05 (Medium): independent validation recordings (added 2026-12-13, review summary)
+
+- **What:** reserve independent recordings for validation. Record sensor, session and run IDs so the team can verify that fitting and validation data do not overlap.
+- **Linked:** VAL-01, VAL-02, SEN-18, SEN-21.
 
 ---
 
@@ -1411,6 +1455,7 @@ Evidence comes from isolated checks of the model's embedded filter code (`nav_is
 - **Verify:** mean NEES/3 within the χ² band across ≥ 50 Monte Carlo runs; attitude RMS against a requirement still to be defined.
 - **Update (2026-12-01, later): improved, see the "NAV-07 study" and "NAV-07 B, C, D" blocks at the top of this section.** The main driver was `sigma_g` = 0.2 (attitude magnetometer-driven, covariance ≈ 24°); with the rate-scaled gyro noise and `sigma_g` 0.1 the 10-run Monte Carlo gives apogee attitude 3.45° / 1.61° (stressed / calibrated, from 3.82° / 3.05°) and stressed attitude NEES/3 ≈ 1.3. Magnetometer calibration is now a procedure (T10). Still open: onboard application of calibration (NAV-18), the spin-up integration error (NAV-13, trapezoidal step not adopted), pessimistic calibrated covariance.
 - **Status (2026-12-01): open.** Contributors addressed so far: SEN-04 (error profiles), NAV-03 (onboard degree 13), NAV-15 (via SEN-02) and NAV-30. Latest 10-run Monte Carlo (after NAV-09), stressed / calibrated: pad-end attitude error 3.46° / 0.93°, apogee attitude RMS 4.90° / 3.82°; the calibrated attitude NEES/3 is ≈ 0.06, so the filter is now pessimistic there. The NAV-32 trial showed that the remaining stressed error is the uncalibrated magnetometer (hard iron, soft iron, mounting) entering through the full-vector update, which has to stay because it is the only tilt reference after liftoff. Remaining options: magnetometer calibration (SEN-22 ellipsoid fit; not covered by `docs/imu-calibration-procedure.md`), magnetometer bias/misalignment states or consider covariance, a lower magnetometer update rate, and retuning `sigma_mag`/`sigma_g` against Monte Carlo NEES. The MEKF still fuses the magnetometer at 50 Hz with no innovation gate (NAV-24; gate added 2026-12-02).
+- **Review summary (2026-12-13), proposed addition:** Define separate acceptance criteria for physical attitude accuracy and covariance consistency.
 
 ### NAV-08 (High): boost-phase velocity and position overconfident
 
@@ -1420,6 +1465,7 @@ Evidence comes from isolated checks of the model's embedded filter code (`nav_is
 - **Proposed action:** after SEN-04, either add accelerometer scale-factor/misalignment states or inflate Q in proportion to |f| during the burn.
 - **Verify:** boost NEES within the band; velocity error at burnout against a requirement.
 - **Status (2026-12-01): boost covariance consistent; the error itself stays open in NAV-18/NAV-19.** The evidence above predates the BMI088 sensors (Sensors batch B). Boost velocity RMS fell to 4.2 / 3.3 m/s (stressed / calibrated) after Navigation batch A, and 3.75 / 3.19 m/s with NEES/3 0.73 / 1.55 after NAV-22 (single seed). After NAV-12 and NAV-09 the 10-run Monte Carlo gives boost velocity NEES/3 0.40 / 1.15 and boost position NEES/3 0.34 / 1.61. Scale-factor/misalignment states (the other half of the proposed action) remain open as NAV-19.
+- **Review summary (2026-12-13), proposed addition:** Compare predicted uncertainty bounds with observed velocity and position error coverage by flight phase. Folded into PA-04 (your decision).
 
 ### NAV-09 (Medium): truth leaks into mode switching and initialization
 
@@ -1488,6 +1534,7 @@ Evidence comes from isolated checks of the model's embedded filter code (`nav_is
 - **Proposed action:** turn `nav_isolated.m` (conventions, Jacobians by finite differences, Phi, strapdown) and a NEES Monte Carlo into tracked checks, plus a no-argument wrapper for `checkBaroScaleIntegration`.
 - **Status: fixed 2026-12-01 (except the NEES Monte Carlo).** `Navigation/tests/checkNavigation.m` extracts the embedded MEKF, LLA/NED, field-model and truth-gravity code into a temporary folder (the model is never saved) and checks conventions (C1–C4), Jacobians (J1–J5), Phi (P1 regression guard < 10 %, currently 6.0 %), strapdown (S, information), onboard gravity vs truth (G1, and G2: no drift at rest), the magnetic reference (R1), the bias prior (I1), the NAV-10 wiring (D1, information; replaced 2026-12-01 by checks A1–A3), and runs `checkBaroScaleEstimator` and `checkBaroScaleIntegration` on the embedded MEKF (B1–B2). The full-flight NEES statistics stay a scratch script (`nav_fullsim2.m`) until a Monte Carlo NEES check is designed.
 - **Monte Carlo check added 2026-12-01 (rest of NAV-17).** `tests/checkNavigationMonteCarlo.m`, the tracked form of the scratch harness (`mc_nees.m`/`mc_padend.m`) used for NAV-12, NAV-11, `sigma_a`, NAV-09, NAV-10 and NAV-07; see the NAV-17 block at the top of this section.
+- **Review summary (2026-12-13), proposed addition:** Retain fixed-seed regression campaigns and evaluate performance on independent runs.
 
 ### NAV-18 to NAV-23: accelerometer bias estimation
 
@@ -1736,6 +1783,7 @@ The full records are the dated blocks at the top of this section; these entries 
   - **Not decided:** the detector (boxcar, Kalman filter, both), W and D, the plausibility gate, the backup timer and its limit, OR of the paths against a vote, the source of the reported altitude, whether 3a is built now (decision 20).
 - **Linked:** NAV-07, NAV-09, NAV-16, NAV-22, NAV-24, CTL-04, CTL-06, ENV-12, ENV-17, PA-05, SEN-06, SEN-19, SEN-26, INT-02, INT-06.
 - **Status: measured 2026-12-07; step 1 built 2026-12-07** (Flight Phase block, Control rewired, flights bit-identical; pushed as f4cb63f); **step 2 built 2026-12-07** (transition times against the truth in `checkNavigationMonteCarlo`, 30 runs per profile; uncommitted when written). Step 3 is open and was **designed on 2026-12-08** (apogee flag and altitude, split 3a-3d, barometer study; nothing built; decision 20); the published apogee detector (ADA) measured on the same flights on 2026-12-08 (later; scratch only); the global retune was tested on a fresh seed, in the descent and against magnetometer interference on 2026-12-08 (above); **decision 17: no change** (your decision, 2026-12-08); the replay harness and the 2026-12-08 test are scratch (section E).
+- **Review summary (2026-12-13), proposed addition:** Record physical and estimated transitions on a common time base. Apply the apogee reporting of the proposed PA-16 (decision 36).
 
 ### NAV-35 (Low): the 50 s prelaunch pad is longer than the estimator needs
 
@@ -1849,6 +1897,7 @@ Evidence comes from isolated checks of the model's embedded Control code (`ctl_i
   - IREC default run: command and actuator are 0 throughout; apogee 3487.96 m AGL (the 3000 m target is not pursued).
   - Isolated check M8: the IREC table gives identical minimum and maximum reachable apogees (2984 m from the test state), so the MPC has no authority and would only saturate.
 - **Proposed action:** obtain IREC airbrake drag data (CFD, wind tunnel or flight), add an IREC incremental Cd table, then enable and tune. Until then the IREC closed loop cannot be verified.
+- **Review summary (2026-12-13), proposed addition:** Limit Calisto conclusions to the tested configuration: they do not transfer to IREC (your decision: the scope rule only; the IREC part stands above).
 
 ### CTL-03 (Low): Navigation errors dominate apogee prediction early in coast
 
@@ -1879,6 +1928,7 @@ Evidence comes from isolated checks of the model's embedded Control code (`ctl_i
 - **Proposed action:** confirm whether 200 m/s is a real structural/aerodynamic limit. If it is, set the target to what is reachable (≥ ≈3050 m for Calisto) or include the gate in the MPC's reachability. If not, lower or remove the gate for mode 4. Fix the settings comment either way.
 - **Verify:** closed-loop apogee error and the MPC status histogram (status 1 should appear).
 - **Status (2026-12-08):** the 200 m/s gate is replaced by a Mach 0.8 gate (your decision; `Airbrake.MaxMach`, `MaxUpVelocity = Inf`) and the settings comment is fixed. Whole model, 20 runs, target 3000 m: mode 4 +4.6 ± 9.0 m, the new mode 5 +1.9 ± 2.9 m (dated block above). Open: whether Mach 0.8 is inside the airbrake's real load limit (team) and the target per vehicle (decision 9); the default law (decision 22).
+- **Review summary (2026-12-13), proposed addition:** Identify the applicable category before selecting the competition reference. For SRAD Solid 10K, 10,000 ft AGL equals 3,048 m, 48 m above the 3,000 m example (checked: 2027 Rules and Requirements, revision P1, Table 3-1). Link the mode decision to INT-10. *Added (your decision):* the score uses the official COTS barometric logger (R&R-3.6.2, §6.6), so define the airbrake target in the logger's measure, not true height: on a day 10–20 K above standard they differ by about 100–200 m at 3048 m (PA-16).
 
 ### CTL-05 (Low): 1-D vertical guidance model
 
@@ -1899,6 +1949,7 @@ Evidence comes from isolated checks of the model's embedded Control code (`ctl_i
   - Only 2 of 36 states used the QP (status 1); the rest were saturated (16 deploy, 18 retract).
   - MATLAB call time: median 5.7 ms, maximum 250 ms (includes first-call overhead). Timing on the ESP32-S3 target is not verified.
 - **Proposed action:** a reachable-target scenario that exercises status 1 in closed loop; processor-in-the-loop timing.
+- **Review summary (2026-12-13), proposed addition:** Record execution times, deadline misses and which computational paths the tests exercised.
 
 ### CTL-08 (Low): documentation and cleanup
 
@@ -1955,6 +2006,7 @@ Evidence comes from `act_checks.m` (isolated block code plus the closed-loop log
 - **What:** the truth actuator is a pure rate limit with the same rate and initial value as the controller's internal proxy, so the proxy equals the true position exactly. There is no servo lag or bandwidth, deadband/backlash, position quantization (servo steps), aerodynamic hinge-moment dependence of speed, or position feedback. Controller robustness to any actuator mismatch is therefore untested. Mean |command − position| in the mode-4 run was 0.021.
 - **Proposed action:** give the truth actuator its own parameters (rate, first-order lag, backlash, load-dependent rate), separate from Control's assumptions; run mismatch cases (e.g. ±30% rate, 50 ms lag).
 - **Verify:** apogee error and MPC status with mismatched actuators.
+- **Review summary (2026-12-13), proposed addition:** Compare actuator behavior against independent hardware measurements and document residual errors and validity limits.
 
 ### ACT-02 (Medium): no failure behaviour
 
@@ -1978,6 +2030,7 @@ Added 2026-11-30 at your request. These are enhancements, not defects. Suggested
   - *What:* `Actuator/Airbrake_deployment` and Control's proxy both use `Airbrake.MaxLevelRate`. `Control/Control Law/Guidance_diagnostics` asserts the rate equals the MPC rate (`Airbrake:InconsistentActuatorSettings`), so a mismatched actuator can't be configured without editing the model.
   - *Proposed:* a separate `Actuator` settings struct (rate, lag, backlash, failure parameters) read only by the Actuator block; `Airbrake.*` remains the controller's nominal assumption.
   - *Verify:* a mismatched run completes without tripping the assertion.
+  - *Review summary (2026-12-13), proposed addition:* Separate physical actuator parameters from onboard assumptions. Verify that changing one set leaves the other unchanged.
 - **ACT-06 (Medium): servo dynamics.**
   - *What:* speed limit plus first- or second-order response (bandwidth, damping) identified from bench step tests; command transport delay (servo PWM refresh ≈ 50 Hz plus bus latency); position resolution (PWM or encoder steps); linkage backlash/deadband.
   - *Verify:* step and ramp responses vs bench data; closed-loop apogee sensitivity.
@@ -1992,6 +2045,7 @@ Added 2026-11-30 at your request. These are enhancements, not defects. Suggested
   - *Failures:* stuck at a level from time t; slow (rate scaled); runaway to full open; brownout or reset (position unknown, possibly back-driven closed by aero load); one of several flaps failing (asymmetric). The asymmetric case also needs an Enviroment pitch/yaw moment from airbrake forces, which is currently axial drag only.
   - *Fail-safe:* defined policy (retract or hold on invalid command, watchdog, loss of Navigation), replacing the `assert` with that behaviour plus a fault flag.
   - *Verify:* one closed-loop run per failure; apogee and recovery safety (e.g. brakes jammed open under parachute).
+  - *Review summary (2026-12-13), proposed addition:* Document failure consequences, supporting evidence and unresolved risks in a failure modes and effects table (mode, cause, effect on apogee and safety, detection, fail-safe action, evidence, open risk), modelled on ECSS-Q-ST-30-02C but not followed in full (your decision; the review proposed an ECSS-style FMECA).
 - **ACT-10 (Low): explicit deployment mapping.** Make level → servo angle → flap angle → Cd table explicit, so linkage nonlinearity, resolution and backlash enter where they physically occur.
 - **ACT-11 (Medium): robustness Monte Carlo.** Disperse actuator rate ±30%, lag 0–100 ms, backlash 0–2%, stall threshold and failure timing, together with Sensors and Navigation dispersions. Report the apogee error distribution against a requirement still to be defined (e.g. |error| ≤ 25 m at 95%).
 - **ACT-12 (Low): Control-side counterparts.** Plan from the measured position and include a known actuator delay in the MPC prediction; prevent the optimizer from planning moves the actuator can't make when saturated or stalled; monitor actuator health (commanded vs measured). Treat with the Control backlog (CTL-04, CTL-07).
@@ -2010,12 +2064,14 @@ Evidence from `pa_check.m` (whole-model default run, 350 s, temporary logging on
 - **Where:** `Performance Analysis/Subtract`, `Subtract1`, `Subtract2` (truth − estimate) vs `Subtract3`, `Subtract4` (estimate − truth); top-level wiring ports 1/2, 3/4, 5/6 vs 7/8, 9/10.
 - **Evidence:** E1–E5, all differences exactly 0.
 - **Proposed action:** one convention (e.g. estimate − truth everywhere), stated in output names and units.
+- **Review summary (2026-12-13), proposed addition:** Use a consistent signed error convention across Simulink, MATLAB and recorded-data replay.
 
 ### PA-02 (Medium): bias errors use an incomplete reference
 
 - **Where:** `Subtract3`/`Subtract4` with Sensors `gyro_bias`/`acc_bias` (constant bias plus random walk only).
 - **Evidence:** at t = 50 s, `ba_error` = [0.047, 0.415, 1.002] m/s². Against the effective accelerometer error (measured − true specific force, 1 s mean), the estimate is off by [0.467, 0.134, 0.007] m/s², so the ranking across axes is inverted. Coast RMS: 1.09 (PA) vs 1.61 m/s² (effective).
 - **Proposed action:** compare the bias estimate with the effective error (or with total error states once NAV-19 exists); keep the additive-bias plot only as a labelled diagnostic.
+- **Review summary (2026-12-13), proposed addition:** Distinguish additive bias, effective measurement error and residual error after calibration.
 
 ### PA-03 (Medium): attitude error is not an angle
 
@@ -2026,21 +2082,25 @@ Evidence from `pa_check.m` (whole-model default run, 350 s, temporary logging on
   - A sign flip of either quaternion would show |q_error| ≈ 2 at zero error. It didn't occur in this run (min q·q = 0.98), but nothing prevents it.
   - The external Monte Carlo metric (`rocketMonteCarloMetrics.m:152-153`) uses the sign-invariant angle correctly.
 - **Proposed action:** δθ = 2·vec(q_nav⁻¹ ⊗ q_true), sign-aligned, in degrees and body axes (the filter's error definition), plus its magnitude.
+- **Review summary (2026-12-13), proposed addition:** Report a sign-invariant attitude angle. Keep the estimator's small-angle error vector separately for covariance analysis. (The reported metrics already use the sign-aligned angle, in `checkNavigationMonteCarlo` and `rocketMonteCarloMetrics`; only the PA subsystem's scopes use the component difference. Priority stays Medium, your decision; the review proposed High.)
 
-### PA-04 (Medium): no consistency metrics
+### PA-04 (High): no consistency metrics
 
 - **What:** the MEKF covariance is logged (`MekfCovariance`) but not used by PA or the Monte Carlo metrics. There are no ±σ bounds, NEES or NIS anywhere in the standard pipeline; the Navigation review had to compute them separately (`nav_fullsim.m`).
 - **Proposed action:** NEES per block and phase, GNSS/baro NIS, and ±3σ bounds in the summary and the Monte Carlo row.
+- **Review summary (2026-12-13), proposed addition:** Add empirical covariance coverage, residual distributions and autocorrelation to consistency reporting, including the velocity and position coverage by flight phase proposed for NAV-08. priority change Medium → High approved 2026-12-13 (decision 35).
 
 ### PA-05 (Low): no phase windows
 
 - **What:** PA outputs cover the whole run, including the pad and post-landing artifacts (ENV-17/NAV-16). The Monte Carlo metrics use ignition → first landing, with no per-phase breakdown.
 - **Proposed action:** phase-segmented metrics (pad, boost, coast, drogue, main) from `RocketPlantState(14)`.
+- **Review summary (2026-12-13), proposed addition:** Standardize phase windows and event definitions. Exclude post-landing samples from in-flight statistics.
 
 ### PA-06 (Low): outputs not logged
 
 - **What:** the error outputs feed only scopes; any quantitative use requires enabling scope logging externally.
 - **Proposed action:** named logged outputs with units, plus a summary function (like `summarizeRocketPlant`) that writes the metrics.
+- **Review summary (2026-12-13), proposed addition:** Use one results structure with units, coordinate frames, reference points, timestamps and provenance.
 
 ### PA-07 (Low): cleanup
 
@@ -2092,6 +2152,8 @@ First deployment occurs at 7.40 s in both. In this case Navigation feedback adds
 - Control → Actuator → Enviroment: command → rate limit → physical Cd lookup.
 - Performance Analysis: time-aligned. No algebraic loops and 0 warnings in all runs.
 - **Loop latency:** sensors at t_k → Navigation at t_k → Control uses t_(k−1) and updates at 10 Hz → Actuator at t_k → plant step to t_(k+1). Worst case from measurement to commanded deployment ≈ 0.12 s, plus actuator slew.
+
+**Review summary (2026-12-13), proposed addition, INT-01:** Supplement the completed RocketPy comparisons with applicable independent NASA NESC benchmark cases. (The review cites the NESC 6-DOF check cases, NTRS 20150001263, in its proposed section H; not checked.)
 
 ---
 
@@ -2146,10 +2208,12 @@ Requested after the integration review. These are not repeats of the items above
       The hot days (24–34 °C at 2 m against about 6 °C in the standard atmosphere at the pad) lift the IREC apogee by 144–212 m: the standard-atmosphere baseline understates a June apogee at this site by about 5 %. The airbrake overshoots by about 6 m on every real day while wind alone (study above) centred near zero; the cause (for example an onboard atmosphere or drag assumption) was not investigated. The vertical channel of the MEKF is unaffected while GNSS is healthy.
     - *Also found:* IREC left Spaceport America after 2024: the 2025 competition ran June 9–14 at Midland, Texas ([Liberty University, 2025](https://www.liberty.edu/news/2025/07/18/liberty-rocketry-successfully-launches-trinity-its-third-entry-at-international-engineering-competition-in-texas)). Days there need that site in the vehicle settings first (ENV-07).
     - *Not done:* options 1 (synthetic named cases) and 3 (climatological dispersion); more days or years; EPZ radiosondes.
+  - *Review summary (2026-12-13), proposed addition:* Compare archived forecasts with NOAA radiosondes. Record station, observation time, forecast issue time and vertical datum. *Added (your decision):* the archive (IGRA 2.2) has a station at the 2027 site: USM00072265, Midland Regional Air Terminal, TX (31.94 N, 102.19 W, 874.9 m), records 1930–2026 (station list checked 2026-12-13).
 - **ENV-19 (Low): nozzle pressure-thrust correction.** Static-fire thrust is measured at ground pressure; at altitude thrust rises by (p_ground − p)·A_exit. With A_exit = π·0.0325² m² and burnout near 670 m AGL this is ≈25 N (≈0.5% of mean thrust). RocketPy supports it through `reference_pressure`.
 - **ENV-20 (Medium): distinct power-on drag.** IREC uses the same RASAero curve powered and coasting. The motor plume normally reduces base drag during the burn; RASAero can supply both.
 - **ENV-21 (Medium): roll dynamics check.** With a 0.5° fin cant, the matched-state checks gave roll accelerations of ≈125 rad/s² at late-burn dynamic pressure (`derivative_comparison.csv`, τ = 3.5 s). Check the predicted roll rate against flight data and look for roll–pitch resonance.
-- **ENV-22 (Low): parachute opening loads.** Model opening shock (and canopy dynamics if structural sizing needs it); it also stresses the accelerometers (SEN-27).
+- **ENV-22 (Medium): parachute opening loads.** Model opening shock (and canopy dynamics if structural sizing needs it); it also stresses the accelerometers (SEN-27).
+  - *Review summary (2026-12-13), proposed addition:* Validate recovery behavior against independent records. The ledger reports 19.56 m/s in steady drogue descent. IREC DTEG §6.3.3 specifies 20–40 m/s at main deployment (checked: D&T-6.3.3, revision P1, a "shall"). Measure the rate at that event before drawing a compliance conclusion. Priority Low → Medium (your decision 2026-12-13).
 - **ENV-23 (Low): rail friction and rail-button drag.** Currently omitted; small effect on rail-exit speed.
 
 ### Sensors
@@ -2194,11 +2258,14 @@ Your question: which other sensors could be added? A desk survey from this ledge
 - **NAV-24 (Medium): fault detection and recovery.** The innovation gate is currently disabled (`NISLimit = inf`). Add gated updates with recovery for barometer spikes (SEN-26), magnetometer interference, GNSS outages and the boost, plus filter reset or reinitialization logic.
   - *State (2026-12-01, from the block code):* GNSS: NIS gate present but `Sensor.GPS.Navigation.NISLimit = inf` (`sensorSettings.m:579`). Magnetometer: no gate at all. Barometer: gate at `MEKF.baro_scale_nis_limit` = 25, applied only while `MEKF.baro_scale_enabled`. No reset or reinitialization logic.
   - *Status (2026-12-02): gates added* (your decision, option 1 of the study in section B3). Magnetometer: NIS gate 16.27 on the vector update and a field-magnitude check (±10 %, both modes), no timeout. GNSS: `NISLimit` 16.27. Barometer unchanged (25 while the scale state is on, the default). No reset logic: no lockout occurred in the study. Open: slowly varying magnetometer interference (absorbed as attitude error, undetected), skipping the magnetometer during known events (servo, pyro) once the T11 bench survey shows which matter, sensor dropout and validity flags (SEN-10).
+  - *Review summary (2026-12-13), proposed addition:* Report attempted, accepted and rejected measurements. Identify innovation statistics calculated only on accepted samples. *What exists (noted at your decision):* the GNSS, magnetometer and barometer update logs carry an accepted flag; `checkNavigationMonteCarlo` counts the rejections in flight (`gnssRejected`, `magRejected`, `baroRejected`, check G1) and computes its GNSS and barometer NIS on accepted samples only. The per-flight report of the counts is missing.
 - **NAV-25 (Medium): phase-scheduled noise.** Different process and measurement noise for pad, boost, coast and descent: e.g. a larger Q in the boost, a larger barometer R near Mach 1, and reduced magnetometer trust during the burn.
   - *State (2026-12-01):* only the thrust-scaled accelerometer noise of NAV-22 depends on the flight condition; the barometer and magnetometer R are constant.
 - **NAV-26 (Medium): target numerics.** The MEKF runs in double in Simulink; on an ESP32 it may run in float32. Its covariance spans about 1e-12 to 1e2 (minimum eigenvalue 1.7e-7 in the run). Assess float32 behaviour, or use a square-root/UD form.
+  - *Review summary (2026-12-13), proposed addition:* Compare reference and target precision, numerical conditioning and target-processor results from identical recordings (INT-06).
 - **NAV-27 (Low): observability by phase.** Compute the observability Gramian per phase to justify which states are estimated or frozen (biases, scale factor, barometric scale).
   - *Status: built 2026-12-11 (your decision 33: option 1).* Offline tool `runNavObservability` and check `checkNavigationObservability`; method, results and checks in the NAV-27 block of section B3.
+  - *Review summary (2026-12-13), proposed addition:* Use the existing observability analysis to justify any new estimator states before introducing additional complexity.
 - **NAV-28 (Low): true sensor rates.** Process the magnetometer, barometer and GNSS at their own rates with out-of-sequence handling, instead of everything at 50 Hz.
 - **NAV-29 (Low): post-flight smoother.** A forward–backward (Rauch–Tung–Striebel) smoother for flight-data reconstruction.
 
@@ -2219,12 +2286,16 @@ Your question: which other sensors could be added? A desk survey from this ledge
 
 ### Performance Analysis
 
-- **PA-09 (Medium): Monte Carlo statistics.** Distributions and percentiles of apogee error, landing dispersion ellipses and Navigation errors, with confidence intervals and a run-count adequacy check.
-- **PA-10 (Medium): requirements traceability.** Map each metric to a requirement and produce automatic pass/fail once requirements exist.
+- **PA-09 (High): Monte Carlo statistics.** Distributions and percentiles of apogee error, landing dispersion ellipses and Navigation errors, with confidence intervals and a run-count adequacy check.
+  - *Review summary (2026-12-13), proposed addition:* Separate natural variability from uncertainty in model assumptions. Justify run counts and confidence levels. For randomized Sobol studies, estimate uncertainty across independent scrambles and suppress single-scramble independent-sample confidence limits. *Added (your decision):* `rocketMonteCarloAnalyze` still writes Student-t limits (`MeanCI95`) for Sobol runs, with only a warning text; at 10 runs the `calibrated` coast attitude RMS has a standard error of about 0.7° (per run 0.9–7.5°), so comparisons between profiles need paired runs that share every draw (INT-09). Priority Medium → High (your decision 2026-12-13).
+- **PA-10 (High): requirements traceability.** Map each metric to a requirement and produce automatic pass/fail once requirements exist.
+  - *Review summary (2026-12-13), proposed addition:* Link each requirement to its source, configuration, metric, threshold, verification method and result. Flag unapproved thresholds and include applicable IREC requirements. priority change Medium → High approved 2026-12-13 (decision 35).
 - **PA-11 (Medium): golden regression baselines.** Store per-configuration metrics (IREC, Calisto) with tolerances and compare on every change; this would have caught ENV-02 and the stale `checkRocketAirbrakeSimulation`.
+  - *Review summary (2026-12-13), proposed addition:* Record hashes and versions for the model, settings, dependencies, datasets and code used to generate each baseline.
 - **PA-12 (Medium): separate Navigation-induced from control-law error.** An analysis-only truth-feedback ("oracle") run, to split apogee error into Navigation-induced and control-law parts.
 - **PA-13 (Low): control-effort metrics.** Total deployment travel, time saturated, actuator duty.
 - **PA-14 (Low): flight-data comparison.** Apply the same metrics to replayed flight data (`Navigation.slx` with `flight_data_corrected.csv`).
+  - *Review summary (2026-12-13), proposed addition:* Run independent experimental replay through the same analysis pipeline and identify quantities without reference measurements.
 - **PA-15 (Medium): post-flight analysis plots.** Added 2026-12-11 at your request.
   - *What:* one function that takes one flight, simulated or replayed (PA-14), and writes a fixed, numbered set of figures, so every flight and every model change is looked at through the same plots. Monte Carlo figures stay with PA-09.
   - *State (2026-12-11, main `733f95a`):* the existing plots are scattered and cover few quantities. None uses the MEKF covariance, the innovation logs or the Flight Phase log, none marks the flight events, and all use simulation time rather than time since ignition.
@@ -2256,13 +2327,30 @@ Your question: which other sensors could be added? A desk survey from this ledge
   - *Output:* PNG and vector PDF per figure, one folder per flight, next to the JSON summary `summarizeRocketPlant` writes. A panel whose log is missing says so on the panel instead of failing, as `summarizeRocketPlant` already does for Navigation.
   - *Verify:* run on the nominal IREC flight and on a replayed flight; every figure is written with non-empty axes; flight results are unchanged (plotting only).
   - *Linked:* PA-01 to PA-07, PA-09, PA-12, PA-13, PA-14, NAV-24, NAV-29, ENV-12, SEN-21.
+  - *Review summary (2026-12-13), proposed addition:* Produce a standard post-flight report with event markers, uncertainty bounds, rejection counts, missing data, timing and requirement outcomes.
+- **PA-16 (High): apogee reporting (added 2026-12-13, review summary).**
+  - *What (review summary):* report physical apogee, estimated peak, detection time and the official logger reading separately. Define the altitude datum and timestamp for each, then check a replay where the events differ.
+  - *Why it matters (added, your decision):* IREC 2027 scores the official COTS barometric logger (R&R-3.6.2; §6.6: 350 × [1 − |target − actual| / (0.3 × target)], 0.38 points per metre at 3048 m). An altimeter that converts pressure with the standard atmosphere relative to the pad (an assumption, to be checked on the unit flown) under-reads true height on a warm day. Hydrostatic integration with a constant offset from the standard atmosphere, pad at 870 m MSL:
+
+    | Day above standard | Logger reading at a true 3048 m AGL | Points lost of 350 |
+    |---|---|---|
+    | +10 K | 2946 m | 39 |
+    | +15 K | 2897 m | 58 |
+    | +20 K | 2850 m | 76 |
+
+    So the airbrake target should be defined in the logger's measure (CTL-04).
+  - *Linked:* CTL-04, NAV-33 (barometer scale), NAV-34 (apogee flag, decision 20), PA-10.
 
 ### Integration and model level
 
 - **INT-02 (Medium): onboard recovery triggers.** Drogue and main deployment are decided from truth (apogee and height events inside `Rocket_step`). Real avionics trigger from the barometer or Navigation. Move the decision into an onboard recovery-logic block fed by Sensors/Navigation, with the plant only applying the canopy.
+  - *Review summary (2026-12-13), proposed addition:* Assess recovery-system evidence against applicable IREC requirements. Document the limits of simulation results based on truth-triggered events. *Added (your decision):* the 2027 DTEG (revision P1) requires a COTS flight computer in at least one redundant recovery system (D&T-6.10.1) that fires the primary or the redundant energetics (D&T-6.10.3), so an onboard SRAD apogee trigger can be one of the two at most (decision 20, NAV-34).
 - **INT-03 (Medium): step-size convergence.** Halve `Rocket.MaxStep` and the fundamental step and confirm apogee, rail exit and Navigation metrics change by less than an agreed tolerance. *Rail exit (2026-12-10, ENV-10):* the exit is now found inside its substep; at 2 ms it matches a 0.5 ms run within 0.005 ms and 0.0001 m/s.
+  - *Review summary (2026-12-13), proposed addition:* Refine the integration step while holding physical inputs and sampling clocks fixed. Compare key outputs and event times against agreed numerical tolerances. Priority stays Medium (your decision 2026-12-13; the review proposed High); the half-step comparison is to be run as its own task.
 - **INT-04 (Medium): interfaces.** Bus objects and a data dictionary with units and frames on every subsystem boundary; subsystem references with test harnesses, which make per-subsystem checks easier.
+  - *Review summary (2026-12-13), proposed addition:* Use typed interfaces, a configuration dictionary and independent component harnesses. (The review also proposed NASA GLASS, Trick and ECSS-E-ST-40-07 as models; not adopted, your decision.)
 - **INT-05 (Medium): continuous integration.** Run the tracked checks plus the golden RocketPy comparisons (references stored with hashes) on every commit.
+  - *Review summary (2026-12-13), proposed addition:* Run static checks, unit tests and deterministic regressions routinely. Schedule larger campaigns separately and archive their evidence.
 - **INT-07 (Medium): stale Monte Carlo golden value (found 2026-11-30).**
   - *What:* `tests/checkRocketMonteCarlo.m:52` asserts the zero-uncertainty Calisto nominal apogee equals 3504.80886738915 m within 1e-5 m.
   - *Evidence:* clean worktrees of `0eef666` (before the fix phase) and `4b06fe2` (Sensors batch A) both give 3504.80888609 m, so the check already failed by 1.9e-5 m and batch A changed nothing. With Sensors batch B the value is 3509.2996326895 m (+4.49 m): the Calisto airbrake loop runs on Navigation estimates, which now see the BMI088 sensors.
@@ -2270,7 +2358,32 @@ Your question: which other sensors could be added? A desk survey from this ledge
   - *Proposed action:* preferred: make the check fly the plain nominal model itself and require the zero-uncertainty Monte Carlo run to match it (tests the wrapper's equivalence without a hard-coded number; about 40 s more). Alternative: update the golden value to the batch B result with a looser tolerance (e.g. 1 mm). Keep a separate provenance-tracked regression baseline for unintended model changes (PA-11, INT-05).
   - *Status:* deferred 2026-11-30 at your request; the check still fails at line 52. The later stages of the check were verified separately with a scratch copy that only reports the golden value: two dispersed campaigns (apogees 3471.7 and 3685.4 m), the pre-apogee censoring case and a full recovery flight (landing range 710.2 m), all with zero warnings or failures; the nominal value 3509.2996326895 m reproduces exactly.
   - *Measured 2026-12-11:* the zero-uncertainty apogee is 3250.68 m with the decision-34 effects off (the values before) and 3255.85 m with them on, so the golden value has been stale by about 254 m since an earlier change (not identified here); the check still fails at line 52.
+  - *Review summary (2026-12-13), proposed addition:* Preserve the nominal test failure evidence. It expected 3,504.81 m and the saved Calisto run reached 3,255.85 m. Investigate the historical change separately from the turbulence-seed finding (proposed INT-08, decision 36) before replacing the regression value.
 - **INT-06 (Medium): processor-in-the-loop.** Navigation + Control on the ESP32 with recorded sensor streams, for float32 and timing verification.
+  - *Review summary (2026-12-13), proposed addition:* Compare identical recorded inputs across model-, software-, processor- and hardware-in-the-loop tests. Record numerical differences and timing.
+- **INT-08 (Medium): the zero-uncertainty run renews the turbulence seed (added 2026-12-13, review summary).**
+  - *What:* `analysis/montecarlo/rocketMonteCarloSample.m` draws a new Dryden seed whenever `Weather.TurbulenceW20 > 0` (light turbulence, on by default since decision 34), even when every uncertainty is zero, so the zero-uncertainty run of `checkRocketMonteCarlo` is not the nominal flight.
+  - *Evidence:* the saved Calisto manifest (`results/monte-carlo-check-v1/20261211_100222_372/nominal`) records turbulence seed 66,229,865; the nominal flight uses seed 1 (`weatherSettings.m`). Turbulence alone moves that flight's apogee from 3250.68 to 3255.85 m (section A, "Realism defaults switched on").
+  - *Proposed action (review summary):* compare the input snapshots and require identical turbulence fields before checking wrapper equivalence; track the stale expected altitude under INT-07.
+  - *Proposed fix (your decision 2026-12-13):* renew the turbulence seed only when `RandomizeNoiseSeeds` is on, like the sensor noise seeds (the check sets it false).
+  - *Priority:* Medium (your decision; the review proposed High): it breaks only the zero-uncertainty equivalence check, which already fails under INT-07.
+- **INT-09 (High): simulated calibration shifts the later Monte Carlo draws (added 2026-12-13, review summary).**
+  - *What:* with `NavCalibration.Mode` 2 (simulated), `analysis/montecarlo/rocketMonteCarloSample.m` draws the calibration seed from the case's stream before the thrust misalignment, the Dryden turbulence seed, the magnetic field anomaly and the sensor temperature. Every later draw of a `stressed` + simulated-calibration run therefore differs from the same run of the other profiles, so differences between profiles cannot be attributed to the calibration alone.
+  - *Evidence (2026-12-13, scratch probe, 10 runs, seed 20261014, 10 K):* `stressed` and `calibrated` share every draw; the simulated-calibration runs differ in misalignment, turbulence seed, anomaly and temperature in all 10 runs. With the calibration seed taken from its own Threefry substream (scratch copy of the sampler), the profile's coast attitude RMS is 2.94° (max 8.6°) instead of 7.11° (max 20.0°), against 2.92° (max 7.5°) for `calibrated`, with the same runs high in both; the apogee altitude RMSE is 1.86–1.91 m in every case. Section E, "Temperature offset 10 K and the review-summary probes".
+  - *Proposed action (your decision 2026-12-13):* draw the calibration seed from its own Threefry substream, as the probe did; only the simulated-calibration baseline changes, `stressed` and `calibrated` stay bit-identical. Then verify that paired cases share all inputs except the intended difference (review summary). The review's independent streams per uncertainty family were not chosen.
+  - *Status:* open; the simulated-calibration baseline rewritten on 2026-12-13 keeps the current draws.
+- **INT-10 (Medium): documentation and ledger differ from the effective defaults (added 2026-12-13, review summary).**
+  - *What (review summary):* reconcile the README and ledger with effective defaults: Calisto selects mode 5 (`config/control/airbrakeSettings.m`), thermal effects are enabled (`config/sensors/sensorSettings.m`), and the last recorded suite passed `checkRocketCdControl`. Check each documented preset against its initialized settings.
+  - *Evidence (2026-12-13):* decision 22 says the Calisto airbrake scenario uses mode 4, but `airbrakeSettings.m` selects mode 5 for it since `56f2931` (2026-12-09); `docs/procedures/verification.md` listed `checkRocketCdControl` as failing (fixed 2026-12-09; the note was removed from the reorganized docs on 2026-12-13); `docs/architecture/system-overview.md` called the temperature model optional; the temperature offset was 10 K in the code and 20 K in the ledger, the settings comment, two checks and the baselines.
+  - *Status:* the temperature-offset and system-overview parts fixed 2026-12-13 (section A, "Temperature offset 10 K"); open: decision 22's text and a check of every documented preset against its initialized settings.
+- **INT-11 (High): simulation credibility for each intended decision (added 2026-12-13, review summary).**
+  - *What:* assess simulation credibility for each intended decision using NASA-STD-7009B. Record the supporting verification, validation, uncertainty and unresolved limitations. Identify which claims the evidence supports.
+  - *References:* NASA-STD-7009B and NASA-HDBK-7009B (section H).
+  - *Linked:* VAL-02, VAL-04, PA-10.
+- **INT-12 (Medium): fixed calibration and gust descriptions in the campaign summary (added 2026-12-13, review summary).**
+  - *What:* `scripts/simulation/runRocketMonteCarlo.m` writes `OnboardCalibrationFixed = true`, `SensorCalibrationFixed = true` and a `GustModel` text describing the finite Fourier gust ensemble into every `summary.json`, and its header says calibration is fixed. Since 2026-11-30 the sensor systematic errors are dispersed (SEN-18), the simulated calibration recalibrates every run (NAV-18), and since 2026-12-11 the Dryden field replaces the sinusoid gusts (decision 34).
+  - *Evidence:* confirmed by reading the code on 2026-12-13.
+  - *Proposed action (review summary):* derive the descriptions from the actual settings and compare the exported metadata against the manifest.
 
 ---
 
@@ -2340,6 +2453,14 @@ Your question: which other sensors could be added? A desk survey from this ledge
 32. **Temperature effects (SEN-21).** Options of the 2026-12-10 study (section B2, SEN-21): (1) record only; (2) temperature-dependent IMU and barometer errors in the Sensors subsystem as settings, default off (bit-identical), with a Monte Carlo dispersion of the temperature offset; (3) option 2 plus an onboard thermal correction of the gyro scale factor and bias from the BMI088 temperature register (T6 model), default off; (4) gyro scale-factor states in the MEKF, default off. The gyro scale factor is the only term that matters (0.03 %/K; the vehicle rolls 1000–1400° by burnout), and widening the filter's rate-scaled gyro noise does not recover the accuracy. Every option includes the hardware guidance (log the IMU and barometer temperatures, calibrate the gyro scale factor near the flight temperature or run T6, confirm the MS5611 second-order compensation in the firmware). Recommendation: (2) now, (3) once T6 data exist. ~~Pending~~ **Decided 2026-12-11 (your decision): option 2**, implemented the same day (section B2, SEN-21, "Implemented"); off by default. Option 3 waits for T6 data. **Revised 2026-12-11 by decision 34: on by default** (20 K, 5 K warm-up, −1 K/km; Monte Carlo spread 10 K), baselines rewritten.
 33. **Observability analysis (NAV-27).** Options of 2026-12-11 (section B3, NAV-27): (1) an offline tool that records the MEKF block's own linear model on a logged flight, with a check; (2) a ledger entry with the scratch results only. Considered and not proposed: a second copy of the Jacobians in an analysis script (measured 10–19 % off on the attitude σ, and it would drift with the block), an empirical nonlinear Gramian (not needed at these error sizes), an onboard metric (no flight use). Recommendation: (1). **Decided 2026-12-11 (your decision): option 1**, built the same day (section B3, NAV-27); offline only, nothing in the flight code changed.
 34. **Plant realism defaults (2026-12-11).** Your statement: "The main purpose of the ENV block is to replicate what should occour in real world, and analyse if the GNC system can or cannot perform in that conditions." Proposed the same day: switch the four plant effects built off by default on, with realistic values (sensor temperature 20 K above the calibration temperature, 5 K warm-up, −1 K/km and a 10 K Monte Carlo spread; light Dryden turbulence, 15 kt, replacing the Monte Carlo sinusoid gusts; 0.1° thrust misalignment in the Monte Carlo; 10 g touchdown crush), or only the temperature. **Decided 2026-12-11 (your decision): all four**, implemented the same day (section A, "Realism defaults switched on"); the three Monte Carlo baselines were rewritten. Revises decisions 26, 27, 28 and 32. **Revised 2026-12-13 (your decision): temperature offset 10 K**, the value committed in `0455261` (the ledger, the settings comment, two checks and the baselines had 20 K); baselines rewritten at 10 K (section A, "Temperature offset 10 K").
+35. **Priority changes proposed by the review summary (2026-12-13), agreed in the analysis.** ENV-07 Low → High (site assumptions affect several models and the competition assessment); ENV-13 Low → Medium (the default turbulence needs a statistical check); SEN-21 Low → High (for the experimental validation, test T6); VAL-01 Medium → High (several uncertainty models depend on the missing records); PA-04 Medium → High (accuracy and covariance coverage can disagree); PA-10 Medium → High (a passing regression is not compliance). **Approved 2026-12-13 (your decision): all six**; the overview and the entries carry them.
+36. **Review-summary topics decided one by one (2026-12-13, your decisions).** The analysis had disagreed or wanted to add something; each went into its entry as decided:
+    - *New IDs:* INT-08 Medium with the seed fix (review: High); INT-11 separate, High; VAL-02 and VAL-04 separate, High; VAL-05 separate, Medium; PA-16 High with the logger-scoring evidence.
+    - *Additions:* ENV-18 with the Midland radiosonde station (checked); ENV-22 as the review wrote, priority Low → Medium; NAV-08 folded into PA-04; NAV-24 with what exists noted; NAV-27 as the review wrote; CTL-01 the scope rule only; CTL-04 with the logger-target point; ACT-09 a simple failure-modes table instead of a full ECSS FMECA; PA-03 noted, priority stays Medium (review: High); PA-09 with the Sobol-limits and paired-runs notes, priority Medium → High; PA-11 as the review wrote; INT-02 with D&T-6.10.1/6.10.3; INT-04 without GLASS, Trick and ECSS-E-ST-40-07.
+    - *INT-03:* priority stays Medium (review: High); the half-step comparison is to be run as its own task.
+    - *INT-09 fix:* the calibration seed on its own stream (not the per-family streams).
+    - *Section H:* every reference checked, then added; two only partly confirmed.
+    - *Section 4 of the review (evidence):* its table is the 20 K baselines; superseded by section A, "Temperature offset 10 K".
 
 ## E. Evidence and reproduction
 
@@ -2513,3 +2634,33 @@ Pitfall: `rocketPlantMain.m` re-adds the repository folders on top of the path, 
 - `job_rs.m` (`job_rs.log`, folder `out`): the late Monte Carlo draws of the three profiles (`draws.json`: stressed and calibrated share every draw; simulated calibration differs in misalignment, turbulence seed, field anomaly and temperature in all 10 runs); `checkNavigationMonteCarlo` at 10 K (R1 fails) and, through `checkNavMC20.m`, at 20 K (passes); simulated calibration with the current sampler and with the calibration seed on its own Threefry substream (`shadow/rocketMonteCarloSample.m`, run ID + 1000000).
 - `job_baselines10.m` (`job_baselines10.log`, folder `out10`): the baseline rewrite at 10 K, the rerun and the two checks; the 20 K baselines are kept there as `navigation-montecarlo-*.json`.
 - `pdf/rr.txt`, `pdf/dteg.txt`: text of the IREC 2027 Rules and Requirements and Design, Test and Evaluation Guide, revision P1.
+
+## H. Aerospace standards and modeling references (review summary, 2026-12-13)
+
+Proposed by the review summary; every link was opened on 2026-12-13 and its title, identifier and date read from the document or its record. "Partly" means the source exists but its support for the cited issue was not fully confirmed. Competition requirements depend on the category and the document revision; the NASA and ECSS documents are engineering guidance for this project, not requirements.
+
+| Applicable issues | Reference | Checked |
+|---|---|---|
+| INT-11, VAL-02 to VAL-05 | [NASA-STD-7009B, *Standard for Models and Simulations*](https://standards.nasa.gov/standard/NASA/NASA-STD-7009), 2024-03-05, active | yes |
+| INT-11, VAL-02 to VAL-05 | [NASA-HDBK-7009B, *NASA Handbook for Models and Simulations: An Implementation Guide for NASA-STD-7009B*](https://standards.nasa.gov/system/files/tmp/NASA-HDBK-7009B_Final%2002-03-2026.pdf), approved 2026-02-03 | yes |
+| NAV-07, NAV-08, NAV-24, NAV-26, CTL-07 | [Dennehy, *Best Practices for the Design, Development, and Operation of Robust and Reliable Space Vehicle Guidance, Navigation, and Control Systems*](https://ntrs.nasa.gov/citations/20230005922), NASA/TP-20230005922 (NESC-RP-22-01762), April 2023 | yes (general GN&C practice; its verification content was not read) |
+| NAV-07, NAV-08, NAV-24, NAV-26 | [Carpenter and D'Souza, *Navigation Filter Best Practices*](https://ntrs.nasa.gov/citations/20250002787), NASA Technical Publication, March 2025 | yes |
+| INT-01 | [Murri, Jackson and Shelton, *Check-Cases for Verification of 6-Degree-of-Freedom Flight Vehicle Simulations*](https://ntrs.nasa.gov/citations/20150001263), NASA/TM-2015-218675 Vol. I (NESC-RP-12-00770) | yes |
+| INT-01 | [Olson et al., *Verification of the Generalized Aerospace Simulation in Simulink*](https://ntrs.nasa.gov/citations/20230017902) (GLASS against the NESC check cases), AAS GN&C Conference, 2024 | yes (a verification paper, not a framework description) |
+| INT-04 (not adopted, decision 36) | [NASA Simulation Tools](https://www.nasa.gov/general/simulation-tools/) (Trick Simulation Environment) | yes; not used |
+| INT-08, INT-09, PA-09 | [Hanson and Beard, *Applying Monte Carlo Simulation to Launch Vehicle Design and Requirements Analysis*](https://ntrs.nasa.gov/citations/20100038453), NASA/TP-2010-216447, September 2010 | yes |
+| INT-08, INT-09, PA-09 | [Hanson, *Applying Monte Carlo Simulation to Launch Vehicle Design and Requirements Verification*](https://ntrs.nasa.gov/citations/20230015373), NESC presentation, 2023 | partly (slides; content not read) |
+| PA-09 | [SciPy, *Quasi-Monte Carlo submodule (scipy.stats.qmc)*](https://docs.scipy.org/doc/scipy/reference/stats.qmc.html), v1.18.0 manual: independent randomized-QMC replications for confidence intervals | yes |
+| PA-10 | [ECSS-E-ST-10-02C Rev.1, *Space engineering: Verification*](https://ecss.nl/wp-content/uploads/2018/02/ECSS-E-ST-10-02C-Rev.1%281February2018%29.pdf), 1 February 2018 | yes |
+| INT-04 (not adopted, decision 36) | [ECSS-E-ST-40-07C Rev.1, *Simulation modelling platform, Level 1*](https://ecss.nl/standard/ecss-e-st-40-07c-rev-1-simulation-modelling-platform-level-1-5-august-2025/), 5 August 2025 | yes; not used |
+| ACT-09 | [ECSS-Q-ST-30-02C, *Failure modes, effects (and criticality) analysis (FMEA/FMECA)*](https://ecss.nl/wp-content/uploads/standards/ecss-q/ECSS-Q-ST-30-02C6March2009.pdf), 6 March 2009 | yes (model for the simple table) |
+| ENV-07, ENV-22, CTL-04, INT-02, PA-16 | [ESRA, 2027 IREC event page](https://www.esrarocket.org/2027irec): Midland, Texas, June 14–19, 2027; launch site "TBD" | yes |
+| ENV-07, CTL-04, PA-10, PA-16 | [*2027 IREC Rules and Requirements*, revision P1](https://static1.squarespace.com/static/687d3841f7d71450d1ba824d/t/6ad8124c0c5dd20e2a0bddc0/1792545356387/2027%2BIREC%2BR%26R%2BREV%2BP1.pdf#page=7), effective 2026-10-15: Table 3-1, §3.6, §6.6 | yes |
+| ENV-07, ENV-22, INT-02, PA-10 | [*2027 IREC Design, Test and Evaluation Guide*, revision P1](https://static1.squarespace.com/static/687d3841f7d71450d1ba824d/t/6ad64a9f7bca727e90f32d2a/1792428703896/2027%2BIREC%2BDTEG%2BREV%2BP1.pdf#page=27), effective 2026-10-15: §6 (D&T-6.3.2, 6.3.3, 6.4.1, 6.4.3, 6.10) | yes (D&T-6.10.2 cites R&R "Section 2.5"; the rule is §3.6 in revision P1) |
+| SEN-05 | [u-blox, *MAX-M10S Data sheet*](https://content.u-blox.com/sites/default/files/MAX-M10S_DataSheet_UBX-20035208.pdf), UBX-20035208 R08, 30 January 2026 | yes |
+| SEN-18, SEN-21, VAL-03 | [Bosch Sensortec, *BMI088 Data sheet*](https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bmi088-ds001.pdf), revision 1.9, BST-BMI088-DS000-19, January 2024 | yes |
+| SEN-06 | [Haering, *Airdata Measurement and Calibration*](https://ntrs.nasa.gov/citations/19990063780), NASA-TM-104316, December 1995 | yes |
+| SEN-18 | [MathWorks, *Inertial Sensor Noise Analysis Using Allan Variance*](https://www.mathworks.com/help/nav/ug/inertial-sensor-noise-analysis-using-allan-variance.html), Navigation Toolbox example, R2026b | yes (gyroscope only) |
+| ENV-18 | [NOAA NCEI, *Integrated Global Radiosonde Archive*](https://www.ncei.noaa.gov/products/weather-balloon/integrated-global-radiosonde-archive), IGRA 2.2; station USM00072265, Midland, TX, 1930–2026 | yes (data access was being migrated on 2026-12-13) |
+| ENV-22 | [Ray, *Reconstruction of Orion Engineering Development Unit (EDU) Parachute Inflation Loads*](https://ntrs.nasa.gov/citations/20130010409), AIAA Aerodynamic Decelerator Systems Conference, 2013 (JSC-CN-28034) | partly: inflation-load reconstruction from test data; the review also cited it for ENV-18 and ACT-01 |
+| ACT-01 | [Scott et al., *Aeroservoelastic Testing of Free Flying Wind Tunnel Models Part 2*](https://ntrs.nasa.gov/citations/20140011919), NASA/TP-2014-218170, February 2014 | partly: a wind-tunnel test report; whether its Appendix A (page 41) covers actuator bench tests was not checked (the PDF exceeds the fetch limit) |

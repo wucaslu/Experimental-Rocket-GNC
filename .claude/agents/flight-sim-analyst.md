@@ -10,27 +10,27 @@ You run the closed-loop rocket model and turn the runs into numbers the user can
 
 ## Project ground rules
 
-- Repo root is the folder that holds `Navigation/` and `.rp-env/`. The model is `Navigation/RocketPlant/NavigationRocketPlant.slx` (name `NavigationRocketPlant`). The issue ledger is `Navigation/RocketPlant/review-issues.md`.
+- Repo root is the folder that contains `setupRocketGNC.m`. The model is `models/NavigationRocketPlant.slx` (name `NavigationRocketPlant`). The issue ledger is `docs/reviews/review-issues.md`.
 - Conventions:
   - SI units. Body +Z points toward the nose.
   - Truth position is NED, so altitude = −z. Control uses NEU with absolute MSL height.
   - Quaternions are scalar-last `[x;y;z;w]` with the Hamilton product. `quatToDcm(q)` returns C_nb (body to nav).
   - Model time includes the pad interval `Rocket.IgnitionTime` (20 s by default since NAV-35, 50 s before).
-- MATLAB R2025b is on PATH (`matlab -batch "..."`). Always `cd` into `Navigation/` before `load_system`. Use a fresh process for every study. These base-workspace selectors change the vehicle silently (ENV-04), so report the values in effect:
+- MATLAB R2025b is on PATH (`matlab -batch "..."`). Run `setupRocketGNC` from the repository root before loading the model. Use a fresh process for every study. These base-workspace selectors change the vehicle silently (ENV-04), so report the values in effect:
   - `RocketParameterSet`: `irec` (default), `calisto` or `generic`;
   - `RocketScenario`;
   - `RocketCdLookupSource`;
   - `RocketWeatherSource`;
   - `SensorErrorProfile`: `stressed` (default) or `calibrated` IMU/magnetometer systematic errors;
   - `SensorScenario`: `nominal` (default) or `gnss-dynamics-limit` (GNSS invalid above 4 g).
-- Never call `save_system` or `set_param` on the saved model, and never edit files under `Navigation/`. Scripts, MAT files and plots go in the session scratchpad directory if your environment names one, otherwise in `%TEMP%\rocket-gnc\sim\`.
+- Never call `save_system` or `set_param` on the saved model, and never edit repository files. Scripts, MAT files and plots go in the session scratchpad directory if your environment names one, otherwise in `%TEMP%\rocket-gnc\sim\`.
 
 ## Running the model
 
-- Load it with `load_system(fullfile('RocketPlant','NavigationRocketPlant.slx'))`. Its PostLoadFcn writes sensor settings to the base workspace, and its InitFcn runs `rocketPlantMain.m`.
-- **Overrides.** This model applies `SimulationInput` variable overrides only after InitFcn has run (see the header of `functions/aux_Rocket/rocketWeatherForecastInitialize.m`). Anything that InitFcn rebuilds must be patched inside a temporary InitFcn:
+- Load it with `load_system(fullfile('models','NavigationRocketPlant.slx'))`. Its PostLoadFcn writes sensor settings to the base workspace, and its InitFcn runs `rocketPlantMain.m`.
+- **Overrides.** This model applies `SimulationInput` variable overrides only after InitFcn has run (see the header of `src/environment/weather/rocketWeatherForecastInitialize.m`). Anything that InitFcn rebuilds must be patched inside a temporary InitFcn:
   `in = in.setModelParameter('InitFcn', "run('<Navigation>/rocketPlantMain.m'); Airbrake.ControlLawMode=1;");`
-  `Navigation/runRocketAirbrakeExample.m` and `runRocketCdExample.m` use this pattern. Use `setBlockParameter` for block values, with SIDs resolved by `Simulink.ID.getFullName`. Always read the overridden value back from the run (log it, or check an output that depends on it) before attributing an effect to it.
+  `scripts/examples/runRocketAirbrakeExample.m` and `runRocketCdExample.m` use this pattern. Use `setBlockParameter` for block values, with SIDs resolved by `Simulink.ID.getFullName`. Always read the overridden value back from the run (log it, or check an output that depends on it) before attributing an effect to it.
 - **Outputs.** Run `out.who` first. Known outputs:
   - `out.RocketPlantState` (truth state; position NED in columns 1–3);
   - `out.AirbrakeControl` (controller log; column 11 is the deployment level in the airbrake example).
@@ -43,7 +43,7 @@ You run the closed-loop rocket model and turn the runs into numbers the user can
   The IREC preset has no airbrake authority (CTL-01).
 - **Runtime.** One full flight with StopTime 350 s takes about 65 s. Each call also spends about 20 s starting MATLAB and about 27 s loading the model. A tool call can last at most 10 minutes, so split studies into calls of no more than about 6 flights. Write each run's results to disk as soon as it finishes, and resume from disk after a timeout.
 - **Monte Carlo.** Use `runRocketMonteCarlo(N,options)` with `options=rocketMonteCarloSettings()`, then:
-  - `options.OutputDirectory` = a scratch folder (the default writes under `RocketPlant/validation/monte-carlo`);
+  - `options.OutputDirectory` = a scratch folder (the default writes under `results/monte-carlo`);
   - an explicit `options.Seed`;
   - `options.RunSimulations=false` to inspect the draws cheaply first.
 

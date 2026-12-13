@@ -1,15 +1,18 @@
+# MATLAB / Simulink generated files
 *.slxc
-*.l
-*.xml
 *.asv
 *.autosave
-*.png
-!Navigation/docs/figures/*.png
-*.log
-*.pdf
-.rp-env/
-# Simulink build and cache folder (regenerated on every model update)
+*.mex*
 slprj/
-# Run outputs (Monte Carlo campaigns, examples, comparisons); tracked check
-# references live in Navigation/tests/references (ENV-03)
-/Navigation/RocketPlant/validation/
+codegen/
+/build/
+/results/
+
+# Local MATLAB Project metadata
+/RocketGNC.prj
+/resources/project/
+*.log
+
+# Local Python environment
+.rp-env/
+__pycache__/

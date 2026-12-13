@@ -1,0 +1,7 @@
+*.slx binary
+*.mat binary
+*.png binary
+*.pdf binary
+*.m text eol=lf
+*.py text eol=lf
+*.md text eol=lf

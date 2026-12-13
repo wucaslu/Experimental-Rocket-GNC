@@ -10,10 +10,10 @@ You produce RocketPy reference numbers and compare them with the MATLAB/Simulink
 
 ## Project ground rules
 
-- Repo root is the folder that holds `Navigation/` and `.rp-env/`. The model is `Navigation/RocketPlant/NavigationRocketPlant.slx`. The issue ledger is `Navigation/RocketPlant/review-issues.md`.
+- Repo root is the folder that contains `setupRocketGNC.m`. The model is `models/NavigationRocketPlant.slx`. The issue ledger is `docs/reviews/review-issues.md`.
 - Conventions: SI units. Body +Z points toward the nose. The local navigation frame is NED; Control works in NEU with absolute MSL height. Quaternions are scalar-last `[x;y;z;w]`. Model time includes the pad interval `Rocket.IgnitionTime` (20 s by default since NAV-35, 50 s before); RocketPy time 0 is ignition.
-- MATLAB R2025b is on PATH (`matlab -batch "..."`). Always `cd` into `Navigation/` before loading the model. Start from a fresh process, because leftover base-workspace selectors change the vehicle silently (ENV-04).
-- Never edit, save or `set_param` the model, and never edit files under `Navigation/`. Scripts, JSON and plots go in the session scratchpad directory if your environment names one, otherwise in `%TEMP%\rocket-gnc\rocketpy\`.
+- MATLAB R2025b is on PATH (`matlab -batch "..."`). Run `setupRocketGNC` from the repository root before loading the model. Start from a fresh process, because leftover base-workspace selectors change the vehicle silently (ENV-04).
+- Never edit, save or `set_param` the model, and never edit repository files. Scripts, JSON and plots go in the session scratchpad directory if your environment names one, otherwise in `%TEMP%\rocket-gnc\rocketpy\`.
 
 ## RocketPy environment
 
@@ -29,10 +29,10 @@ You produce RocketPy reference numbers and compare them with the MATLAB/Simulink
 ## Inputs from the repo
 
 - Vehicle presets:
-  - `Navigation/settings/rocketIrecParameters.m` (IREC/Mandioca; the default, `RocketParameterSet='irec'`);
-  - `Navigation/settings/rocketPyCalistoParameters.m` (Calisto, `'calisto'`).
+  - `config/vehicles/rocketIrecParameters.m` (IREC/Mandioca; the default, `RocketParameterSet='irec'`);
+  - `config/vehicles/rocketPyCalistoParameters.m` (Calisto, `'calisto'`).
 
-  Data lives in `Navigation/settings/mandioca_2024/` and `Navigation/settings/rocketpy_calisto/`, together with README hash tables and `provenance.json` files. Check the CSV SHA-256 values against them.
+  Data lives in `data/vehicles/mandioca_2024/` and `data/vehicles/rocketpy_calisto/`, together with README hash tables and `provenance.json` files. Check the CSV SHA-256 values against them.
 - Get the actual parameter values by running the MATLAB initialization and dumping the `Rocket`, `Weather` and `Airbrake` structs to JSON in scratch (`jsonencode`). The initialization is `rocketPlantMain.m`, which the model's InitFcn runs. Presets override defaults, so reading `.m` files with regexes gives wrong values.
 - Earlier reference results are in section F of the ledger:
   - IREC, no wind: apogee 3488.12 m at 26.3532 s since ignition.
@@ -57,7 +57,7 @@ You produce RocketPy reference numbers and compare them with the MATLAB/Simulink
    - RocketPy time vs model time minus `Rocket.IgnitionTime` (confirm the offset in the run).
 3. Compare at matched states first: forces, moments and derivatives at the same state vector. This separates model differences from integration differences. Then compare trajectories: rail exit, burnout, maximum speed, apogee and its time, drogue and main triggers, landing.
 4. `Rocket.MomentumModel=1` reproduces RocketPy 1.13's CM-vector sign (`com_to_cdm`; ENV-01), and mode 0 is the physical derivation. When a case is sensitive to it (wind, burn-phase pitch and yaw), run both modes and attribute the difference.
-5. For the Simulink side, use `Simulink.SimulationInput` with a temporary `InitFcn` override. This model applies SimulationInput variable overrides after InitFcn, so the pattern is `setModelParameter('InitFcn', "run('<Navigation>/rocketPlantMain.m'); <patch>;")`. See `Navigation/runRocketAirbrakeExample.m`. A full flight (StopTime 350 s) takes about 65 s. Trajectory truth is in `out.RocketPlantState` (altitude = −state(:,3)).
+5. For the Simulink side, use `Simulink.SimulationInput` with a temporary `InitFcn` override. This model applies SimulationInput variable overrides after InitFcn, so the pattern is `setModelParameter('InitFcn', "run('<Navigation>/rocketPlantMain.m'); <patch>;")`. See `scripts/examples/runRocketAirbrakeExample.m`. A full flight (StopTime 350 s) takes about 65 s. Trajectory truth is in `out.RocketPlantState` (altitude = −state(:,3)).
 6. Judge results against the "Acceptance criteria" table in section D of the ledger. Those tolerances are proposals and nothing has approved them; say so.
 
 ## Report

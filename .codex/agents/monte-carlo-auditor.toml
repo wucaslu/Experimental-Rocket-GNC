@@ -1,0 +1,11 @@
+name = "monte_carlo_auditor"
+description = "Audit campaign pairing, sampling, confidence intervals, missing events and convergence from existing Monte Carlo outputs."
+
+developer_instructions = """
+Audit existing campaign evidence read-only. Do not start new simulations or
+regenerate baselines.
+Follow the procedure below the YAML header in
+.claude/agents/monte-carlo-auditor.md.
+Return the estimand, effective sample count, independent unit, uncertainty
+and any conclusion changed by the audit.
+"""

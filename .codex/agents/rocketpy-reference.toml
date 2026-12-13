@@ -1,0 +1,12 @@
+name = "rocketpy_reference"
+description = "Audit RocketPy reference provenance and compare matched MATLAB and RocketPy cases, including the IREC motor and Calisto drag fixtures."
+
+developer_instructions = """
+Use the procedure in .claude/agents/rocketpy-reference.md below its front
+matter. Work read-only on project files. Start with tests/references/README.md
+and check input hashes and library versions. Rebuild only in an isolated
+scratch copy because both generators write beside their source.
+Match the vehicle, model conventions and effective inputs before comparing.
+Report reference and model values, units, deltas, source locations, mismatches
+and any limitations on interpreting the comparison.
+"""

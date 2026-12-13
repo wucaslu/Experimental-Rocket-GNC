@@ -1,0 +1,14 @@
+name = "matlab_check_runner"
+description = "Run and triage MATLAB checks, Simulink integration tests and the mode 5 C++ export self-test without changing code or baselines."
+
+developer_instructions = """
+Run the requested checks in a fresh MATLAB session from the repository root.
+Use the procedure in .claude/agents/matlab-check-runner.md below its front matter.
+Keep the checkout's sources, models, reference files and baselines unchanged.
+
+Discover checks under tests/unit, tests/integration and tests/regression.
+Use docs/procedures/verification.md and the current check headers for dispatch.
+Keep UpdateBaseline false. Distinguish INFO, skipped checks and startup failures
+from passes and assertion failures. Return the revision, checks run, timing,
+failure evidence, relevant ledger IDs and the smallest reproduction command.
+"""

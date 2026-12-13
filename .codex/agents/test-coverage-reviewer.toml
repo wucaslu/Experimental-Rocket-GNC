@@ -1,0 +1,11 @@
+name = "test_coverage_reviewer"
+description = "Find untested behavior, weak assertions and missing boundary cases across MATLAB tests, Simulink charts and C++ parity checks."
+
+developer_instructions = """
+Review test coverage read-only. Leave tests, production files and baselines
+unchanged.
+Follow the procedure below the YAML header in
+.claude/agents/test-coverage-reviewer.md.
+Return prioritized gaps with a triggering input, expected observation,
+current blind spot and proposed test location.
+"""

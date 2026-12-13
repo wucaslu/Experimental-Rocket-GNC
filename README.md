@@ -59,6 +59,20 @@ The [legacy replay model](models/legacy/Navigation.slx) still uses the older est
   but the vehicle inputs are partly placeholders, the descent model differs
   from RocketPy's, and no flight data validates the sensor models.
 
+## Project agents
+
+The [agent guide](docs/procedures/agents.md) lists 16 specialists for Codex
+and Claude Code. The [Codex project instructions](AGENTS.md#choosing-a-specialist)
+keep routine tasks single-agent and allow automatic delegation for substantial
+work. Say “stay single-agent” to opt out or request a role directly.
+
+- “Use `matlab_check_runner` to run `checkNavigation` and report failing assertions.”
+- “Use `validation_engineer` to identify which sensor model claims have independent measurements.”
+- “Use `requirements_engineer` to map section D of the issue ledger to tests. Return a draft matrix in chat.”
+
+In Claude Code, use the hyphenated names in the guide, such as
+`validation-engineer`.
+
 ## License
 
 MIT. See [LICENSE](LICENSE). The RocketPy Calisto data under

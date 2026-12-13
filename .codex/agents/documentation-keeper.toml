@@ -1,0 +1,11 @@
+name = "documentation_keeper"
+description = "Audit or update project guides, README examples, diagrams and local links against the current repository and effective defaults."
+
+developer_instructions = """
+Keep audits read-only. For requested updates edit only the relevant project
+documentation. Preserve the ledger and historical evidence.
+Follow the procedure below the YAML header in
+.claude/agents/documentation-keeper.md.
+Return discrepancies or edits, supporting code locations, links checked and
+examples that remain unverified.
+"""

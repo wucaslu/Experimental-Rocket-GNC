@@ -182,15 +182,15 @@ Where the main knobs live:
 
 | File | Contents |
 |---|---|
-| `rocketPlantSettings.m`, `rocketIrecParameters.m`, `rocketPyCalistoParameters.m` | Vehicle mass, inertia, geometry, rail, launch attitude |
+| `rocketPlantSettings.m`, `rocketIrecParameters.m`, `rocketPyCalistoParameters.m` | Vehicle mass, inertia, geometry, rail, launch attitude; touchdown crush (`Rocket.GroundImpactDecel`, 10 g by default, 0 = velocity reset) |
 | `rocketMotorSettings.m`, `mandioca_2024/`, `rocketpy_calisto/` | Thrust curves and grain data |
-| `weatherSettings.m`, `weatherForecastSettings.m`, `weatherSourceSettings.m` | Atmosphere, wind, gusts, Dryden turbulence (`Weather.TurbulenceW20`, 0 = off), forecast source |
+| `weatherSettings.m`, `weatherForecastSettings.m`, `weatherSourceSettings.m` | Atmosphere, wind, gusts, Dryden turbulence (`Weather.TurbulenceW20`, light 15 kt by default, 0 = off), forecast source |
 | `environment/magneticFieldSettings.m`, `environment/IGRF14.m` | Magnetic field: IGRF-14 at the flight date (`Environment.IGRF.DecimalYear`), used by the truth and the onboard field blocks |
-| `sensorSettings.m` | Sensor error models and profiles; the optional sensor temperature model (`Sensor.Thermal`, off by default) |
+| `sensorSettings.m` | Sensor error models and profiles; the sensor temperature model (`Sensor.Thermal`, on by default: die 20 K above the calibration temperature, 5 K warm-up, -1 K/km in flight; `Enabled = 0` turns it off) |
 | `mekfSettings.m` | MEKF process and measurement noise, gates and options |
 | `navCalibrationSettings.m` | Onboard calibration source |
 | `airbrakeSettings.m`, `airbrakeLQRSettings.m`, `airbrakeMPCSettings.m` | Control law and its settings |
-| `rocketMonteCarloSettings.m` | Monte Carlo seed, distributions and uncertainty scales; thrust misalignment (`u.ThrustMisalignmentRad`, `u.ThrustOffsetM`) and turbulence (`TurbulenceW20`) are off by default; the magnetic field anomaly (`u.MagneticAnomalyNT`, WMM2025 error model) is on; the sensor temperature (`u.SensorThermalOffsetK`) is off |
+| `rocketMonteCarloSettings.m` | Monte Carlo seed, distributions and uncertainty scales; on by default: thrust misalignment (`u.ThrustMisalignmentRad`, 0.1°; skipped with a warning for a `MomentumModel` 1 vehicle), the magnetic field anomaly (`u.MagneticAnomalyNT`, WMM2025 error model) and the sensor temperature spread (`u.SensorThermalOffsetK`, 10 K); off: the thrust-line offset (`u.ThrustOffsetM`) and the sinusoid gusts (`u.AdditionalGustRmsNED`, replaced by the Dryden field); `TurbulenceW20` = [] keeps the nominal light turbulence |
 
 In the IREC configuration the airbrakes are disabled (`Airbrake.Enabled = 0`)
 because the supplied vehicle has only a nominal drag curve, so there is no
@@ -334,9 +334,15 @@ and `rocketPlantForces.m` directly (review item ENV-11), so edit those files.
   path.
 - **Generated files are ignored**: `slprj/`, `*.slxc`, `*.png` (except
   `Navigation/docs/figures/`), `*.pdf`, `*.log` and `.rp-env/`.
+- **The plant is realistic by default (since 2026-12-11).** The nominal flight
+  carries light Dryden turbulence, sensor temperature errors and a 10 g
+  touchdown crush; the Monte Carlo adds a 0.1° thrust misalignment and a
+  10 K temperature spread. Comparisons with RocketPy or exact laws switch
+  them off (`Weather.TurbulenceW20 = 0`, `Sensor.Thermal.Enabled = 0`,
+  `Rocket.GroundImpactDecel = 0`).
 - **Results are not flight predictions.** The truth plant matches RocketPy
-  1.13.0 on the IREC ascent to within 0.2 m in altitude (ledger section F,
-2026-11-30),
+  1.13.0 on the IREC ascent to within 0.2 m in altitude with those effects
+  off (ledger section F, 2026-11-30),
   but the vehicle inputs are partly placeholders, the descent model differs
   from RocketPy's, and no flight data validates the sensor models.
 

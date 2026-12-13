@@ -67,6 +67,20 @@ if ~isempty(options.TurbulenceW20)
     nominal.Weather.TurbulenceW20=options.TurbulenceW20;
     nominal.Weather=rocketWeatherTurbulence(nominal.Weather);
 end
+% Thrust misalignment (ENV-15) needs Rocket.MomentumModel 0: mode 1 replays
+% RocketPy's axial thrust line (the RocketPy comparison vehicle). Since the
+% misalignment is on by default (2026-12-11), such a campaign runs without
+% it and says so; rocketMonteCarloSample skips it in mode 1 as well.
+u=options.Uncertainty;
+if isfield(nominal.Rocket,'MomentumModel') && nominal.Rocket.MomentumModel==1 && ...
+        ((isfield(u,'ThrustMisalignmentRad') && u.ThrustMisalignmentRad>0) || ...
+        (isfield(u,'ThrustOffsetM') && u.ThrustOffsetM>0))
+    warning('RocketMC:MisalignmentSkipped', ...
+        ['Rocket.MomentumModel 1 replays RocketPy''s axial thrust line: thrust ' ...
+        'misalignment and offset are off for this campaign.']);
+    options.Uncertainty.ThrustMisalignmentRad=0;
+    options.Uncertainty.ThrustOffsetM=0;
+end
 folder=char(options.OutputDirectory);
 if isempty(folder)
     stamp=char(datetime('now','TimeZone','UTC','Format','yyyyMMdd_HHmmss_SSS'));

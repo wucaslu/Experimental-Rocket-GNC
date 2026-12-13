@@ -223,23 +223,24 @@ end
 % (ENV-13) are drawn last and only when enabled, so every earlier draw, and
 % every campaign with both off, is unchanged. The tilt angle and the lateral
 % offset each take a signed normal draw toward a uniform azimuth in [0,pi)
-% about the nominal thrust axis (Le et al. 2021).
+% about the nominal thrust axis (Le et al. 2021). A vehicle in RocketPy
+% replay mode (Rocket.MomentumModel 1) keeps RocketPy's axial thrust line:
+% both are skipped there without drawing (runRocketMonteCarlo warns once
+% per campaign; since 2026-12-11 the misalignment is on by default).
+replayMode=isfield(vars.Rocket,'MomentumModel') && vars.Rocket.MomentumModel==1;
 sample.ThrustMisalignmentRad=0;
 sample.ThrustMisalignmentAzimuthRad=0;
 sample.ThrustOffsetM=0;
 sample.ThrustOffsetAzimuthRad=0;
-if isfield(u,'ThrustMisalignmentRad') && u.ThrustMisalignmentRad>0
+if ~replayMode && isfield(u,'ThrustMisalignmentRad') && u.ThrustMisalignmentRad>0
     sample.ThrustMisalignmentRad=normal(stream,u.ThrustMisalignmentRad,distribution);
     sample.ThrustMisalignmentAzimuthRad=pi*rand(stream,[1 1]);
 end
-if isfield(u,'ThrustOffsetM') && u.ThrustOffsetM>0
+if ~replayMode && isfield(u,'ThrustOffsetM') && u.ThrustOffsetM>0
     sample.ThrustOffsetM=normal(stream,u.ThrustOffsetM,distribution);
     sample.ThrustOffsetAzimuthRad=pi*rand(stream,[1 1]);
 end
 if sample.ThrustMisalignmentRad~=0 || sample.ThrustOffsetM~=0
-    assert(~(isfield(vars.Rocket,'MomentumModel') && vars.Rocket.MomentumModel==1), ...
-        'RocketMC:MisalignmentMode', ...
-        'Thrust misalignment needs Rocket.MomentumModel 0; mode 1 replays RocketPy''s axial thrust line.');
     [vars.Rocket.ThrustDirection,vars.Rocket.ThrustOffset]=misalignThrust(vars.Rocket,sample);
     rocketPlantValidateConfig(vars.Rocket);
 end

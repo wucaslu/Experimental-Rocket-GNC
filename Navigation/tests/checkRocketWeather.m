@@ -62,6 +62,10 @@ run(fullfile(navigationDirectory,'settings','rocketPlantSettings.m'));
 Rocket.MomentumModel=0;
 Rocket.IncludeCoriolis=0;
 run(fullfile(navigationDirectory,'settings','weatherSettings.m'));
+% Exact wind and load oracles: the default light Dryden turbulence (ENV-13,
+% on since 2026-12-11) is tested in checkRocketDispersionOptions.
+Weather.TurbulenceW20=0;
+Weather=rocketWeatherTurbulence(Weather);
 end
 
 function W=neutralWeather(W,R)

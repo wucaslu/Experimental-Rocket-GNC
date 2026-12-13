@@ -28,7 +28,8 @@ options.TargetToleranceM=10;
 options.ControlEnabled=[]; % [] retains nominal initialization setting
 options.TargetApogeeAGL=[];
 % Dryden turbulence (review item ENV-13): [] keeps the nominal
-% Weather.TurbulenceW20 (0 = off); a value [m/s] sets W20 for the campaign.
+% Weather.TurbulenceW20 (light, 15 kt, by default; 0 = off); a value [m/s]
+% sets W20 for the campaign.
 % Each draw gets its own field seed, drawn last in the stream.
 options.TurbulenceW20=[];
 options.TruncationSigma=3;
@@ -89,7 +90,10 @@ u.LapseRateKpm=.0002;
 u.RelativeHumidity=.10;
 u.WindOffsetNED=[2;2;.25]; % additive: a zero nominal wind still varies
 u.WindShearNED=[.4;.4;.05]; % m/s per km AGL
-u.AdditionalGustRmsNED=[.6;.6;.1]; % magnitude of bounded normal draws
+% Sinusoid gusts: off since 2026-12-11, the Dryden field (Weather.TurbulenceW20)
+% replaces them; [.6;.6;.1] restores the earlier campaigns. The stream still
+% consumes these draws, so every other draw is unchanged.
+u.AdditionalGustRmsNED=[0;0;0]; % magnitude of bounded normal draws
 u.NavPositionNEDM=[.5;.5;1];
 u.NavVelocityNEDMps=[.1;.1;.1];
 u.NavAttitudeRad=deg2rad([1;1;2]);
@@ -99,14 +103,17 @@ u.NavAccelBiasMps2=.05*ones(3,1);
 % mounting rotation and g-sensitivity term is drawn with sigma = this factor
 % times its SensorErrorProfile magnitude (0 keeps the deterministic profile).
 u.SensorSystematicRelative=1;
-% Thrust misalignment (review item ENV-15), 0 = off. Each draw tilts the
+% Thrust misalignment (review item ENV-15), 0 = off; 0.1 deg by default since
+% 2026-12-11 (decision 34).
+% runRocketMonteCarlo skips it, with a warning, for a vehicle with
+% Rocket.MomentumModel 1 (the RocketPy comparison mode). Each draw tilts the
 % thrust direction by an angle drawn with this standard deviation toward a
 % uniform azimuth, as in Le et al. 2021 (doi 10.1007/s42405-021-00383-x:
 % 0.1 deg; most fixed-nozzle solid motors stay below 0.25 deg). ThrustOffsetM
 % offsets the thrust line laterally the same way (no published value found).
 % Both are drawn last in the stream, so every other draw is unchanged. They
 % need MomentumModel 0 (mode 1 replays RocketPy's axial thrust line).
-u.ThrustMisalignmentRad=0;
+u.ThrustMisalignmentRad=deg2rad(.1);
 u.ThrustOffsetM=0;
 % Local magnetic field anomaly (review item ENV-08): the crustal and external
 % field that the onboard IGRF model does not know, constant over a flight and
@@ -115,7 +122,8 @@ u.ThrustOffsetM=0;
 % accuracy, limitations and error model", Table 3). Drawn last in the stream;
 % zeros(3,1) turns it off.
 u.MagneticAnomalyNT=[137;89;141];
-% Sensor temperature (review item SEN-21), 0 = off. A standard deviation [K]
+% Sensor temperature (review item SEN-21), 0 = off; 10 K by default since
+% 2026-12-11 (decision 34). A standard deviation [K]
 % here switches the temperature model on in every draw
 % (Sensor.Thermal.Enabled = 1): the die-minus-calibration offset is drawn
 % around Sensor.Thermal.OffsetK with it, and every temperature coefficient
@@ -124,6 +132,6 @@ u.MagneticAnomalyNT=[137;89;141];
 % deviation (the data sheets give typical values and no sign). Warm-up and
 % the change in flight stay as set in sensorSettings.m. Drawn last in the
 % stream. The 2026-12-10 study (SEN-21) used offsets of 10 to 25 K.
-u.SensorThermalOffsetK=0;
+u.SensorThermalOffsetK=10;
 options.Uncertainty=u;
 end

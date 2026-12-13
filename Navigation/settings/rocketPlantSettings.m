@@ -94,7 +94,9 @@ Rocket.MainAttachment = [0; 0; 0.5];
 % until the body stops, seen by the IMU. Truth is point-sampled at Ts (no
 % anti-alias, SEN-16), so keep the pulse (contact speed / deceleration) at
 % about 0.1 s or longer: about 10 g for a 7.5 m/s touchdown at Ts = 0.02 s.
-Rocket.GroundImpactDecel = 0;              % [m/s^2]
+% 10 g by default since 2026-12-11 (decision 34); 0 restores the velocity
+% reset.
+Rocket.GroundImpactDecel = 10*9.80665;    % [m/s^2]
 Rocket.IMUOffset = [0; 0; 0];              % fixed IMU station from body O [m]
 
 % Apply the selected example's geometry and recovery properties. The motor

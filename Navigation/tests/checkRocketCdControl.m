@@ -54,6 +54,10 @@ Weather=struct();
 run(fullfile(navigationDirectory,'settings','rocketPlantSettings.m'));
 Rocket.UseCdLookup=1; % exercise the table/absolute-Cd API independently of analysis mode
 run(fullfile(navigationDirectory,'settings','weatherSettings.m'));
+% Exact wind and load oracles: the default light Dryden turbulence (ENV-13,
+% on since 2026-12-11) is tested in checkRocketDispersionOptions.
+Weather.TurbulenceW20=0;
+Weather=rocketWeatherTurbulence(Weather);
 end
 
 function x=freeState(R)

@@ -130,7 +130,9 @@ end
 
 function metrics=checkInitialization(file,navigationDirectory,Rocket,Weather,Forecast)
 [~,name]=fileparts(file.name);
-direct=rocketWeatherLoadSnapshot(Rocket,Weather,Forecast,name);
+% rocketPlantMain then builds the Dryden field on the loaded wind (ENV-13;
+% light turbulence by default since 2026-12-11).
+direct=rocketWeatherTurbulence(rocketWeatherLoadSnapshot(Rocket,Weather,Forecast,name));
 [Weather2,info]=initialize(navigationDirectory,name);
 assert(isequaln(direct,Weather2) && strcmp(info.SnapshotName,name) && ...
     strcmp(info.Source,'Open-Meteo snapshot'), ...

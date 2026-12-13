@@ -5,15 +5,15 @@ function report = checkRocketDispersionOptions(outputDirectory)
 % report there. It initializes the default (IREC) variables once with
 % rocketPlantMain in this function's workspace; no model is opened or saved.
 % Checks:
-%   turbulenceOff        W20 = 0 gives the placeholder and the exact previous wind
+%   turbulenceOff        light by default; W20 = 0 gives the placeholder and the exact previous wind
 %   turbulenceFormulas   scale lengths and intensities against MIL-F-8785C (MathWorks)
 %   turbulenceStatistics a long field: sigma and the correlation at one scale length
 %   turbulenceSeedAxes   same seed reproduces, another differs; u follows the mean wind
 %   turbulenceLookup     direct-index lookup equals linear interpolation; wind sums
-%   monteCarloDrawsLast  enabling both options changes no earlier draw
-%   misalignmentGeometry tilt angle and lateral offset as drawn; mode-1 guard
+%   monteCarloDrawsLast  both options on by default; enabling them changes no earlier draw
+%   misalignmentGeometry tilt angle and lateral offset as drawn; mode-1 guard and skip
 %   magneticAnomaly      drawn last, per-axis sigma, reaches Environment.IGRF; zero = off
-%   sensorThermal        off by default; on: offset and coefficients drawn last, routed to Sensor
+%   sensorThermal        on by default; offset and coefficients drawn last, routed to Sensor
 if nargin<1, outputDirectory=''; end
 navigationDirectory=fileparts(fileparts(mfilename('fullpath')));
 previousPath=path;
@@ -67,9 +67,15 @@ W=rocketWeatherTurbulence(W);
 end
 
 function metrics=checkOff(nominal)
+% Light turbulence is on by default since 2026-12-11; W20 = 0 must still
+% give the placeholder and exactly the wind before ENV-13.
 W=nominal.Weather;
-assert(W.TurbulenceW20==0 && isequal(W.TurbulenceNED,zeros(2,3)), ...
-    'DispersionCheck:Off','The default weather must carry W20 = 0 and the 2x3 placeholder.');
+assert(abs(W.TurbulenceW20-15*1852/3600)<1e-12 && ...
+    size(W.TurbulenceNED,1)==numel(0:W.TurbulenceStepM:W.TurbulenceTopAGL), ...
+    'DispersionCheck:Default','The default weather must carry light turbulence (W20 = 15 kt) and its field.');
+W=withTurbulence(W,0,W.TurbulenceSeed);
+assert(isequal(W.TurbulenceNED,zeros(2,3)), ...
+    'DispersionCheck:Off','W20 = 0 must give the 2x3 placeholder.');
 bare=rmfield(W,{'TurbulenceW20','TurbulenceSeed','TurbulenceStepM','TurbulenceTopAGL','TurbulenceNED'});
 heights=(-10:7.3:5000).';
 gust=[0.3;-0.2;0.05];
@@ -175,13 +181,23 @@ metrics=struct('HeightsChecked',numel(heights),'LookupErrorMps',worst,'WindSumEr
 end
 
 function metrics=checkDrawsLast(nominal)
+% Both options are on by default since 2026-12-11.
+[~,sd]=rocketMonteCarloSample(nominal,rocketMonteCarloSettings(),3);
+assert(abs(sd.ThrustMisalignmentRad)>0 && isfinite(sd.TurbulenceSeed), ...
+    'DispersionCheck:DefaultsOn','The defaults must draw a misalignment and a turbulence seed.');
+% Draw order, with both off and the temperature dispersion (drawn after
+% them) off: switching them on changes no earlier draw.
 options=rocketMonteCarloSettings();
+options.Uncertainty.ThrustMisalignmentRad=0;
+options.Uncertainty.ThrustOffsetM=0;
+options.Uncertainty.SensorThermalOffsetK=0;
+nominal.Weather=withTurbulence(nominal.Weather,0,1);
 [v0,s0]=rocketMonteCarloSample(nominal,options,3);
 assert(s0.ThrustMisalignmentRad==0 && s0.ThrustOffsetM==0 && isnan(s0.TurbulenceSeed) && ...
     isequal(v0.Rocket.ThrustDirection,nominal.Rocket.ThrustDirection) && ...
     isequal(v0.Rocket.ThrustOffset(1:2),nominal.Rocket.ThrustOffset(1:2)) && ...
     isequal(v0.Weather.TurbulenceNED,zeros(2,3)), ...
-    'DispersionCheck:DefaultsOff','With the defaults no misalignment or turbulence may be applied.');
+    'DispersionCheck:Off','With both off no misalignment or turbulence may be applied.');
 options.Uncertainty.ThrustMisalignmentRad=deg2rad(0.1);
 options.Uncertainty.ThrustOffsetM=1e-3;
 on=nominal; on.Weather=withTurbulence(on.Weather,15*0.514444,1);
@@ -202,6 +218,9 @@ metrics=struct('Draw3Seed',s1.TurbulenceSeed,'Draw4Seed',s2.TurbulenceSeed, ...
 end
 
 function metrics=checkGeometry(nominal)
+straight=rocketMonteCarloSettings();
+straight.Uncertainty.ThrustMisalignmentRad=0;
+straight.Uncertainty.ThrustOffsetM=0;
 options=rocketMonteCarloSettings();
 options.Uncertainty.ThrustMisalignmentRad=deg2rad(0.25);
 options.Uncertainty.ThrustOffsetM=2e-3;
@@ -212,20 +231,40 @@ for run=1:20
     d=v.Rocket.ThrustDirection;
     angles(run)=atan2(norm(cross(d,axis)),dot(d,axis));   % accurate at small angles
     angleError=max(angleError,abs(angles(run)-abs(s.ThrustMisalignmentRad)));
-    [v0,~]=rocketMonteCarloSample(nominal,rocketMonteCarloSettings(),run);
+    [v0,~]=rocketMonteCarloSample(nominal,straight,run);
     lateral=v.Rocket.ThrustOffset-v0.Rocket.ThrustOffset;
     offsetError=max(offsetError,abs(norm(lateral)-abs(s.ThrustOffsetM))+abs(dot(lateral,axis)));
 end
 assert(angleError<1e-12 && offsetError<1e-12,'DispersionCheck:Geometry', ...
     'Tilt error %.3g rad, offset error %.3g m.',angleError,offsetError);
+% A vehicle in RocketPy replay mode (MomentumModel 1) keeps its axial thrust
+% line: the sampler skips the misalignment and offset without drawing
+% (2026-12-11; before the default was switched on it refused them).
 replay=nominal; replay.Rocket.MomentumModel=1;
-threw=false;
-try
-    rocketMonteCarloSample(replay,options,1);
-catch exception
-    threw=strcmp(exception.identifier,'RocketMC:MisalignmentMode');
-end
-assert(threw,'DispersionCheck:ModeGuard','Misalignment with MomentumModel 1 must stop with RocketMC:MisalignmentMode.');
+[vr,sr]=rocketMonteCarloSample(replay,options,1);
+[vs,ss]=rocketMonteCarloSample(replay,straight,1);
+assert(sr.ThrustMisalignmentRad==0 && sr.ThrustOffsetM==0 && isequaln(sr,ss) && ...
+    isequaln(vr.Rocket,vs.Rocket),'DispersionCheck:ModeGuard', ...
+    'A MomentumModel 1 vehicle must keep its thrust line, with every draw unchanged.');
+% A campaign of a mode-1 vehicle (the RocketPy comparison) runs with the
+% default misalignment skipped and a warning (2026-12-11).
+plan=rocketMonteCarloSettings();
+plan.NominalVariables=replay; plan.RunSimulations=false; plan.MakePlots=false;
+plan.OutputDirectory=tempname;
+planCleanup=onCleanup(@() rmdir(plan.OutputDirectory,'s')); %#ok<NASGU>
+previousWarning=warning('off','RocketMC:MisalignmentSkipped');
+warningCleanup=onCleanup(@() warning(previousWarning)); %#ok<NASGU>
+lastwarn('');
+[~,planned]=runRocketMonteCarlo(2,plan);
+[~,warningId]=lastwarn;
+saved=load(fullfile(plan.OutputDirectory,'manifest.mat'),'options');
+skipped=all(arrayfun(@(c) strlength(c.SampleError)==0 && ...
+    c.Sample.ThrustMisalignmentRad==0 && c.Sample.ThrustOffsetM==0,planned)) && ...
+    saved.options.Uncertainty.ThrustMisalignmentRad==0 && ...
+    strcmp(warningId,'RocketMC:MisalignmentSkipped');
+assert(skipped,'DispersionCheck:ModeSkip', ...
+    'A MomentumModel 1 campaign must skip the default misalignment with RocketMC:MisalignmentSkipped (last warning: %s).', ...
+    warningId);
 metrics=struct('TiltErrorRad',angleError,'OffsetErrorM',offsetError, ...
     'MeanTiltDeg',rad2deg(mean(angles)),'MaxTiltDeg',rad2deg(max(angles)));
 end
@@ -237,6 +276,9 @@ function metrics=checkMagneticAnomaly(nominal)
 assert(isequal(nominal.Environment.IGRF.AnomalyNED,zeros(3,1)), ...
     'DispersionCheck:AnomalyNominal','The nominal flight must have no field anomaly.');
 on=rocketMonteCarloSettings();
+% The temperature dispersion (on by default since 2026-12-11) is drawn after
+% the anomaly, so it is held off here to test the anomaly's draw order.
+on.Uncertainty.SensorThermalOffsetK=0;
 sigma=on.Uncertainty.MagneticAnomalyNT(:);
 assert(isequal(sigma,[137;89;141]),'DispersionCheck:AnomalySigma', ...
     'Default sigma must be the WMM2025 error model X/Y/Z [137 89 141] nT.');
@@ -266,16 +308,19 @@ metrics=struct('SigmaNT',sigma','SpreadNT',spread','MeanNT',center','Runs',runs)
 end
 
 function metrics=checkSensorThermal(nominal)
-% Review item SEN-21: the temperature model is off by default. With
-% u.SensorThermalOffsetK > 0 every draw switches it on, draws the offset
+% Review item SEN-21: the temperature model is on by default since
+% 2026-12-11 (20 K offset, 5 K warm-up, -1 K/km; Monte Carlo sigma 10 K).
+% With u.SensorThermalOffsetK > 0 every draw switches it on, draws the offset
 % around the nominal one and every coefficient as a zero-mean normal with its
 % nominal magnitude, after every other draw.
-assert(nominal.Sensor.Thermal.Enabled==0,'DispersionCheck:ThermalNominal', ...
-    'The nominal flight must have the temperature model off.');
-off=rocketMonteCarloSettings();
-assert(off.Uncertainty.SensorThermalOffsetK==0,'DispersionCheck:ThermalDefault', ...
-    'The temperature dispersion must be off by default.');
-on=off; on.Uncertainty.SensorThermalOffsetK=10;
+T=nominal.Sensor.Thermal;
+assert(isequal([T.Enabled T.OffsetK T.WarmupK T.FlightKPerKm],[1 20 5 -1]), ...
+    'DispersionCheck:ThermalNominal', ...
+    'The nominal flight must have the temperature model on (20 K, 5 K warm-up, -1 K/km).');
+on=rocketMonteCarloSettings();
+assert(on.Uncertainty.SensorThermalOffsetK==10,'DispersionCheck:ThermalDefault', ...
+    'The temperature dispersion must be 10 K by default.');
+off=on; off.Uncertainty.SensorThermalOffsetK=0;
 runs=120; offsets=zeros(1,runs); gyroScale=zeros(3,runs); accBias=zeros(3,runs); baro=zeros(1,runs);
 newFields={'SensorThermalOffsetK','SensorThermal'};
 for run=1:runs
@@ -292,7 +337,7 @@ for run=1:runs
         restored=v1.Sensor; restored.Thermal=v0.Sensor.Thermal;
         for name={'Gyro','Acc','Baro'}, restored.(name{1}).Thermal=v0.Sensor.(name{1}).Thermal; end
         assert(isnan(s0.SensorThermalOffsetK) && isequal(s0.SensorThermal,struct()) && ...
-            v0.Sensor.Thermal.Enabled==0 && ...
+            isequaln(v0.Sensor.Thermal,nominal.Sensor.Thermal) && ...
             isequaln(rmfield(s0,newFields),rmfield(s1,newFields)) && isequaln(restored,v0.Sensor) && ...
             isequaln(v0.Rocket,v1.Rocket) && isequaln(v0.Weather,v1.Weather) && ...
             isequaln(v0.Environment,v1.Environment), ...

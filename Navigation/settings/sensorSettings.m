@@ -100,8 +100,9 @@ else
 end
 
 %% Sensor temperature (review item SEN-21)
-% Optional temperature-dependent errors of the gyroscope, accelerometer and
-% barometer, off by default (Enabled = 0 keeps every flight unchanged). The
+% Temperature-dependent errors of the gyroscope, accelerometer and barometer,
+% on by default since 2026-12-11 (decision 34; Enabled = 0 restores the
+% flights before SEN-21). The
 % block Sensors/Sensor_temperature computes the die temperature minus the
 % calibration temperature,
 %   dT(t) = OffsetK + WarmupK*(1 - exp(-(t - PowerOnTime)/WarmupTauS))
@@ -115,14 +116,20 @@ end
 % of 120-600 s, and -3 to -10 K at apogee (about -0.9 to -2.9 K/km for the
 % 3.5 km IREC apogee). The 'calibrated' profile's 2 mg accelerometer bias
 % already stands for about 10 K of drift after calibration.
-Sensor.Thermal.Enabled = 0;                   % 1 = add the temperature errors
-Sensor.Thermal.OffsetK = 0;                   % [K] die minus calibration temperature at power-on
-Sensor.Thermal.WarmupK = 0;                   % [K] self-heating rise after power-on
+% Default profile (an assumption until the bay temperature is logged): the
+% IMU is calibrated in a lab at about 25 degC and flown from a sunny IREC
+% pad in June, so the die starts 20 K above the calibration temperature at
+% power-on, warms 5 K more after power-on and cools 1 K per km in flight
+% (-3.5 K at the IREC apogee). Monte Carlo spreads the offset by
+% u.SensorThermalOffsetK and draws the coefficient signs.
+Sensor.Thermal.Enabled = 1;                   % 1 = add the temperature errors, 0 = off
+Sensor.Thermal.OffsetK = 10;                  % [K] die minus calibration temperature at power-on
+Sensor.Thermal.WarmupK = 5;                   % [K] self-heating rise after power-on
 Sensor.Thermal.WarmupTauS = 300;              % [s] self-heating time constant
 Sensor.Thermal.PowerOnBeforeIgnitionS = 600;  % [s] avionics power-on before ignition
 % Model time of power-on; rocketPlantMain.m sets it from Rocket.IgnitionTime.
 Sensor.Thermal.PowerOnTime = -Sensor.Thermal.PowerOnBeforeIgnitionS;   % [s]
-Sensor.Thermal.FlightKPerKm = 0;              % [K/km] die change per km above the site (cooling < 0)
+Sensor.Thermal.FlightKPerKm = -1;             % [K/km] die change per km above the site (cooling < 0)
 Sensor.Thermal.CalibrationTempC = 25;         % [degC] calibration temperature; the die is at this + dT
 % Per-axis signs of the temperature coefficients (the data sheet gives
 % typical magnitudes, no signs); Monte Carlo draws them (u.SensorThermalOffsetK).

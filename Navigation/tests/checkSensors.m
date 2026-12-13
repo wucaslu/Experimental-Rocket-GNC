@@ -49,6 +49,11 @@ Simulink.fileGenControl('set','CacheFolder',workFolder, ...
 evalin('base',sprintf('run(''%s'');', ...
     strrep(fullfile(navigationDirectory,'rocketPlantMain.m'),'''','''''')));
 S0 = evalin('base','Sensor');
+% The temperature model (SEN-21) is on by default since 2026-12-11. The
+% groups below test each error term alone, so it is switched off here;
+% group T checks the default and tests the model on and off.
+thermalDefault = S0.Thermal;
+S0.Thermal.Enabled = 0;
 G0 = evalin('base','GNSSConfig');
 LLA0 = evalin('base','LLA0');
 pinkNumerator = evalin('base','pinkFilterNumerator');
@@ -449,13 +454,16 @@ add('F14','Nominal scenario: dynamics bit never set at 5 g',nnz(bitand(nominalRe
     '== 0',~any(bitand(nominalReason,4)>0),'SensorScenario nominal');
 
 %% Sensor temperature (SEN-21): die-temperature law and error terms (3 x 8 s)
-% Off by default, so every new term is exactly 0. On: dT(t) = offset +
+% On by default (T1); with Enabled = 0 every new term is exactly 0. On: dT(t) = offset +
 % warm-up after power-on + K/km times the height above the site; each IMU
 % axis adds BiasPerK*dT + ScaleFactorPerK*dT*(OR u) (the bias also reaches
 % the truth bias outputs), the barometer PressurePerK*dT and, with
 % OmitSecondOrder, the MS5611 second-order term (data sheet Figure 3).
-add('T1','Temperature model off by default',S0.Thermal.Enabled,0,'== 0', ...
-    S0.Thermal.Enabled==0,'decision 32 option 2: default off');
+thermalOn = [thermalDefault.Enabled thermalDefault.OffsetK thermalDefault.WarmupK ...
+    thermalDefault.FlightKPerKm];
+add('T1','Temperature model on by default [on, offset K, warm-up K, K/km]',thermalOn, ...
+    [1 20 5 -1],'==',isequal(thermalOn,[1 20 5 -1]), ...
+    'decision 34 (2026-12-11): on by default');
 gyroCoefficients = [rad2deg(max(abs(S0.Gyro.Thermal.BiasPerK))) 100*max(abs(S0.Gyro.Thermal.ScaleFactorPerK))];
 add('T2','Gyro temperature coefficients [deg/s/K, %/K]',gyroCoefficients,[0.015 0.03],'rel 1e-12', ...
     all(abs(gyroCoefficients./[0.015 0.03]-1)<1e-12),'BMI088 rev 1.9 Table 5 (TCO, TCS)');

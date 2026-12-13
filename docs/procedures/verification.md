@@ -23,6 +23,7 @@ The two classes above use MATLAB's unit test framework. Other checks return repo
 | `checkRocketAirbrake*`, `checkAirbrakeLQR`, `checkAirbrakeMPCState`, `checkRocketCd*` | Control laws, actuator and drag lookup | seconds to minutes |
 | `checkAirbrakeCurvesExport` | Mode 5 C++ export: tables and CRC read back from the generated header, float32 rounding, compiles and runs the C++ self-test in `cpp/` with g++ (INFO without g++) | about 30 s |
 | `checkRocketPy*`, `checkMandiocaMotorData`, `checkIrecConfiguration` | Comparison with RocketPy 1.13.0 and the supplied vehicle data | varies |
+| `checkDocumentedPresets` | Documented presets and defaults (README, guides, vehicle READMEs, agent guides) against the settings their initialization produces; each claim also requires its passage, so a change to the guide or to the setting fails until the other follows (INT-10). No flight is simulated | about 30 s |
 
 The checks load the model but never save it, and they restore the path, the
 current folder and the base workspace on exit. Rows marked INFO are reported

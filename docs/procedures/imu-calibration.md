@@ -505,7 +505,7 @@ A failed check stops the use of the calibration for flight until it is understoo
 
 ![Acceptance checks of the simulated session as value over limit with expanded-uncertainty bars, coloured and labelled PASS, FLAG or FAIL](../figures/imu-cal-decision.png)
 
-*Figure 8. The section 10 checks of the simulated session under the guarded rule, each value divided by its limit, with bars of ± U. The `stressed` profile places every error at its datasheet limit, so most checks are FLAG (inconclusive). The gyro scale factor, 1.036 ± 0.030 % against 1 %, is a FAIL because even value − U is beyond the limit.*
+*Figure 8. The section 10 checks of the simulated session under the guarded rule, each value divided by its limit, with bars of ± U. The `stressed` profile places most errors at their datasheet limits (section 4.4; the gyro bias is at a tenth of it), so most checks are FLAG (inconclusive). The gyro scale factor, 1.036 ± 0.030 % against 1 %, is a FAIL because even value − U is beyond the limit.*
 
 ---
 
@@ -517,7 +517,7 @@ A failed check stops the use of the calibration for flight until it is understoo
    - `'file'` with `NavCalibrationFile`: a `.mat` holding `cal` and `report` as saved by `runImuCalibration`, with `calMag` (T10) when the log had magnetometer data, and optionally `bodyRotation` (T8). `imuNavigationCalibration` builds the block parameters and copies the uncertainties.
    - `'simulated'`: `imuSimulatedBenchCalibration` calibrates the simulated sensors themselves (T2/T3/T4 with `runImuCalibration`, then T10), about 10 s; Monte Carlo recalibrates every dispersed sensor set.
    - `'none'` (default): no correction, the raw outputs reach the MEKF.
-   With a correction on, `rocketPlantMain.m` takes the MEKF error budget (accelerometer and gyro error coefficients, accelerometer-bias prior) from the calibration's standard uncertainties, and switches off the MEKF's own g-sensitivity compensation.
+   With a correction on, `rocketPlantMain.m` takes the MEKF error budget (accelerometer and gyro error coefficients, accelerometer-bias prior) from the calibration's standard uncertainties when they are known, each floored at its `calibrated` profile value; uses `MEKF.sigma_g_calibrated` for the gyro process noise; and switches off the MEKF's own g-sensitivity compensation when the correction already removes it (NAV-30).
 3. **Simulation, `calibrated` SensorErrorProfile:** set each `Error.*` magnitude to the **standard uncertainty (k = 1)** of the residual: Type A from `imuCalibrationDecompose(K, CovarianceK).Std`, combined with the Type B and T7 terms. Keep the profile's fixed sign pattern. `rocketMonteCarloSample` then draws each term as N(0, profile value × `SensorSystematicRelative`), which is the correct dispersion for a calibrated sensor. For the bias, use the T7 turn-on repeatability plus the thermal term, not the bench Type A value.
 4. **Noise and filter:** `Noise.White.PSD = √2·N`, `Noise.Brown.Sigma = K` (T1). `MEKF.sigma_bg` and `MEKF.sigma_ba` change with the Brown terms, and the P0 bias priors (`rocketPlantMain.m`) follow T7 (NAV-21).
 

@@ -1,6 +1,6 @@
 # RocketPy Calisto / Cesaroni M1670 example parameters
 
-The selected default vehicle is extracted from the user-provided
+The Calisto preset (`RocketParameterSet='calisto'`) is extracted from the user-provided
 `getting_started.ipynb`. Its initial configuration cells define Calisto and
 the Cesaroni Pro75M1670 solid motor. Later notebook design sweeps do not
 replace these defaults. Notebook cells are read as parameter data; their
@@ -20,7 +20,11 @@ atmosphere to standard dry ISA with zero wind. `air_brakes_cd.csv` contains
 the versioned RocketPy 1.13.0 deployment/Mach **incremental** Cd data; its
 source, hash and MIT license provenance are in `air_brakes_cd.provenance.json`.
 `weather_airbrakes_standard.csv` and its JSON replay the native atmosphere.
-The default controller mode 1 keeps Navigation feedback and IMU burnout
+By default the scenario flies the Canario total-Cd table
+(`RocketCdLookupSource='canario'`); `RocketCdLookupSource='scenario'` selects
+`air_brakes_cd.csv`. The default controller is mode 5, the reference-curve law
+(decision 22), at 10 Hz with the 0.2 /s actuator rate of `airbrakeMPCSettings.m`.
+Mode 1 keeps Navigation feedback and IMU burnout
 inference while using the intended RocketPy deployment logic: continuous
 10 Hz position commands, at most 0.02 change per scheduled update at or above
 1500 m AGL, and a direct zero reset on a scheduled update below that height.
@@ -35,8 +39,10 @@ constrained mode-2 comparison (`rocketpy-airbrakes-v1`) were written to
 in the repository (review item ENV-03). The RocketPy airbrake drag oracle
 that `checkRocketAirbrakesCd` compares against is tracked, with its
 generator, in [tests/references](../../../tests/references/README.md).
-Set `RocketScenario='notebook'` and `RocketWeatherSource='rocketpy-notebook'`
-before initialization to restore the earlier notebook configuration below.
+Set `RocketScenario='notebook'`, `RocketWeatherSource='rocketpy-notebook'` and
+`RocketCdLookupSource='scenario'` before initialization to restore the earlier
+notebook configuration below. Without the third selector the Calisto default
+Canario table replaces the notebook's Mach–Cd curves.
 
 ## Rocket and motor values
 
@@ -104,8 +110,8 @@ values reproduce the notebook's zero-Mach static margins of approximately
 
 ## Current analysis mode
 
-For the earlier notebook open-loop analysis (`RocketScenario='notebook'`),
-`Airbrake.Enabled=0` and `Rocket.UseCdLookup=0`. Commands and actual deployment
+For the earlier notebook open-loop analysis (`RocketScenario='notebook'` with
+`RocketCdLookupSource='scenario'`), `Airbrake.Enabled=0` and `Rocket.UseCdLookup=0`. Commands and actual deployment
 remain zero. The dynamics use the notebook's powered/coast **Mach–Cd curves**
 directly, with Mach evaluated from local air-relative speed and atmospheric
 sound speed at each integration stage. Curves cover Mach 0.01–2; the first Cd
@@ -119,8 +125,9 @@ not calibrated airbrake data and is not the applied drag source in this
 open-loop analysis.
 
 Notebook recovery values are imported: drogue/main CdS of 1/10 m², both
-trigger lags 1.5 s, and main trigger altitude 800 m AGL. The local plant retains
-its additive canopies, finite inflation and existing attachment assumptions.
+trigger lags 1.5 s, and main trigger altitude 800 m AGL. The main replaces the
+drogue (`Rocket.MainReplacesDrogue = 1`, since 2026-12-10); the local plant
+retains its finite inflation and existing attachment assumptions.
 The notebook does not specify IMU position, actuator dynamics, or complete
 body length. Those existing assumptions and sensor/filter settings are retained.
 

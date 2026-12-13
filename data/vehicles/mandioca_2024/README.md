@@ -22,7 +22,7 @@ RocketParameterSet = 'irec';
 RocketScenario = 'irec-baseline';
 RocketCdLookupSource = 'irec-nominal';
 RocketWeatherSource = 'rocketpy-airbrakes';
-run(fullfile('Navigation','rocketPlantMain.m'));
+run(fullfile('scripts','initialization','rocketPlantMain.m'));
 ```
 
 These optional overrides are cleared to avoid carrying another motor's
@@ -114,9 +114,10 @@ existing canopy inflation and attachment assumptions remain. This is a
 documented recovery-model difference, not an exact RocketPy flight replay.
 The main replaces the drogue, as on the vehicle and in RocketPy
 (`Rocket.MainReplacesDrogue = 1` since 2026-12-10): the drogue's drag fades
-out while the main inflates. Ground contact resets the velocity by default;
-`Rocket.GroundImpactDecel` > 0 replaces the reset with a constant
-deceleration that the IMU sees (review item ENV-17).
+out while the main inflates. Ground contact decelerates the rocket at a
+constant 10 g by default (`Rocket.GroundImpactDecel`, since 2026-12-11,
+decision 34), which the IMU sees; `Rocket.GroundImpactDecel = 0` restores the
+earlier velocity reset (review item ENV-17).
 
 No new launch conditions were supplied. The analysis retains standard
 atmosphere at 1400 m MSL, latitude 32.990254°, longitude -106.974998°, heading
@@ -138,8 +139,9 @@ re-preparation. The full coupled baseline flight below was run with the
 default initialization; its runner (`runIrecValidation`), reports and input
 plots were never committed (review item ENV-03).
 
-With momentum mode 0 (the default since 2026-12-02) the coupled baseline
-reaches **3488.425845 m AGL** at 26.36 s after ignition, Mach **0.937753**,
+With momentum mode 0 (the default since 2026-12-02) the coupled baseline,
+measured on 2026-12-10 before the realism defaults of 2026-12-11 (decision 34:
+light Dryden turbulence, sensor temperature errors, touchdown crush), reaches **3488.425845 m AGL** at 26.36 s after ignition, Mach **0.937753**,
 and lands **220.96 s after ignition** (656.2 m North, 6.4 m West), with zero
 execution warnings and no airbrake commands. Until 2026-12-10 the two canopies
 added their drag and the flight landed 225.04 s after ignition. The archived

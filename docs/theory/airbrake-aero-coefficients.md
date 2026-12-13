@@ -29,7 +29,7 @@ This is a 1-D vertical-coast calculation in the onboard model's physics: dry ISA
 | 1.0 /s | 0.38 | 0.0087 m² | −36 m / +38 m / +118 m |
 | 0.2 /s (current setting) | 0.61 | 0.0141 m² | −33 m / +35 m / +113 m |
 
-For comparison: the Canario table in the repo has ΔCd = 0.457 at full open, the same at every Mach. The RocketPy Calisto example, which is illustrative and not measured, has 0.80–0.93.
+For comparison: the Canario table in the repo has ΔCd = 0.456–0.457 at full open up to Mach 0.90, rising to 0.587 at Mach 1.0. The RocketPy Calisto example, which is illustrative and not measured, has 0.80–0.93.
 
 What follows from this:
 

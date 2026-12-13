@@ -7,8 +7,9 @@ run(fullfile(rocketNavigationDir,'config','navigation','navCalibrationSettings.m
 % Default analysis is the supplied IREC/Mandioca vehicle with its RASAero Cd
 % and retracted airbrakes. RocketParameterSet='calisto' restores the previous
 % published airbrake example and Canario table. Set RocketCdLookupSource='scenario'
-% for the previous drag calibration. RocketScenario='notebook' and
-% RocketWeatherSource='rocketpy-notebook' restore the GFS comparison case.
+% for the previous drag calibration. RocketScenario='notebook',
+% RocketWeatherSource='rocketpy-notebook' and RocketCdLookupSource='scenario'
+% restore the GFS comparison case (Mach-Cd curves, no table).
 if ~exist('RocketParameterSet','var'),RocketParameterSet='irec';end
 if ~exist('RocketScenario','var')
     if strcmp(RocketParameterSet,'irec'),RocketScenario='irec-baseline';

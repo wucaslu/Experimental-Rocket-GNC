@@ -83,6 +83,23 @@ function rocketPlantValidateConfig(Rocket)
             'RocketPlant:InvalidActuatorRate', ...
             'AirbrakeMaxLevelRate must be a nonnegative scalar [1/s]; 0 uses Control''s Airbrake.MaxLevelRate.');
     end
+    % Servo dynamics (ACT-06). The Actuator block also requires the delay to
+    % be a whole number of Airbrake.Ts samples, at most 50 (1 s at 50 Hz).
+    servoLimits = {'AirbrakeServoDelay',1,'[s]'; 'AirbrakeServoResolution',0.5,'[-]'; ...
+        'AirbrakeServoTimeConstant',1,'[s]'; 'AirbrakeBacklash',0.5,'[-]'};
+    for k = 1:size(servoLimits,1)
+        name = servoLimits{k,1};
+        if isfield(Rocket,name)
+            assert(isscalar(Rocket.(name)) && Rocket.(name)>=0 && Rocket.(name)<=servoLimits{k,2}, ...
+                'RocketPlant:InvalidActuatorDynamics', ...
+                '%s must be a scalar from 0 (off) to %g %s.',name,servoLimits{k,2},servoLimits{k,3});
+        end
+    end
+    if isfield(Rocket,'AirbrakeServoResolution') && Rocket.AirbrakeServoResolution>0
+        steps = 1/Rocket.AirbrakeServoResolution;
+        assert(abs(steps-round(steps))<=1e-9*steps,'RocketPlant:InvalidActuatorDynamics', ...
+            'AirbrakeServoResolution must divide 1, so that full open is a servo step.');
+    end
     assert(Rocket.BodyRadius>0 && ...
         abs(Rocket.ReferenceArea-pi*Rocket.BodyRadius^2)<1e-12);
     assert(Rocket.NoseLength>=0 && Rocket.NoseBaseRadius>=0 && ...

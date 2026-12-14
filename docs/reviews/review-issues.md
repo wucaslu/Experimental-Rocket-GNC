@@ -138,12 +138,12 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | CTL-12 | Medium | Enhancement | Safety interlocks: Mach 1, dynamic-pressure limit, retract before drogue or when Navigation is invalid | Control |
 | CTL-13 | Low | Enhancement | Use the Navigation covariance in guidance aggressiveness | Control / Navigation |
 | CTL-14 | Low | Enhancement | Code-generation equivalence (float32 vs MATLAB) for all modes | Control |
-| ACT-01 | Medium | Gap | Ideal actuator identical to Control's own model: no lag, backlash, load-dependent rate or quantization; robustness to mismatch untested | Actuator / Control |
+| ACT-01 | Medium | Gap | Ideal actuator identical to Control's own model: no lag, backlash, load-dependent rate or quantization; robustness to mismatch untested — **partly addressed 2026-12-14 (ACT-05, ACT-06)**: the servo's slew rate, delay, resolution, lag and backlash are now plant settings apart from Control's assumptions (off by default); load-dependent speed (ACT-07) and the mismatch campaign (ACT-11) open | Actuator / Control |
 | ACT-02 | Medium | Gap | No failure modes (stuck, slow, partial, power loss); a non-finite command stops the simulation instead of a fail-safe | Actuator |
 | ACT-03 | Low | Behaviour | Mode 1 applies 0.02 steps and the below-1500 m reset instantaneously (RocketPy semantics, not physical) | Actuator |
-| ACT-04 | Low | Doc | Block comment says only modes 0/2 are rate-limited; modes 3/4 are too | Actuator |
+| ACT-04 | Low | Doc | Block comment says only modes 0/2 are rate-limited; modes 3/4 are too — **fixed 2026-12-14 with ACT-05**: the block header says every mode except 1 slews (kept in the ACT-06 code) | Actuator |
 | ACT-05 | High | Enhancement | Separate truth-actuator settings from Control's assumptions (mismatch currently blocked by an assertion) — **fixed 2026-12-14 (your request)**: the Actuator block slews at the physical servo rate `Rocket.AirbrakeMaxLevelRate` (0 = Control's `Airbrake.MaxLevelRate`, the default; flights bit-identical); Control keeps its own assumption; a servo at half Control's rate flies in modes 5 and 4 without the assertion (`checkAirbrakeActuator`, 8 PASS) | Actuator / Control |
-| ACT-06 | Medium | Enhancement | Servo dynamics: lag/bandwidth, transport delay, resolution, backlash | Actuator |
+| ACT-06 | Medium | Enhancement | Servo dynamics: lag/bandwidth, transport delay, resolution, backlash — **built 2026-12-14 (your request)**: transport delay, target resolution, first-order lag inside the slew limit and linkage backlash (servo end points trimmed so the flaps reach their stops) as `Rocket.Airbrake*` settings, all 0 by default (flights bit-identical); `checkAirbrakeActuator` 17 PASS; Calisto: at a reachable target every combination within ACT-11's ranges moves the apogee by at most 0.08 m (modes 5 and 4), but with the brake saturated the apogee rises about 84 m per second of dead time (+1.7 m for a 20 ms delay, +8.4 m for 0.02 backlash); off by default until bench step tests of the flight servo (your decision 39) | Actuator |
 | ACT-07 | Medium | Enhancement | Aerodynamic hinge-moment load: torque-speed slowdown and stall | Actuator / Enviroment |
 | ACT-08 | Medium | Enhancement | Position sensor model and use of measured position in Control — **sensor additions survey 2026-12-09**: adds nothing in simulation until the truth actuator can differ from Control's proxy (ACT-05, then ACT-06) | Actuator / Control |
 | ACT-09 | Medium | Enhancement | Failure injection (stuck, slow, runaway, brownout, asymmetric flap) and fail-safe policy | Actuator / Enviroment / Control |
@@ -2064,7 +2064,7 @@ Evidence comes from isolated checks of the model's embedded Control code (`ctl_i
 
 The Actuator is one MATLAB Function (`Actuator/Airbrake_deployment`) with a Unit Delay (`Actuator_deployment_state`, X0 = `AirbrakeInitialState(1)` = 0, retracted), at `Airbrake.Ts` = 0.02 s.
 - Mode 1: position = clamp(command, 0, 1).
-- All other modes: position moves toward the command at `MaxLevelRate` (0.2 /s for IREC and the Calisto airbrake scenario, i.e. 0.004 per tick), clamped to [0, 1]. *Since 2026-12-14 (ACT-05):* at the physical servo rate `Rocket.AirbrakeMaxLevelRate`, which is Control's `Airbrake.MaxLevelRate` when 0 (the default).
+- All other modes: position moves toward the command at `MaxLevelRate` (0.2 /s for IREC and the Calisto airbrake scenario, i.e. 0.004 per tick), clamped to [0, 1]. *Since 2026-12-14 (ACT-05):* at the physical servo rate `Rocket.AirbrakeMaxLevelRate`, which is Control's `Airbrake.MaxLevelRate` when 0 (the default). *Since 2026-12-14 (ACT-06):* optionally behind a transport delay, a target resolution, a first-order lag and a linkage backlash (`Rocket.AirbrakeServoDelay`, `AirbrakeServoResolution`, `AirbrakeServoTimeConstant`, `AirbrakeBacklash`, all 0 by default).
 
 Evidence comes from `act_checks.m` (isolated block code plus the closed-loop logs from the Control review): 14 PASS.
 - 0→1 takes exactly 5 s.
@@ -2081,6 +2081,7 @@ Evidence comes from `act_checks.m` (isolated block code plus the closed-loop log
 - **Proposed action:** give the truth actuator its own parameters (rate, first-order lag, backlash, load-dependent rate), separate from Control's assumptions; run mismatch cases (e.g. ±30% rate, 50 ms lag).
 - **Verify:** apogee error and MPC status with mismatched actuators.
 - **Review summary (2026-12-13), proposed addition:** Compare actuator behavior against independent hardware measurements and document residual errors and validity limits.
+- **Status (2026-12-14): partly addressed.** ACT-05 gave the truth servo its own slew rate and ACT-06 its delay, resolution, first-order lag and backlash, all plant settings in `Rocket` apart from Control's assumptions (off by default, flights bit-identical). First mismatch numbers are in ACT-06 (a reachable target absorbs them; a saturated brake does not). Open: load-dependent speed (ACT-07), the dispersed mismatch campaign (ACT-11), the comparison with hardware (VAL-02 row `ACTUATOR`).
 
 ### ACT-02 (Medium): no failure behaviour
 
@@ -2095,6 +2096,7 @@ Evidence comes from `act_checks.m` (isolated block code plus the closed-loop log
 ### ACT-04 (Low): comment mismatch
 
 - **What:** the block header says only "retained modes 0/2" use the slew; modes 3 and 4 also take that branch.
+- **Status: fixed 2026-12-14 with ACT-05.** The ACT-05 header says "The other modes slew at the physical rate"; the ACT-06 header lists what the command meets "in the other modes" and that mode 1 applies it directly.
 
 ### ACT-05 to ACT-13: actuator modeling enhancements
 
@@ -2116,6 +2118,35 @@ Added 2026-11-30 at your request. These are enhancements, not defects. Suggested
 - **ACT-06 (Medium): servo dynamics.**
   - *What:* speed limit plus first- or second-order response (bandwidth, damping) identified from bench step tests; command transport delay (servo PWM refresh ≈ 50 Hz plus bus latency); position resolution (PWM or encoder steps); linkage backlash/deadband.
   - *Verify:* step and ramp responses vs bench data; closed-loop apogee sensitivity.
+  - *Status: built 2026-12-14 (your request); off by default until bench step tests of the flight servo (your decision 39, 2026-12-14).*
+    - *Model.* In every mode but 1 the command meets, in order: (1) `Rocket.AirbrakeServoDelay` [s], a transport delay of a whole number of `Airbrake.Ts` samples, at most 50 (block assertion `Airbrake:InvalidServoDelay`), the servo holding its initial position until the first delayed command; (2) `AirbrakeServoResolution` [-], the target rounded to this step, which must divide 1; (3) the slew limit (`AirbrakeMaxLevelRate`, ACT-05) with `AirbrakeServoTimeConstant` [s]: the servo moves at min(rate, |error|/τ), a position loop with a saturated speed, exact in each regime over a sample (factor 1 − e^(−Ts/τ)), not in the sample that crosses between them; (4) `AirbrakeBacklash` [-], the total play b, a play operator between servo and flaps. The servo end points are trimmed b/2 beyond each flap stop (servo target = level·(1 + b) − b/2, servo within [−b/2, 1 + b/2], flaps within [0, 1]), so the flaps still close and open fully; the servo starts at the trimmed position of the initial level, so for a retracted brake the play is taken up on the closing side and the first opening crosses the whole play. All four are 0 by default, which leaves the pure slew limit. Mode 1 bypasses them (ACT-13). Not modeled: a second-order response (overshoot; needs a bench step that shows it), the speed under load (ACT-07), a play preloaded to one side by the air load, and the level → servo angle → flap angle mapping (ACT-10).
+    - *Trimmed end points (second version the same day).* The first version clamped the servo to [0, 1], so with play the flaps stopped b/2 short of full open and b/2 short of closed; an independent review (gnc-physics-reviewer) pointed out that the end points are trimmed at integration so the flaps sit on their stops. On the saturated Calisto flight below, b = 0.02 then gave +5.8 m, part of it from the lost travel; with the trimmed end points it gives +8.4 m, all of it from the time the servo needs to cross the play.
+    - *Code.* `config/vehicles/rocketPlantSettings.m` (the four settings), `rocketPlantValidateConfig` (delay and τ from 0 to 1 s, resolution and backlash from 0 to 0.5, resolution dividing 1), the Actuator block (persistent command buffer of 51 samples and servo position; the flap position still comes from the Unit Delay). Scripted edit compared with `HEAD` block by block: only the `Actuator/Airbrake_deployment` code differs (26 charts, 691 blocks, no dialog parameter). SHA-256 `64833bb7de7fd658b473ad66f45ffffa72dc71248e14c02a50f2ec980b382fcd`.
+    - *Bit-identity.* The Calisto airbrake flight (mode 5, Canario table), pad to ignition + 35 s, from a `git archive` of `4c8a5f0` and from the working tree: `RocketPlantState` and `AirbrakeControl` differ by 0 (2751 samples). IREC (airbrake disabled): `checkNavigationMonteCarlo` `stressed` R1 = 0.
+    - *Other checks* (working tree, second version): `checkDocumentedPresets` 103 of 103 (one new claim: the system overview's "all off by default" against the initialized `Rocket`), `checkIrecConfiguration`, `checkRocketDispersionOptions`, `checkNavigationMonteCarlo` `stressed` (18 PASS, R1 = 0), `checkRocketAirbrakeSimulation` and `checkRocketPlant`, all passing.
+    - *Check* `checkAirbrakeActuator` (extended: S7 to S12, ten flights, 17 PASS, 0 FAIL, 5 INFO, about 2 min after the build). S7: the logged target (`AirbrakeControl` column 10) replayed through a plain-loop servo model reproduces the flap position (column 11) exactly with the defaults. S8: the same with delay 2 samples, resolution 0.01, τ 0.05 s and backlash 0.015 in mode 5 (difference 0); the flaps stay within b/2 of the servo, never move faster than the servo rate and reach full open. S9: the first flap movement comes 5 samples after the first rise of the command, the closed form delay + floor(b/(rate·Ts)) (0 in the default flight). S10: mode 4 with the same dynamics (difference 0). S11: a delay of 1.5 samples is refused. S12: the block's persistent state starts afresh in every simulation (the dynamics flight flown again right after one stopped mid-deployment at level 0.40: difference 0). The first run of S8d required the maximum level to equal 1 exactly and failed by one rounding unit ((1 + b/2) − b/2); it now requires ≥ 1 − 1e-12.
+    - *Sensitivity (Calisto airbrake, Canario table, standard atmosphere; one nominal flight per case with the same noise seeds, so paired; run-time overrides only).* At a reachable target of 3480 m (unbraked 3701.5 m, brake fully used 3256.0 m), apogee error, mean |command − flap| from the first deployment to the end of the run and the time integral of the flap level:
+
+      | Servo | Mode 5: apogee error [m] | mean \|cmd − flap\| | ∫ level [s] | Mode 4: apogee error [m] | mean \|cmd − flap\| | ∫ level [s] |
+      |---|---|---|---|---|---|---|
+      | defaults | −0.12 | 0.126 | 9.89 | +0.01 | 0.073 | 12.85 |
+      | delay 20 ms | −0.10 | 0.128 | 9.89 | −0.04 | 0.075 | 13.36 |
+      | delay 40 ms | −0.11 | 0.130 | 9.98 | −0.03 | 0.076 | 13.72 |
+      | delay 100 ms | −0.13 | 0.133 | 9.97 | −0.03 | 0.080 | 13.19 |
+      | τ 50 ms | −0.11 | 0.126 | 9.85 | −0.03 | 0.075 | 13.47 |
+      | τ 100 ms | −0.12 | 0.127 | 9.91 | −0.06 | 0.076 | 14.01 |
+      | resolution 0.01 | −0.09 | 0.126 | 9.75 | −0.03 | 0.075 | 13.03 |
+      | backlash 0.01 | −0.12 | 0.128 | 9.92 | −0.06 | 0.078 | 13.89 |
+      | backlash 0.02 | −0.13 | 0.132 | 10.17 | −0.06 | 0.082 | 13.89 |
+      | typical: 20 ms, 0.002, 50 ms, 0.01 | −0.13 | 0.130 | 9.98 | −0.07 | 0.080 | 13.92 |
+      | pessimistic: 40 ms, 0.01, 100 ms, 0.02 | −0.14 | 0.136 | 10.34 | −0.04 | 0.087 | 14.38 |
+      | slew −30 % (0.14 /s) | −0.18 | 0.135 | 10.06 | −0.02 | 0.112 | 14.28 |
+      | pessimistic, slew −30 % | −0.20 | 0.150 | 10.80 | −0.06 | 0.122 | 15.36 |
+
+      At the default target (3000 m, out of reach: the brake opens fully at the Mach gate and stays open to apogee), mode 5, apogee change against 3255.99 m: delay 20 / 40 / 100 ms +1.69 / +3.37 / +8.38 m; τ 50 / 100 ms +0.02 / +0.05 m; resolution 0.01 0.00 m; backlash 0.01 / 0.02 +4.21 / +8.38 m; typical +5.89 m; pessimistic +11.74 m; the check's case (2 samples, 0.01, 50 ms, 0.015) +9.63 m.
+    - *Findings.* (1) With a reachable target both laws absorb the servo: every case within ACT-11's ranges (delay and τ up to 100 ms, backlash up to 2 %, slew −30 %) moves the apogee by at most 0.08 m, paid for in brake use (∫ level up to +9 % in mode 5 and +20 % in mode 4) and in tracking. The slew limit, not these terms, sets most of the gap between command and flaps. (2) With the brake saturated nothing compensates: the apogee rises about 84 m per second of dead time at the start of the deployment, whether it is a delay or the play crossed at the slew rate (b = 0.02 at 0.2 /s is 0.1 s, +8.38 m, the same as a 0.1 s delay); τ and the resolution cost less than 0.1 m. (3) Observation for Control, unchanged here: between the gate and apogee mode 5's command reverses direction 61–75 times, mode 4's 5–9 times.
+    - *Not covered:* more than one flight per case, wind and turbulence dispersion, IREC (no airbrake drag data, CTL-01), the MPC proxy's own model of the actuator, which has no delay (ACT-12), values from the team's servo (none identified yet).
+    - *Open:* bench step and ramp tests of the flight servo to identify the four values (VAL-02 row `ACTUATOR`); ACT-08 (position sensor) now has a servo that can differ from Control's proxy; ACT-11 can disperse these settings.
 - **ACT-07 (Medium): aerodynamic load, slowdown and stall.**
   - *What:* deployment happens near maximum dynamic pressure (≈25–30 kPa after the gate opens). Hinge moment ≈ q × flap area × chord × C_h(deflection, Mach). Use the servo torque-speed curve: speed ≈ no-load speed × (1 − load/stall torque), with stall when load exceeds stall torque. A servo that can't open early in coast gives a higher real apogee than simulated.
   - *Needs:* hinge-moment coefficients (CFD or wind tunnel) and the servo datasheet.
@@ -2677,6 +2708,7 @@ Your question: which other sensors could be added? A desk survey from this ledge
     - *Section 4 of the review (evidence):* its table is the 20 K baselines; superseded by section A, "Temperature offset 10 K".
 37. **Attitude under the gyro scale-factor temperature term (NAV-07, SEN-21).** Options of the 2026-12-14 re-measurement (section B3, "NAV-07 re-measurement"): (1) record only (altitude, the airbrake's input, is unaffected); (2) a temperature term in the rate-scaled gyro noise `gyro_rate_noise_k` as an `MEKF` setting (measured at run time: covariance covers every run, tail error −25 to −35 %, +0.15° mean without thermal error); (3) a roll-axis gyro scale-factor state (SEN-21 option 4), observability checked first; (4) the onboard thermal correction from test T6 (SEN-21 option 3, needs VAL-01) and/or calibration closer to the flight temperature. **On standby (your decision 2026-12-14).** The same day the temperature model was switched off by default (decision 38).
 38. **Sensor temperature model default (SEN-21, NAV-07).** Your instruction (2026-12-14): put NAV-07 on standby and disable the thermal effects. **Decided and implemented 2026-12-14**: `Sensor.Thermal.Enabled = 0` and `u.SensorThermalOffsetK = 0` by default, the model and its draw kept as settings, baselines rewritten (section A, "Sensor temperature off by default"). Revises decision 34 for the temperature effect only.
+39. **Servo dynamics defaults (ACT-06).** Built off by default (flights bit-identical). The plant realism rule of decision 34 would put realistic values on, but no flight servo has been identified or bench-tested. Options: (1) keep 0 until bench step tests of the flight servo exist; (2) on with typical values (delay 20 ms, resolution 0.002, τ 50 ms, backlash 0.01): measured +5.9 m on the saturated Calisto flight and at most 0.08 m at a reachable target; IREC is unchanged while its airbrake is disabled, the Calisto airbrake checks would take the new values. **Decided 2026-12-14 (your decision): option 1**, the four settings stay 0 until bench step tests of the flight servo exist; nothing changed in code.
 
 ## E. Evidence and reproduction
 
@@ -2895,6 +2927,14 @@ Pitfall: `rocketPlantMain.m` re-adds the repository folders on top of the path, 
 - `mc07.m`: the harness (draws and metrics of `checkNavigationMonteCarlo`, overrides, roll/tilt split, truth roll rate, draw records, 10 Hz series).
 - `run_nav07.m` (log `run_nav07.log`): batch 1, 12 attribution cases; `run_nav07b.m` (`run_nav07b.log`): batch 2, 7 cases with `gyro_rate_noise_k` overrides.
 - `res\*.mat`: one file per case (metrics `M`, names, draws, series); `ana_nav07.m` → `ana1.txt`, `ana2.txt` (R1 against the baselines, case tables, per-run draws, paired differences).
+- `ledger`: the ledger before these edits and the edit script.
+
+**ACT-06 servo dynamics (2026-12-14).** Temporary scratchpad:
+`C:\Users\wujia\AppData\Local\Temp\claude\s\224257744748\scratchpad\act06`
+- `edit_act06.m` (`actuator_block_old.m` → `actuator_block_new_v1.m`) and `edit_act06b.m` (→ `actuator_block_new.m`, trimmed end points): the scripted model edits; `cmp_models.m` and `old.slx` (the `HEAD` model): the block-by-block comparison.
+- `job_act06c.m` (`job_act06c.log`, `flight_once.m`, folder `head` = a `git archive` of `4c8a5f0`): the bit-identical Calisto flight, `checkAirbrakeActuator`, `study_act06.m` (`study.mat`: reachable target, modes 5 and 4) and `attribution_act06.m` (`attribution.mat`: saturated brake); `job_check_only.m` (`job_check_only.log`, `report/airbrake-actuator-checks.json`): the check after the S8d tolerance.
+- `job_checks.m` (`job_checks.log`): `checkDocumentedPresets`, `checkIrecConfiguration`, `checkRocketDispersionOptions`, `checkNavigationMonteCarlo` `stressed`, `checkRocketAirbrakeSimulation`, `checkRocketPlant`.
+- folder `v1`: the same runs on the first version (servo clamped to [0, 1]).
 - `ledger`: the ledger before these edits and the edit script.
 
 ## H. Aerospace standards and modeling references (review summary, 2026-12-13)

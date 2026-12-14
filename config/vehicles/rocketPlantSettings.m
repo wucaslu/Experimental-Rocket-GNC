@@ -104,6 +104,25 @@ Rocket.IMUOffset = [0; 0; 0];              % fixed IMU station from body O [m]
 % ACT-06). >0: the servo's own slew limit [level/s], which may differ from
 % Control's. Control law mode 1 applies its command directly either way.
 Rocket.AirbrakeMaxLevelRate = 0;           % [1/s]
+% Servo dynamics (review item ACT-06), also read only by the Actuator block,
+% in the order the command meets them. All 0 by default: the servo is the
+% pure slew limit above and the flaps follow it exactly. Mode 1 bypasses them.
+%   AirbrakeServoDelay: command transport delay (PWM frame, bus, servo
+%     electronics), a whole number of Airbrake.Ts samples, at most 50.
+%   AirbrakeServoResolution: the servo target is rounded to this step of
+%     deployment level (PWM timer or servo deadband steps), which must
+%     divide 1; 0 continuous.
+%   AirbrakeServoTimeConstant: first-order position response inside the slew
+%     limit; the servo moves at min(slew limit, |error|/tau).
+%   AirbrakeBacklash: total linkage play between the servo and the flaps
+%     [deployment level]; the flaps move only when the servo pushes them, so
+%     after a reversal the servo travels the whole play first. The servo end
+%     points are trimmed half the play beyond each flap stop, so the flaps
+%     still close and open fully.
+Rocket.AirbrakeServoDelay = 0;             % [s]
+Rocket.AirbrakeServoResolution = 0;        % [-]
+Rocket.AirbrakeServoTimeConstant = 0;      % [s]
+Rocket.AirbrakeBacklash = 0;               % [-]
 
 % Apply the selected example's geometry and recovery properties. The motor
 % settings also prepare its thrust data and translate component centroids.

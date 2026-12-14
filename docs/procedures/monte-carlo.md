@@ -106,8 +106,9 @@ a.Convergence(a.Convergence.Metric=="ApogeeAGL",:)
 
 Both `runRocketMonteCarlo` and `runRocketMonteCarloAnalysis` write statistics
 automatically after simulations. The latter also returns the analysis structure.
-`analysis-metrics.csv`, `analysis-events.csv` and `analysis-convergence.csv`
-are also available through `analysis.mat` and `analysis.json`.
+`analysis-metrics.csv`, `analysis-events.csv`, `analysis-convergence.csv` and
+`analysis-landing-ellipses.csv` are also available through `analysis.mat` and
+`analysis.json`.
 
 - Prefixes contain 1, 2, 4, … attempts plus the full campaign, sorted by
   `RunId` when available. `N` counts usable observations for each metric.
@@ -131,6 +132,40 @@ are also available through `analysis.mat` and `analysis.json`.
   in that metric's units. With no requested precision the status is
   `unspecified`. These checks do not authorize sequential stopping or certify
   compliance. Choose a sample size independently of the final evaluation.
+
+### Landing dispersion ellipses
+
+`analysis.LandingDispersion` and `analysis-landing-ellipses.csv` describe the
+observed landings with finite coordinates (North and East of the launch point).
+Censored, failed and unlanded runs are left out and counted in `Missing`.
+
+- Each ellipse is centred on the mean landing point. Its axes follow the
+  eigenvectors of the sample covariance (N−1). The semi-axes are k·√λ for each k in
+  `LandingEllipseSigma` (default `[1 2 3]`). This matches RocketPy's
+  `calculate_confidence_ellipse`. `MajorAxisAzimuthDeg` is measured from North
+  toward East, between 0 and 180°. It is NaN when both axes are equal.
+- `GaussianProbability` = 1 − exp(−k²/2) is the share of a bivariate normal
+  population inside the k-σ ellipse when its mean and covariance are known:
+  39.3 %, 86.5 % and 98.9 % for 1σ, 2σ and 3σ. For 95 %, use k = 2.4477.
+  `InsideFraction` counts the campaign's own landings inside each ellipse.
+  Those landings also define the ellipse, so `InsideFraction` checks the
+  Gaussian shape but does not estimate coverage. It is NaN when the
+  landings lie on one line.
+- For independent pseudorandom runs (N ≥ 3), `PredictionScale` enlarges each
+  ellipse so that, for normal landings, a new landing falls inside it with
+  probability `GaussianProbability`. The enlargement accounts for the
+  estimated mean and covariance. It uses the bivariate prediction region
+  2(N+1)(N−1)/(N(N−2))·F(2, N−2; p)
+  ([SAS/INSIGHT, prediction ellipses](https://support.sas.com/documentation/cdl/en/sgug/59902/HTML/default/fit_sect40.htm)).
+  With 10 runs the 3σ ellipse holds a new landing 92.5 % of the time
+  instead of 98.9 %, and the prediction ellipse is 1.51 times wider. With 30 runs the
+  figures are 97.5 % and 1.12 times. These are exact F-distribution values,
+  confirmed by simulating 20 000 campaigns per run count. A single Sobol
+  scramble reports no prediction ellipse.
+- The landing panel of `monte-carlo-navigation-flight` draws the ellipses, the
+  mean, the launch point and the largest prediction ellipse (dashed).
+- These are statistics of the sampled uncertainty model, conditional on its
+  assumed distributions (VAL-03). They are not a range-safety footprint.
 
 ### Comparing saved campaigns
 

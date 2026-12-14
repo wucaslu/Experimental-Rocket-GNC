@@ -184,7 +184,119 @@ classdef testRocketMonteCarloConfidence < matlab.unittest.TestCase
             t.verifyEqual(numel(json.Convergence),height(a.Convergence))
             t.verifyTrue(isfile(fullfile(f(1),'analysis-convergence.csv')))
         end
+
+        function landingEllipseGeometry(t)
+            % Four points on axes rotated 30 deg from North: the sample
+            % covariance is diag(2a^2/3, 2b^2/3) in those axes, and every
+            % point lies at squared Mahalanobis distance 1.5.
+            a=30; b=10; azimuth=30; center=[100 -50];
+            u=[cosd(azimuth) sind(azimuth)]; v=[-sind(azimuth) cosd(azimuth)];
+            p=center+[a*u; -a*u; b*v; -b*v];
+            s=rocketMonteCarloAnalyze(landings(p(:,1),p(:,2)),struct('MakePlots',false)).LandingDispersion;
+            e=s.Ellipses;
+            t.verifyEqual(e.Sigma,[1;2;3])
+            t.verifyEqual(e.GaussianProbability,1-exp(-[1;4;9]/2),AbsTol=1e-15)
+            t.verifyEqual([e.CenterNorthM(1) e.CenterEastM(1)],center,AbsTol=1e-12)
+            t.verifyEqual(e.SemiMajorM,[1;2;3]*a*sqrt(2/3),RelTol=1e-12)
+            t.verifyEqual(e.SemiMinorM,[1;2;3]*b*sqrt(2/3),RelTol=1e-12)
+            t.verifyEqual(e.MajorAxisAzimuthDeg,azimuth*ones(3,1),AbsTol=1e-9)
+            t.verifyEqual(e.AreaM2,pi*e.SemiMajorM.*e.SemiMinorM,RelTol=1e-12)
+            t.verifyEqual(e.InsideCount,[0;4;4])
+            t.verifyEqual(e.InsideFraction,[0;1;1])
+            t.verifyEqual(s.Summary.CovarianceNorthEastM2,cov(p),AbsTol=1e-9)
+            t.verifyEqual([s.Summary.N s.Summary.Missing],[4 0])
+            % Prediction region 2(n+1)(n-1)/(n(n-2)) F(2,n-2;p), with the
+            % F(2,m) quantile in closed form; here written as exp(k^2/m).
+            n=4; k=[1;2;3];
+            expected=sqrt((n+1)*(n-1)/n*(exp(k.^2/(n-2))-1))./k;
+            t.verifyEqual(e.PredictionScale,expected,RelTol=1e-12)
+            t.verifyEqual(e.PredictionSemiMajorM,expected.*e.SemiMajorM,RelTol=1e-12)
+            % The same orientation from the opposite eigenvector sign.
+            q=rocketMonteCarloAnalyze(landings(-p(:,1),p(:,2)),struct('MakePlots',false));
+            t.verifyEqual(q.LandingDispersion.Ellipses.MajorAxisAzimuthDeg(1),180-azimuth,AbsTol=1e-9)
+        end
+
+        function landingPredictionApproachesGaussian(t)
+            % With many runs the prediction ellipse tends to the k-sigma one.
+            p=RandStream('threefry4x64_20','Seed',7);
+            x=randn(p,4000,2)*[40 0; 15 20];
+            s=rocketMonteCarloAnalyze(landings(x(:,1),x(:,2)),struct('MakePlots',false));
+            e=s.LandingDispersion.Ellipses;
+            t.verifyLessThan(abs(e.PredictionScale-1),2e-3)
+            t.verifyLessThan(abs(e.InsideFraction-e.GaussianProbability),0.02)
+        end
+
+        function landingEllipseOptionsAndEdges(t)
+            r=landings([0;3;-1;5;2],[1;-2;4;0;3]);
+            r.Status(2)="censored"; r.FlightLanded(2)=false;
+            r.Status(5)="failed";
+            a=rocketMonteCarloAnalyze(r,struct('MakePlots',false,'LandingEllipseSigma',[2.4477 1]));
+            s=a.LandingDispersion;
+            t.verifyEqual([s.Summary.N s.Summary.Missing],[3 2])
+            t.verifyEqual(s.Ellipses.Sigma,[1;2.4477])
+            t.verifyEqual(s.Ellipses.GaussianProbability(2),.95,AbsTol=1e-4)
+            t.verifyError(@() rocketMonteCarloAnalyze(r,struct('MakePlots',false, ...
+                'LandingEllipseSigma',0)),'MATLAB:expectedPositive')
+            % Sobol: no independent-sample prediction ellipse.
+            b=rocketMonteCarloAnalyze(r,struct('MakePlots',false,'Sampling','sobol'));
+            t.verifyFalse(b.LandingDispersion.Summary.PredictionAvailable)
+            t.verifyTrue(all(isnan(b.LandingDispersion.Ellipses.PredictionScale)))
+            t.verifyTrue(all(isfinite(b.LandingDispersion.Ellipses.SemiMajorM)))
+            % Collinear landings: axes reported, membership undefined.
+            c=rocketMonteCarloAnalyze(landings([0;1;2],[0;2;4]),struct('MakePlots',false)).LandingDispersion;
+            t.verifyTrue(c.Summary.Singular)
+            t.verifyEqual(c.Ellipses.SemiMinorM,zeros(3,1),AbsTol=1e-12)
+            t.verifyTrue(all(isnan(c.Ellipses.InsideCount)))
+            t.verifyEqual(c.Summary.MajorAxisAzimuthDeg,atan2d(2,1),AbsTol=1e-9)
+            % Equal axes: no preferred direction.
+            g=rocketMonteCarloAnalyze(landings([1;-1;0;0],[0;0;1;-1]),struct('MakePlots',false)).LandingDispersion;
+            t.verifyFalse(g.Summary.Singular)
+            t.verifyTrue(isnan(g.Summary.MajorAxisAzimuthDeg))
+            % Large k: the prediction scale stays finite (no 1-(1-p) cancellation).
+            p=RandStream('threefry4x64_20','Seed',5);
+            x=randn(p,20,2)*[30 0; 5 12];
+            h=rocketMonteCarloAnalyze(landings(x(:,1),x(:,2)),struct('MakePlots',false, ...
+                'LandingEllipseSigma',[3 9 12])).LandingDispersion.Ellipses;
+            n=20; k=[3;9;12];
+            t.verifyEqual(h.PredictionScale,sqrt((n+1)*(n-1)/n*expm1(k.^2/(n-2)))./k,RelTol=1e-12)
+            t.verifyEqual(h.PredictionScale(2),4.682,AbsTol=1e-3)
+            % One landing: the mean only. No landing columns: nothing.
+            d=rocketMonteCarloAnalyze(landings(5,6),struct('MakePlots',false)).LandingDispersion;
+            t.verifyEqual([d.Ellipses.CenterNorthM(1) d.Ellipses.CenterEastM(1)],[5 6])
+            t.verifyTrue(all(isnan(d.Ellipses.SemiMajorM)))
+            z=analyze(flights([1 2 3])).LandingDispersion;
+            t.verifyEqual([z.Summary.N z.Summary.Missing],[0 3])
+        end
+
+        function landingEllipseExportAndPlot(t)
+            f=temporaryFolders(t);
+            p=RandStream('threefry4x64_20','Seed',3);
+            x=randn(p,12,2)*[60 0; 10 25];
+            [a,figures]=rocketMonteCarloAnalyze(landings(x(:,1),x(:,2)),struct('MakePlots',true, ...
+                'FigureVisible','off','OutputDirectory',f(1)));
+            t.addTeardown(@() close(figures))
+            csv=readtable(fullfile(f(1),'analysis-landing-ellipses.csv'));
+            t.verifyEqual(csv.SemiMajorM,a.LandingDispersion.Ellipses.SemiMajorM,RelTol=1e-12)
+            json=jsondecode(fileread(fullfile(f(1),'analysis.json')));
+            t.verifyEqual(numel(json.LandingDispersion.Ellipses),3)
+            t.verifyEqual(json.LandingDispersion.Summary.N,12)
+            legendText=string(findall(figures(2),'Type','legend').String);
+            t.verifyTrue(any(contains(legendText,"3σ prediction, N = 12")))
+            t.verifyTrue(any(contains(legendText,"/12 inside")))
+            % One ellipse level is still a JSON array.
+            rocketMonteCarloAnalyze(landings(x(:,1),x(:,2)),struct('MakePlots',false, ...
+                'LandingEllipseSigma',2.4477,'OutputDirectory',f(2)));
+            text=fileread(fullfile(f(2),'analysis.json'));
+            t.verifyTrue(~isempty(regexp(text,'"Ellipses":\s*\[','once')))
+        end
     end
+end
+
+function r=landings(north,east)
+n=numel(north);
+r=table((1:n)',repmat("completed",n,1),true(n,1),ones(n,1),true(n,1), ...
+    north(:),east(:),'VariableNames',{'RunId','Status','ApogeeObserved', ...
+    'ApogeeAGL','FlightLanded','LandingNorthM','LandingEastM'});
 end
 
 function r=flights(values)

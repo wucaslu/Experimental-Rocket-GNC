@@ -227,6 +227,7 @@ function validateOptions(options)
 validateattributes(options.Seed,{'numeric'},{'scalar','integer','nonnegative','<=',2^32-1});
 validateattributes(options.FlightDurationS,{'numeric'},{'scalar','real','finite','positive'});
 validateattributes(options.TargetToleranceM,{'numeric'},{'scalar','real','finite','nonnegative'});
+validateattributes(options.LandingEllipseSigma,{'numeric'},{'vector','real','finite','positive'});
 validateattributes(options.TruncationSigma,{'numeric'},{'scalar','real','finite','positive','<=',8});
 logicalNames={'RunSimulations','SaveSimulations','MakePlots','RandomizeNoiseSeeds'};
 for k=1:numel(logicalNames)

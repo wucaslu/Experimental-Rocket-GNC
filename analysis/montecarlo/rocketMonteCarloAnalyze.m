@@ -11,7 +11,13 @@ function [analysis,figures,observations]=rocketMonteCarloAnalyze(results,options
 %   CdMaximumMach     Optional Cd table upper Mach limit; default NaN.
 %   Sampling          pseudorandom (default) or sobol, as in manifest.options.
 %   MeanPrecision     Optional struct of metric names and desired 95% half-widths.
-% ANALYSIS includes convergence by run prefix. OBSERVATIONS gives the
+%   LandingEllipseSigma  Landing ellipse sizes in standard deviations,
+%                     default [1 2 3] (RocketPy's convention).
+% ANALYSIS includes convergence by run prefix. ANALYSIS.LandingDispersion
+% holds the landing ellipses of the observed landings with finite
+% coordinates (see private/rocketLandingEllipses): centre, axes, azimuth,
+% Gaussian probability, the share of landings inside, and for pseudorandom
+% campaigns the small-sample prediction ellipse. OBSERVATIONS gives the
 % eligible values by row for paired and independent-replicate comparisons.
 % FIGURES contains the two
 % figure handles. Exports include PNG/PDF/FIG charts and CSV/MAT/JSON data.
@@ -42,6 +48,9 @@ assert((islogical(makePlots) || isnumeric(makePlots)) && isscalar(makePlots) ...
 tolerance=option(options,'TargetToleranceM',10);
 machLimit=option(options,'CdMaximumMach',NaN);
 validateattributes(tolerance,{'numeric'},{'scalar','real','finite','nonnegative'});
+ellipseSigma=option(options,'LandingEllipseSigma',[1 2 3]);
+validateattributes(ellipseSigma,{'numeric'},{'vector','real','finite','positive'});
+ellipseSigma=unique(double(ellipseSigma(:)));
 validateattributes(machLimit,{'numeric'},{'scalar','real'});
 assert(isnan(machLimit) || (isfinite(machLimit) && machLimit>0), ...
     'RocketMonteCarlo:MachLimit','CdMaximumMach must be positive or NaN.');
@@ -193,9 +202,14 @@ summary=struct('AttemptedRuns',n,'CompletedFlights',nnz(completed), ...
 apogeeSummary=summary.Apogee;
 apogeeSummary.Std=apogeeSummary.StandardDeviation;
 apogeeSummary.MeanCI95=[apogeeSummary.MeanCI95Lower apogeeSummary.MeanCI95Upper];
+[landingSummary,landingEllipses,landingOutline]=rocketLandingEllipses( ...
+    north(landingCoordinates),east(landingCoordinates),ellipseSigma,iid);
+landingSummary.Missing=n-landingSummary.N;
+landing=struct('Summary',landingSummary,'Ellipses',landingEllipses);
 analysis=struct('Summary',summary,'Apogee',apogeeSummary, ...
     'RequestedRuns',n,'ObservedApogees',nnz(observed), ...
-    'MetricStatistics',metrics,'EventFrequencies',events,'Convergence',convergence);
+    'MetricStatistics',metrics,'EventFrequencies',events,'Convergence',convergence, ...
+    'LandingDispersion',landing);
 
 figures=gobjects(0,1);
 if makePlots
@@ -234,7 +248,8 @@ ax=nexttile(layout); showHistogram(ax,mach(successful & isfinite(mach)),'Maximum
 if isfinite(machLimit),xline(ax,machLimit,'--','Cd table limit');end
 ax=nexttile(layout);
 if any(landingCoordinates)
-    scatter(ax,east(landingCoordinates),north(landingCoordinates),35,'filled'); axis(ax,'equal');
+    showLandingEllipses(ax,east(landingCoordinates),north(landingCoordinates), ...
+        landingEllipses,landingOutline);
 else
     emptyAxes(ax,'No observed landing with finite coordinates');
 end
@@ -252,11 +267,14 @@ if ~isempty(directory)
     writetable(metrics,fullfile(directory,'analysis-metrics.csv'));
     writetable(events,fullfile(directory,'analysis-events.csv'));
     writetable(convergence,fullfile(directory,'analysis-convergence.csv'));
+    writetable(landingEllipses,fullfile(directory,'analysis-landing-ellipses.csv'));
     save(fullfile(directory,'analysis.mat'),'analysis');
     serializable=struct('Summary',summary,'Apogee',apogeeSummary, ...
         'RequestedRuns',n,'ObservedApogees',nnz(observed), ...
         'MetricStatistics',table2struct(metrics),'EventFrequencies',table2struct(events), ...
-        'Convergence',table2struct(convergence));
+        'Convergence',table2struct(convergence), ...
+        'LandingDispersion',struct('Summary',landingSummary, ...
+        'Ellipses',{num2cell(table2struct(landingEllipses))}));
     file=fopen(fullfile(directory,'analysis.json'),'w');
     assert(file>=0,'RocketMonteCarlo:Export','Cannot open analysis.json for writing.');
     cleanup=onCleanup(@() fclose(file));
@@ -290,6 +308,39 @@ function showHistogram(ax,values,label,heading)
 if isempty(values),emptyAxes(ax,'No finite observations');
 else,histogram(ax,values);end
 xlabel(ax,label); ylabel(ax,'Number of runs'); title(ax,heading); grid(ax,'on');
+end
+
+function showLandingEllipses(ax,east,north,ellipses,outline)
+% Landing points, mean, launch point and the k-sigma ellipses; the
+% prediction ellipse of the largest level is dashed when available.
+hold(ax,'on');
+handles=gobjects(0);
+handles(end+1)=scatter(ax,east,north,30,[.25 .25 .25],'filled','MarkerFaceAlpha',.6, ...
+    'DisplayName',sprintf('Landings (%d)',numel(east)));
+handles(end+1)=plot(ax,0,0,'k^','MarkerFaceColor','k','DisplayName','Launch');
+if isfinite(ellipses.CenterEastM(1))
+    handles(end+1)=plot(ax,ellipses.CenterEastM(1),ellipses.CenterNorthM(1),'k+', ...
+        'MarkerSize',12,'LineWidth',1.5,'DisplayName','Mean');
+end
+colors=lines(height(ellipses));
+for k=1:height(ellipses)
+    if isempty(outline{k,1}), continue; end
+    label=string(sprintf('%gσ: %.1f %% Gaussian',ellipses.Sigma(k),100*ellipses.GaussianProbability(k)));
+    if isfinite(ellipses.InsideCount(k))
+        label=label+sprintf(', %d/%d inside',ellipses.InsideCount(k),ellipses.N(k));
+    end
+    handles(end+1)=plot(ax,outline{k,1}(:,2),outline{k,1}(:,1),'-', ...
+        'Color',colors(k,:),'LineWidth',1.4,'DisplayName',label); %#ok<AGROW>
+end
+last=height(ellipses);
+if last>0 && ~isempty(outline{last,2})
+    handles(end+1)=plot(ax,outline{last,2}(:,2),outline{last,2}(:,1),'--', ...
+        'Color',colors(last,:),'LineWidth',1.2,'DisplayName', ...
+        sprintf('%gσ prediction, N = %d',ellipses.Sigma(last),ellipses.N(last)));
+end
+hold(ax,'off'); axis(ax,'equal');
+ax.XLimitMethod='padded'; ax.YLimitMethod='padded';
+legend(ax,handles,'Location','southoutside','NumColumns',2,'FontSize',7,'Interpreter','none');
 end
 
 function emptyAxes(ax,message)

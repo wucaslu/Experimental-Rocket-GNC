@@ -26,6 +26,7 @@ options.SimulationMode='accelerator'; % use 'normal' to debug; fast restart stay
 options.RandomizeNoiseSeeds=true; % noise levels stay fixed; see u.SensorSystematicRelative
 options.TargetToleranceM=10;
 options.MeanPrecision=struct(); % optional metric-specific CI half-widths
+options.LandingEllipseSigma=[1 2 3]; % landing ellipses in standard deviations (PA-09; analysis only)
 options.ControlEnabled=[]; % [] retains nominal initialization setting
 options.TargetApogeeAGL=[];
 % Dryden turbulence (review item ENV-13): [] keeps the nominal

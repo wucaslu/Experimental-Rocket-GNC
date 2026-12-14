@@ -188,6 +188,8 @@ c{end+1}=claim(irec,mcDefault,'Monte Carlo vehicle irec','',@(S) S.monteCarlo.Pa
 c{end+1}=claim(irec,mcDefault,'Monte Carlo scenario irec-baseline','',@(S) S.monteCarlo.Scenario,'irec-baseline');
 c{end+1}=claim(irec,mcDefault,'Monte Carlo drag table irec-nominal','',@(S) S.monteCarlo.CdLookupSource,'irec-nominal');
 c{end+1}=claim(irec,mcDefault,'Monte Carlo weather rocketpy-airbrakes','',@(S) S.monteCarlo.WeatherSource,'rocketpy-airbrakes');
+c{end+1}=claim('docs/procedures/monte-carlo.md','`LandingEllipseSigma` (default `[1 2 3]`)', ...
+    'Monte Carlo landing ellipses 1, 2 and 3 sigma','',@(S) S.monteCarlo.LandingEllipseSigma,[1 2 3]);
 
 % Rates and laws (system overview, agent guides).
 rates='The plant output and the IMU, magnetometer and barometer run on a 0.02 s grid (50 Hz), GNSS at 10 Hz, and the controller updates at 10 Hz.';

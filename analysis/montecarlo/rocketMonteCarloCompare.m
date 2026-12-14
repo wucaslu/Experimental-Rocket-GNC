@@ -88,7 +88,8 @@ end
 end
 
 function out=design(o)
-ignore={'Seed','SobolReplicate','OutputDirectory','FigureVisible','MakePlots','SaveSimulations','NominalVariables'};
+ignore={'Seed','SobolReplicate','OutputDirectory','FigureVisible','MakePlots','SaveSimulations','NominalVariables', ...
+    'LandingEllipseSigma'};
 out=rmfield(o,intersect(ignore,fieldnames(o)));
 end
 

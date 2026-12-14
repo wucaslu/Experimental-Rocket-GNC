@@ -33,7 +33,7 @@ root-level constant `Launch altitude h0` (`LLA0(3)`); the former
 | Navigation | Onboard calibration correction, launch detector, coarse alignment, and a 16-state MEKF: attitude error, velocity, position, gyro bias, accelerometer bias and a barometric atmosphere-scale state | `src/navigation/mekf`, `src/navigation/gnss`, `config/navigation/mekfSettings.m` |
 | Control | Airbrake guidance laws, selected by `Airbrake.ControlLawMode`: 0 apogee predictor, 1 RocketPy's documented law, 2 legacy constrained law, 3 finite-horizon LQR, 4 constrained MPC, 5 reference curves; deployment only below `Airbrake.MaxMach` | `src/control/rocketAirbrake*.m`, `config/control/airbrake*.m`; C++ of mode 5 in `cpp/` |
 | Actuator | Command rate limit and physical deployment, which feeds the drag lookup | model blocks |
-| Performance Analysis | Estimate-minus-truth error signals for attitude, velocity, position and biases, feeding scopes and the Monte Carlo metrics (`rocketMonteCarloMetrics.m`) | model blocks |
+| Performance Analysis | Estimate-minus-truth error signals with units for the scopes: attitude error vector and angle (degrees, body axes, sign-invariant), velocity and position in NED (the covariance frame), and gyro and accelerometer bias errors against the effective IMU error the MEKF sees (1 s mean), with the additive-bias difference kept as a diagnostic; writes the `AirbrakeControl` log. The Monte Carlo metrics (`rocketMonteCarloMetrics.m`) and the post-flight tool compute their own errors from the logged truth and Navigation signals with the same conventions | model blocks |
 
 Loop latency from a measurement to the resulting commanded deployment is about
 0.12 s, plus actuator slew (ledger section F). The plant output and the IMU,

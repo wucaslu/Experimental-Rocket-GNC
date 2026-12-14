@@ -4,8 +4,9 @@ function C = rocketNavigationConsistency(time,errors,covariance,windows)
 % Inputs:
 %   time        [n x 1] s
 %   errors      [n x 9] estimate minus truth: attitude (body axes, rad,
-%               2*vec(q_nav^-1 (x) q_true), the MEKF error definition),
-%               velocity NED [m/s], position NED [m]
+%               2*vec(q_true^-1 (x) q_nav), minus the MEKF error state;
+%               NEES does not depend on the sign), velocity NED [m/s],
+%               position NED [m]
 %   covariance  [m x m x n], m >= 9, MEKF covariance on the same samples;
 %               rows 1:9 are attitude, velocity and position (MEKF order)
 %   windows     struct; each field is a [t0 t1] interval on the time base

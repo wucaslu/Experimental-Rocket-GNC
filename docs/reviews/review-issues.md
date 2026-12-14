@@ -157,13 +157,13 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | ENV-24 | Low | Cleanup | `ISA Pressure to Altitude2` (now Enviroment scope) is a closed round trip: it rebuilds the surveyed 1400 m from a pressure computed from it — **fixed 2026-12-09**: a Constant `LLA0(3)` feeds `h0_m`; flights change at round-off level (R1 worst 1.8e-11) | Enviroment |
 | ENV-25 | Low | Robustness | `ISA Pressure to Altitude2` has no input validation (p ≤ 0, NaN) and is troposphere-only — **closed 2026-12-09**: the block was removed (ENV-24) | Enviroment |
 | ENV-26 | Low | Approx | Monte Carlo vertical wind: each draw carries a height-independent vertical wind (σ 0.25 m/s) plus shear and gusts; a 0.43 m/s draw makes the main descent 6–8 % faster over the ground; RocketPy has none — **recorded 2026-12-09** | Enviroment / Monte Carlo |
-| PA-01 | Medium | Defect | Error sign convention differs: truth − estimate for q/v/p, estimate − truth for biases | Performance Analysis |
-| PA-02 | Medium | Defect (misleading) | Bias errors use the additive bias as reference; accelerometer ranking inverted vs the effective error | Performance Analysis |
-| PA-03 | Medium | Defect (misleading) | `q_error` is a component-wise quaternion difference (≈ half the angle in radians, no physical frame, sign-ambiguous) | Performance Analysis |
+| PA-01 | Medium | Defect | Error sign convention differs: truth − estimate for q/v/p, estimate − truth for biases — **fixed 2026-12-14 (your request)**: estimate − truth on every output, attitude included (the rotation from the true to the estimated body, minus the MEKF error state); the post-flight tool and the Monte Carlo consistency code use the same attitude sign; flight bit-identical (`checkPerformanceAnalysis`, 14 PASS) | Performance Analysis |
+| PA-02 | Medium | Defect (misleading) | Bias errors use the additive bias as reference; accelerometer ranking inverted vs the effective error — **fixed 2026-12-14 (your request)**: the bias estimates are compared with the 1 s mean of the effective error the MEKF sees (calibration correction and gyro g-sensitivity compensation applied, minus truth); the additive-bias difference stays as a labelled diagnostic. In the coast the effective gyro error is scale factor and cross-axis terms on the 245 deg/s roll rate, which no bias state follows | Performance Analysis |
+| PA-03 | Medium | Defect (misleading) | `q_error` is a component-wise quaternion difference (≈ half the angle in radians, no physical frame, sign-ambiguous) — **fixed 2026-12-14 (your request)**: attitude error vector [deg, body axes] and its angle [deg], independent of the quaternion signs | Performance Analysis |
 | PA-04 | High | Gap | No consistency metrics (±σ, NEES/NIS); covariance is not routed to PA or the Monte Carlo metrics — **built 2026-12-14 (your request)**: NEES/3 and 95 % covariance coverage per block (attitude, velocity, position) and truth phase in the post-flight summary (boost, coast, descent, plus mean NIS per dof) and in the Monte Carlo row (boost, coast; 12 columns); nominal IREC `stressed` flight: attitude overconfident (coast NEES/3 1.79, coverage 0.76), velocity pessimistic (0.24, 1.00); residual distributions, autocorrelation and campaign statistics open | Performance Analysis |
 | PA-05 | Low | Gap | No phase/event windows in PA; scope outputs include post-landing artifacts | Performance Analysis |
 | PA-06 | Low | Gap | Error outputs feed scopes only (no named log with units); quantitative results depend on external scripts | Performance Analysis |
-| PA-07 | Low | Cleanup | Redundant ZOHs; NEU errors vs NED covariance; units not labelled | Performance Analysis |
+| PA-07 | Low | Cleanup | Redundant ZOHs; NEU errors vs NED covariance; units not labelled — **fixed 2026-12-14 (your request)**: ZOHs removed, velocity and position errors in NED, units in the output names | Performance Analysis |
 | PA-08 | Low | Suspected | Position truth is the body origin O while Navigation estimates the IMU position; equal only while `IMUOffset = 0` | Performance Analysis / integration |
 | PA-09 | High | Enhancement | Monte Carlo statistics: percentiles, dispersion ellipses, confidence intervals, run-count adequacy | Performance Analysis |
 | PA-10 | High | Enhancement | Requirements traceability and automatic pass/fail | Performance Analysis |
@@ -2067,12 +2067,66 @@ Added 2026-11-30 at your request. These are enhancements, not defects. Suggested
 
 Evidence from `pa_check.m` (whole-model default run, 350 s, temporary logging only): 13 checks; outputs equal the stated subtractions exactly and truth/estimate samples share identical time vectors.
 
+**Fix of PA-01, PA-02, PA-03 and PA-07 (2026-12-14, your request).** The block was rebuilt by a scripted edit; the flight is bit-identical. The paragraph above describes the block as reviewed on 2026-11-30.
+
+- *Block now:* the three ZOHs and the five component-wise `Sum` blocks are gone. Every input was already on the 0.02 s grid of the fixed-step solver (ode5): the compiled sample time of all twelve inputs and of the three ZOHs was 0.02 s. Two MATLAB Function blocks replace them:
+  - `Navigation Errors`: attitude, velocity and position errors.
+  - `IMU Effective Error`: what the MEKF integrates before its bias correction, minus the true body rate and specific force (Enviroment outputs 2 and 3). The raw IMU outputs pass through `navCalibrationCorrect` with `NavCalibration`, as in `Navigation/State Estimation/Calibration Correction`. The gyro also loses the MEKF's g-sensitivity compensation `MEKF.gyro_gsens_matrix·(f − b̂a)` when `MEKF.gyro_gsens_compensation` is on (NAV-30), with the MEKF's accelerometer-bias estimate.
+  - Two Discrete FIR filters take its 1 s trailing mean (`round(1/Sensor.Ts)` = 50 equal taps, per channel).
+  - Four new inputs: Sensors 1–2 and Enviroment 2–3. The existing accelerometer-bias input also feeds the effective-error block. The airbrake log (`AirbrakeControl`) is unchanged.
+- *Outputs, estimate minus truth, units in the names:*
+
+  | Port | Name | Definition |
+  |---|---|---|
+  | 1 | `att_error_deg` | 2·vec(q⁻¹ ⊗ q̂), sign-aligned (scalar part ≥ 0), in degrees and body axes: the rotation from the true to the estimated body. It is minus the MEKF error state δθ (q = q̂ ⊗ δq(δθ)), whose covariance is `MekfCovariance(1:3,1:3)` |
+  | 2 | `att_angle_deg` | the angle of that rotation, 2·atan2(‖vec‖, scalar), 0–180°, independent of the quaternion signs |
+  | 3, 4 | `v_error_NED_mps`, `p_error_NED_m` | Navigation − truth in NED, the covariance frame |
+  | 5, 6 | `bg_error_radps`, `ba_error_mps2` | bias estimate − 1 s mean of the effective IMU error |
+  | 7, 8 | `bg_additive_error_radps`, `ba_additive_error_mps2` | bias estimate − the sensor model's additive bias (the former outputs 4 and 5, now a labelled diagnostic) |
+
+  The five top-level error scopes are renamed after the outputs; the attitude and bias scopes take two inputs each. Each outport states its definition in its Description. No Simulink unit attributes were set: a unit mismatch would add warnings, which the Monte Carlo row counts.
+- *Sign convention (PA-01):* estimate minus truth everywhere, attitude included. This is the opposite of the MEKF error-state sign and of the PA-03 proposal's 2·vec(q̂⁻¹ ⊗ q). The post-flight tool (`postFlightData`, PA-15) and the consistency code (`rocketMonteCarloMetrics`, the `rocketNavigationConsistency` help, PA-04) had used the MEKF sign for the attitude; they now use the block's. NEES and coverage are quadratic in the error and do not change. Using the MEKF sign instead would be a one-line change in each of the three places.
+- *Model:* SHA-256 `ab972215eaa20a7fe22d8f5edb73b38982905490cdd8f9ff62473f7d6f41dc28`. Compared block by block with `HEAD` (`108c2abd…`): 26 charts (2 new), 691 blocks (661). Only `Performance Analysis` and the five renamed scopes differ, and no dialog parameter of a common block changed. The block IDs that `runRocketMonteCarlo` addresses (scopes 1006, 1007, 1015–1017; target constant 1649) are unchanged. The legacy replay `models/legacy/Navigation.slx` keeps its own copy of the old block (PA-14).
+- *Bit-identity:* the nominal IREC flight, pad to ignition + 40 s, on the `HEAD` model and on the new one: all 16 To Workspace logs (`RocketPlantState`, `MekfCovariance`, `AirbrakeControl`, `FlightPhase`, …) differ by 0, with no warnings in either.
+- *Check* `checkPerformanceAnalysis` (new, `tests/integration`): **14 PASS, 0 FAIL, 5 INFO**, about 30 s after the model build.
+  - Block code extracted from the model: B1 sign flips of either quaternion change nothing (0); B2 rotations of 1, 30 and 179° are recovered to 3e-14°; B3 the MEKF injection q = q̂ ⊗ `deltaQuat(δθ)` gives exactly −(360/π)·vec(δq) (4e-15°) and −δθ to first order (2e-7 relative at 2e-3 rad); B4 NEU to NED; B5 the calibration correction and the g-sensitivity compensation; B6 the 1 s means.
+  - One nominal IREC flight against independent computations from the logged truth, sensor and Navigation signals: S1 the angle equals the Monte Carlo metric 2·acos|q·q̂| to 4e-12°; S2 the vector to 2e-14°; S3 velocity and position to 0; S4 the bias errors to 1e-15; S5 the model is not modified.
+- *Other checks run:*
+  - `checkNavigationMonteCarlo` `stressed`, 10 runs: 18 PASS, R1 = 0. This ran on the first edit, before the g-sensitivity term; the second edit changed only the `IMU Effective Error` code, and the flight was again bit-identical.
+  - After both edits: `checkPostFlightAnalysis` 13 PASS, 0 FAIL, 11 INFO.
+  - `testRocketFlightMetrics` 4 of 4; `checkDocumentedPresets` 102 of 102 claims.
+- *PA-02 numbers,* nominal IREC flight, `stressed`, no calibration (probe `probe_pa02.m`). Pad = ignition − 10 to − 1 s; coast = burnout to apogee.
+
+  | Gyro [deg/h] | x | y | z |
+  |---|---|---|---|
+  | Pad mean: effective error | 1136.6 | −1116.7 | 923.4 |
+  | Pad mean: additive bias | 1132.8 | −1133.5 | 949.5 |
+  | Pad mean: estimate | 1128.1 | −1134.3 | 942.3 |
+  | Pad: noise RMS of a 1 s mean | 31.4 | 34.4 | 26.3 |
+  | Coast RMS: effective error, 1 s mean | 22688 | 2856 | 10117 |
+  | Coast RMS: output 5 (estimate − effective) | 23660 | 1831 | 9312 |
+  | Coast RMS: output 7 (estimate − additive) | 141.5 | 137.4 | 133.5 |
+
+  | Accelerometer [m/s²] | x | y | z |
+  |---|---|---|---|
+  | Pad mean: effective / additive / estimate | 0.117 / 0.221 / 0.497 | −0.305 / −0.223 / −0.538 | 0.173 / 0.133 / 0.143 |
+  | Coast mean: effective / additive / estimate | 0.258 / 0.217 / 0.494 | −0.182 / −0.217 / −0.539 | 0.113 / 0.132 / 0.148 |
+  | Coast RMS: output 6 / output 8 | 0.241 / 0.277 | 0.359 / 0.322 | 0.040 / 0.016 |
+
+  - *Gyro, pad:* the estimate is 8–19 deg/h from the effective error and 1–7 deg/h from the additive bias. The two references differ by less than the noise of a 1 s mean, so output 5 on the pad shows that noise (RMS 31/38/30 deg/h).
+  - *Gyro, coast:* the effective error is almost all rate-dependent. A fit e = M·ω + c leaves 256–306 deg/h RMS. M holds scale-factor and cross-axis terms of 0.2–2.5 %; the sensor model has scale factor 1/−1/0.5 %, non-orthogonality 1 % and mounting rotation 0.67/−0.67/0.33°. They act on the roll rate about body z: 245 deg/s mean, 564 deg/s at most. With no scale-factor states (NAV-19), no bias state can follow this, so output 5 in the coast is the rate error the MEKF integrates, not a bias-estimation fault. The additive comparison (output 7, about 140 deg/h) hides it.
+  - *Attitude angle on this flight:* 6.10° at ignition, 14.10° at most in the coast, 2.95° at apogee.
+  - *Accelerometer, pad:* the horizontal estimates (x, y) are 0.38/0.23 m/s² from the effective error. The horizontal accelerometer bias cannot be separated from tilt on the pad, and with in-flight bias learning off the coast keeps those values. The effective error itself differs from the additive bias by 0.10/0.08 m/s²: cross-axis terms times gravity, which lies along the nose axis z.
+  - *Accelerometer, coast:* a fit e = M·f + c leaves 0.008–0.009 m/s² RMS (scale-factor and cross-axis terms of 0.2–1.8 % on the 3.8 m/s² drag deceleration). On this flight the axes rank the same with either reference (y > x > z); the inversion reported on 2026-11-30 came from the defaults of that time. Along z the coast error is 0.040 m/s² RMS against the effective error and 0.016 against the additive bias.
+- *Open:* PA-05 (phase windows), PA-06 (logged outputs; the scopes still do not log by default), PA-08 (IMU lever arm) and the legacy replay's copy (PA-14).
+
 ### PA-01 (Medium): inconsistent sign convention
 
 - **Where:** `Performance Analysis/Subtract`, `Subtract1`, `Subtract2` (truth − estimate) vs `Subtract3`, `Subtract4` (estimate − truth); top-level wiring ports 1/2, 3/4, 5/6 vs 7/8, 9/10.
 - **Evidence:** E1–E5, all differences exactly 0.
 - **Proposed action:** one convention (e.g. estimate − truth everywhere), stated in output names and units.
 - **Review summary (2026-12-13), proposed addition:** Use a consistent signed error convention across Simulink, MATLAB and recorded-data replay.
+- **Status: fixed 2026-12-14 (your request).** Every output is estimate minus truth, attitude included (the rotation from the true to the estimated body, minus the MEKF error state). The post-flight tool and the Monte Carlo consistency code use the same attitude sign. Recorded-data replay keeps the old block until PA-14. See the fix block at the top of this section.
 
 ### PA-02 (Medium): bias errors use an incomplete reference
 
@@ -2080,6 +2134,7 @@ Evidence from `pa_check.m` (whole-model default run, 350 s, temporary logging on
 - **Evidence:** at t = 50 s, `ba_error` = [0.047, 0.415, 1.002] m/s². Against the effective accelerometer error (measured − true specific force, 1 s mean), the estimate is off by [0.467, 0.134, 0.007] m/s², so the ranking across axes is inverted. Coast RMS: 1.09 (PA) vs 1.61 m/s² (effective).
 - **Proposed action:** compare the bias estimate with the effective error (or with total error states once NAV-19 exists); keep the additive-bias plot only as a labelled diagnostic.
 - **Review summary (2026-12-13), proposed addition:** Distinguish additive bias, effective measurement error and residual error after calibration.
+- **Status: fixed 2026-12-14 (your request).** Outputs 5–6 compare the bias estimates with the 1 s trailing mean of the effective error the MEKF sees: after the calibration correction (the residual error after calibration, when a calibration is on) and, for the gyro, after its g-sensitivity compensation. Outputs 7–8 keep the additive-bias difference as a labelled diagnostic. The post-flight figure 4 uses the same reference, with a centred mean. Numbers and their reading are in the fix block.
 
 ### PA-03 (Medium): attitude error is not an angle
 
@@ -2091,6 +2146,7 @@ Evidence from `pa_check.m` (whole-model default run, 350 s, temporary logging on
   - The external Monte Carlo metric (`rocketMonteCarloMetrics.m:152-153`) uses the sign-invariant angle correctly.
 - **Proposed action:** δθ = 2·vec(q_nav⁻¹ ⊗ q_true), sign-aligned, in degrees and body axes (the filter's error definition), plus its magnitude.
 - **Review summary (2026-12-13), proposed addition:** Report a sign-invariant attitude angle. Keep the estimator's small-angle error vector separately for covariance analysis. (The reported metrics already use the sign-aligned angle, in `checkNavigationMonteCarlo` and `rocketMonteCarloMetrics`; only the PA subsystem's scopes use the component difference. Priority stays Medium, your decision; the review proposed High.)
+- **Status: fixed 2026-12-14 (your request).** `att_error_deg` = 2·vec(q_true⁻¹ ⊗ q_nav), sign-aligned, in degrees and body axes. This is the proposal above with the sign reversed for PA-01, and equal to minus the MEKF error state. `att_angle_deg` is its exact angle, equal to the Monte Carlo metric's angle to 4e-12°. Both are unchanged by a sign flip of either quaternion.
 
 ### PA-04 (High): no consistency metrics
 
@@ -2098,7 +2154,7 @@ Evidence from `pa_check.m` (whole-model default run, 350 s, temporary logging on
 - **Proposed action:** NEES per block and phase, GNSS/baro NIS, and ±3σ bounds in the summary and the Monte Carlo row.
 - **Review summary (2026-12-13), proposed addition:** Add empirical covariance coverage, residual distributions and autocorrelation to consistency reporting, including the velocity and position coverage by flight phase proposed for NAV-08. priority change Medium → High approved 2026-12-13 (decision 35).
 - **Status: built 2026-12-14 (your request); analysis only, the model and the flights unchanged.**
-  - *Metric* (`analysis/metrics/rocketNavigationConsistency.m`, new folder registered in `setupRocketGNC`): for attitude (body axes, 2·vec(q̂⁻¹⊗q), the MEKF error), velocity and position (NED), estimate minus truth, against `MekfCovariance` rows 1–9, per truth-phase window: `ANEES` = mean NEES/3 (1 when consistent) and `Coverage95` = fraction of samples with NEES ≤ χ²₃(0.95) = 7.815 (0.95 when consistent). Samples of one flight are correlated, so one flight is indicative; the spread over a campaign is the test (PA-09).
+  - *Metric* (`analysis/metrics/rocketNavigationConsistency.m`, new folder registered in `setupRocketGNC`): for attitude (body axes, 2·vec(q̂⁻¹⊗q), the MEKF error; reversed on 2026-12-14 to estimate minus truth for PA-01, NEES and coverage unchanged), velocity and position (NED), estimate minus truth, against `MekfCovariance` rows 1–9, per truth-phase window: `ANEES` = mean NEES/3 (1 when consistent) and `Coverage95` = fraction of samples with NEES ≤ χ²₃(0.95) = 7.815 (0.95 when consistent). Samples of one flight are correlated, so one flight is indicative; the spread over a campaign is the test (PA-09).
   - *Post-flight* (`postFlightData`, `summary.json`): `Consistency.Boost/Coast/Descent` (liftoff–burnout, burnout–apogee, apogee–landing) and `InnovationNisPerDof` (mean NIS per degree of freedom of the accepted GNSS, magnetometer and barometer updates after ignition). The ±3σ bounds and per-sample NEES were already in figures 3 and 5 (PA-15).
   - *Monte Carlo row* (`rocketMonteCarloMetrics`): `AttitudeNEESBoost` … `PositionCoverage95Coast`, 12 columns, from the `MekfCovariance` log when present (NaN otherwise). Not yet in the campaign statistics of `rocketMonteCarloAnalyze` (being reworked for PA-09 in the same tree).
   - *Nominal IREC flight* (`stressed`, no calibration, realism defaults, `checkPostFlightAnalysis` I9–I11):
@@ -2130,6 +2186,7 @@ Evidence from `pa_check.m` (whole-model default run, 350 s, temporary logging on
 ### PA-07 (Low): cleanup
 
 - **What:** ZOHs on truth are redundant (all at 0.02 s). The v/p errors are in NEU while the filter covariance is NED, so ±σ overlays need the Down sign flip. Units are not labelled (q unitless, bg rad/s, ba m/s²).
+- **Status: fixed 2026-12-14 (your request).** The ZOHs are removed; the compiled sample time of every input was already 0.02 s. Velocity and position errors are in NED. Units are in the output names and descriptions.
 
 ### PA-08 (Low, suspected): position reference point
 
@@ -2357,7 +2414,7 @@ Your question: which other sensors could be added? A desk survey from this ledge
   - *Built (2026-12-13, your request; after a scratch demonstration on 2026-12-11).* Analysis only: the model, the settings and the flight code are unchanged.
     - `scripts/analysis/runPostFlightAnalysis.m`: flies one flight from the pad to landing (`Vehicle` `'irec'` default, or `'calisto-airbrakes'`: Calisto, RocketPy airbrake scenario, Canario table, law mode 5; `Profile`, `Calibration`, `FlightSeconds` 320) and writes the figures to `results/post-flight/<vehicle>-<UTC time>` (ignored by git).
     - `analysis/postflight/postFlightSimulate.m`: adds signal logging for the run only (Enviroment 1–7, Sensors 1–8, Navigation 1–6, Control 1–2, Actuator 1) through a `Simulink.SimulationInput`; this covers the raw sensor outputs that figure 6 needed.
-    - `analysis/postflight/postFlightData.m`: events since ignition, errors as estimate − truth with the attitude error 2·vec(q_nav⁻¹ ⊗ q_true) in body axes and velocity/position in NED (the conventions proposed in PA-01, PA-03, PA-07, applied here only; the `Performance Analysis` block is unchanged), ±σ and NEES per block from `MekfCovariance`, the effective sensor error (measured − true, 1 s mean, PA-02), and `summary.json`.
+    - `analysis/postflight/postFlightData.m`: events since ignition, errors as estimate − truth with the attitude error 2·vec(q_nav⁻¹ ⊗ q_true) in body axes and velocity/position in NED (the conventions proposed in PA-01, PA-03, PA-07, applied here only; the `Performance Analysis` block is unchanged). *2026-12-14:* the block now uses the same conventions. Here the attitude vector is reversed to 2·vec(q_true⁻¹ ⊗ q_nav), estimate relative to truth (PA-01). The effective sensor error includes the calibration correction and the MEKF's g-sensitivity compensation (PA-02), ±σ and NEES per block from `MekfCovariance`, the effective sensor error (measured − true, 1 s mean, PA-02), and `summary.json`.
     - `analysis/postflight/postFlightFigures.m`: the nine proposed figures plus 3b (error magnitudes over the whole flight, log scale); PNG, one PDF; a figure or panel whose log is missing says so. Not drawn yet: Euler angles (nose elevation and angle of attack instead), skipped GNSS epochs, guidance diagnostics beyond `AirbrakeControl`, the PA-12 apogee split.
     - `tests/integration/checkPostFlightAnalysis.m` (about 7 min; 408 s for the run): P1 files written, P2 every log group present, P3 events ordered and apogee event = height peak (8.5 ms, one step), P4 the added logging leaves `RocketPlantState` bit-identical (first 30 s), P5 |attitude error| = 2 sin(θ/2) of the DCM difference (7e-14) and Down error = −(Navigation − truth height) from the independent plant state (5e-13), P6 all figures written with every optional log missing, P7 model file and dirty flag unchanged. **9 PASS, 0 FAIL, 7 INFO.**
     - Nominal IREC flight, `stressed`, realism defaults of decision 34 (INFO rows): apogee 3498.3 m AGL at T+26.40 s; rail exit 25.4 m/s; 312 m/s, Mach 0.94; Navigation at apogee 2.95° / 0.52 m/s / 3.51 m; phase latencies BOOST +0.14 s, COAST −0.33 s (the thrust tail is below the coast threshold), DESCENT +0.59 s; drogue 20.3 m/s (analytic 21.0), main 8.34 m/s (8.29); landing T+225.7 s, 515 m from the pad; no GNSS or magnetometer update rejected.
@@ -2741,6 +2798,16 @@ Pitfall: `rocketPlantMain.m` re-adds the repository folders on top of the path, 
 - `job_checks.m` (`job_checks.log`): `checkDocumentedPresets`, `checkIrecConfiguration`, `checkRocketDispersionOptions`, `checkPostFlightAnalysis` (13 PASS, 0 FAIL, 11 INFO; folder `postflight`), `checkNavigationMonteCarlo` `stressed` (18 PASS, R1 = 0) and `checkRocketPlant`, all passing.
 - `weather_probe.m`: the default IREC weather against the standard atmosphere (within 0.05 K).
 - `ledger`: the ledger before these edits and the edit scripts.
+
+**PA-01, PA-02, PA-03, PA-07 (2026-12-14).** Temporary scratchpad:
+`C:\Users\wujia\AppData\Local\Temp\claude\s\262014697324\scratchpad\pa`
+- `inspect_pa.m` and `probe_rates.m`: the block and its wiring in both models, and the compiled sample times.
+- `edit_pa.m` (with `NavigationErrors.m` and `ImuEffectiveError.m`) and `edit_pa2.m` (the g-sensitivity term): the scripted edits. `NRP_before.slx` is the `HEAD` model and `NRP_edit1.slx` the model after the first edit.
+- `bitid_pa.m` (`bitid.log` for the first edit, `jobC.log` for the final model): the block-by-block comparison with `HEAD` and the same flight on both (16 logs, difference 0).
+- Folder `run1` (`jobA.m`, `jobB.m`, first edit): `checkPerformanceAnalysis` 13 PASS, `testRocketFlightMetrics` 4 of 4, `checkDocumentedPresets` 102 of 102, `checkNavigationMonteCarlo` `stressed` R1 = 0 and `checkPostFlightAnalysis` 13 PASS.
+- `jobC.m` and `jobB.m` (`jobC.log`, `jobB.log`, folder `reports`), final model: `checkPerformanceAnalysis` 14 PASS and `checkPostFlightAnalysis` 13 PASS.
+- `probe_pa02.m` (`probe_pa02.log`): the PA-02 decomposition (pad means, coast fits).
+- `ledger`: the ledger before these edits and the edit script.
 
 ## H. Aerospace standards and modeling references (review summary, 2026-12-13)
 

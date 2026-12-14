@@ -5,10 +5,12 @@ function D = postFlightData(out, vars, modelName)
 % and the run's settings snapshot vars (Rocket, Airbrake, Sensor, MEKF).
 % modelName defaults to 'NavigationRocketPlant' (the logged block paths).
 %
-% Conventions (the review's proposals PA-01, PA-03, PA-07):
+% Conventions (PA-01, PA-03, PA-07; the same as the model's Performance
+% Analysis block):
 %   - every error is estimate minus truth;
-%   - attitude error = 2*vec(q_nav^-1 (x) q_true), sign-aligned, in body
-%     axes (the MEKF error definition), so its covariance block is P(1:3,1:3);
+%   - attitude error = 2*vec(q_true^-1 (x) q_nav), sign-aligned, in body
+%     axes: the rotation from the true body to the estimated one, minus the
+%     MEKF error state, so its covariance block is P(1:3,1:3);
 %   - velocity and position errors are in NED (the covariance frame);
 %   - times are seconds since ignition (D.T).
 % Truth is required (simulated flights). Every other group is optional:
@@ -110,7 +112,7 @@ if D.Has.Navigation
     Dn = [1 1 -1];
     er.Att = zeros(n,3);
     for k = 1:n
-        dq = quatMultiply([-nv.Quat(k,1:3).'; nv.Quat(k,4)], tr.QuatEnv(k,:).');
+        dq = quatMultiply([-tr.QuatEnv(k,1:3).'; tr.QuatEnv(k,4)], nv.Quat(k,:).');
         if dq(4) < 0, dq = -dq; end
         er.Att(k,:) = 2*dq(1:3).';
     end
@@ -151,10 +153,25 @@ if D.Has.Sensors
         deg2rad(se.GnssLla(:,2)-ref(2))*RN*cosd(ref(1)), se.GnssLla(:,3) - ref(3)];
 end
 if D.Has.TruthSensors && D.Has.Sensors
-    % Effective sensor error, measured minus true, 1 s moving mean (PA-02 reference).
+    % Effective sensor error (PA-02 reference, as in the model's Performance
+    % Analysis block): what the MEKF integrates before its bias correction
+    % (the onboard calibration correction, then for the gyro the
+    % g-sensitivity compensation G*(f - ba) with the logged bias estimate)
+    % minus truth, centred 1 s moving mean (the block's mean is trailing).
+    gyroSeen = se.Gyro; accSeen = se.Accel;
+    if isfield(vars,'NavCalibration') && vars.NavCalibration.Enabled
+        for k = 1:n
+            [wk,fk] = navCalibrationCorrect(se.Gyro(k,:).',se.Accel(k,:).',zeros(3,1),vars.NavCalibration);
+            gyroSeen(k,:) = wk.'; accSeen(k,:) = fk.';
+        end
+    end
+    if isfield(vars,'MEKF') && isfield(vars.MEKF,'gyro_gsens_compensation') && ...
+            vars.MEKF.gyro_gsens_compensation && D.Has.Navigation
+        gyroSeen = gyroSeen - (accSeen - nv.AccelBias)*vars.MEKF.gyro_gsens_matrix.';
+    end
     w = max(1,round(1/median(diff(t))));
-    dv.GyroEffective = movmean(se.Gyro - tr.Gyro,w,1);
-    dv.AccelEffective = movmean(se.Accel - tr.SpecificForce,w,1);
+    dv.GyroEffective = movmean(gyroSeen - tr.Gyro,w,1);
+    dv.AccelEffective = movmean(accSeen - tr.SpecificForce,w,1);
 end
 % Flight condition from truth: air-relative velocity, nose direction, angle of attack.
 vAir = tr.VelNED - wx(:,1:3); dv.Airspeed = vecnorm(vAir,2,2);

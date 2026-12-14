@@ -203,7 +203,9 @@ if ismember('MekfCovariance',out.who) && isfield(vars.Rocket,'Motor')
     qT=qTruth./qTruthNorm;qN=qNav./qNavNorm;
     attitudeVector=zeros(numel(time),3);
     for k=1:numel(time)
-        dq=quatMultiply([-qN(k,1:3).';qN(k,4)],qT(k,:).');
+        % Estimate minus truth (PA-01): rotation from the true to the
+        % estimated body; NEES does not depend on the sign.
+        dq=quatMultiply([-qT(k,1:3).';qT(k,4)],qN(k,:).');
         if dq(4)<0,dq=-dq;end
         attitudeVector(k,:)=2*dq(1:3).';
     end

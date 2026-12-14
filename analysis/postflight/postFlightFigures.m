@@ -151,7 +151,7 @@ files = save1(f,folder,o,files);
 
 %% 4 Bias and scale states
 f = newFig('04-bias-and-scale-states',[1500 900],o); tl = tiledlayout(f,3,3,'TileSpacing','compact','Padding','compact');
-title(tl,['4. Bias and scale states — estimate (±3σ) vs effective sensor error (measured − true, 1 s mean) ' ...
+title(tl,['4. Bias and scale states — estimate (±3σ) vs effective sensor error (what the MEKF integrates before its bias, − true, 1 s mean) ' ...
     'and the additive bias alone (PA-02)']);
 if H.Navigation && H.Sensors && H.TruthSensors && H.Covariance
     se = D.Sensors; nv = D.Nav; inAsc = T > -2 & T < asc(2);

@@ -94,7 +94,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | NAV-04 | — | Closed | LLA mapping round trip | — |
 | NAV-05 | — | Closed | GNSS R uses the per-fix reported sigma (incl. multipath) plus a latency term | — |
 | NAV-06 | — | Closed | Geoid separation removed in `LLA to NED`; fresh/valid/age flags honoured | — |
-| NAV-07 | High | Consistency | Attitude error 3–14° with NEES/3 ≈ 1.5–5 (filter overconfident) — **re-measured 2026-12-01**: stressed pad 4.8° (NEES/3 2.5), calibrated 0.4–4.5° (NEES/3 ≈ 0.06–0.1, now pessimistic); the cause is the uncalibrated magnetometer acting through the full-vector update (NAV-32 trial), not the update structure — **improved 2026-12-01 (your choice B, C, D)**: rate-scaled gyro noise, `sigma_g` 0.2 → 0.1 (calibrated apogee attitude 3.05° → 1.61°, 10-run Monte Carlo), magnetometer calibration test T10; open: calibration applied on board (NAV-18), calibrated attitude still pessimistic (NEES/3 ≈ 0.1) — **follow-up study 2026-12-02**: the excess covariance lies along the magnetic-field axis (set by `sigma_g`) and in the perpendicular plane (`sigma_mag` 0.03 vs budget 0.0106); without the trapezoidal step (NAV-13) consistency costs accuracy, with it `sigma_g` 0.05 halves the calibrated apogee attitude error (1.61° → 0.62°) and 0.02 + budget `sigma_mag` gives NEES/3 0.6–0.9 — **option 2 implemented 2026-12-02 (your decision)**: trapezoidal attitude step, `sigma_g` 0.05 for calibrated sensors (0.1 uncalibrated); apogee attitude 1.61° → 0.62° (calibrated), 1.78° → 0.62° (stressed + simulated calibration), 3.45° → 3.19° (stressed); attitude covariance still pessimistic in calibrated configurations — **re-measured 2026-12-14 (defaults of 2026-12-13, temperature on)**: no longer pessimistic everywhere: the gyro scale-factor temperature term (SEN-21), which the filter does not model, gives 3 of 10 `calibrated` runs 13–20° coast attitude RMS with coast NEES/3 1.3–3.2 (roll NEES up to 9.2) and coast velocity RMS 2–3.8 m/s; with that coefficient at 0 the profile is back to 1.05° and NEES/3 0.13; apogee altitude unaffected; decision 37 on standby (your decision 2026-12-14); the temperature model is off by default since the same day (decision 38), so the default flights are back to the temperature-off figures (section B3, "NAV-07 re-measurement") | Navigation |
+| NAV-07 | High | Consistency | Attitude error 3–14° with NEES/3 ≈ 1.5–5 (filter overconfident) — **re-measured 2026-12-01**: stressed pad 4.8° (NEES/3 2.5), calibrated 0.4–4.5° (NEES/3 ≈ 0.06–0.1, now pessimistic); the cause is the uncalibrated magnetometer acting through the full-vector update (NAV-32 trial), not the update structure — **improved 2026-12-01 (your choice B, C, D)**: rate-scaled gyro noise, `sigma_g` 0.2 → 0.1 (calibrated apogee attitude 3.05° → 1.61°, 10-run Monte Carlo), magnetometer calibration test T10; open: calibration applied on board (NAV-18), calibrated attitude still pessimistic (NEES/3 ≈ 0.1) — **follow-up study 2026-12-02**: the excess covariance lies along the magnetic-field axis (set by `sigma_g`) and in the perpendicular plane (`sigma_mag` 0.03 vs budget 0.0106); without the trapezoidal step (NAV-13) consistency costs accuracy, with it `sigma_g` 0.05 halves the calibrated apogee attitude error (1.61° → 0.62°) and 0.02 + budget `sigma_mag` gives NEES/3 0.6–0.9 — **option 2 implemented 2026-12-02 (your decision)**: trapezoidal attitude step, `sigma_g` 0.05 for calibrated sensors (0.1 uncalibrated); apogee attitude 1.61° → 0.62° (calibrated), 1.78° → 0.62° (stressed + simulated calibration), 3.45° → 3.19° (stressed); attitude covariance still pessimistic in calibrated configurations — **re-measured 2026-12-14 (defaults of 2026-12-13, temperature on)**: no longer pessimistic everywhere: the gyro scale-factor temperature term (SEN-21), which the filter does not model, gives 3 of 10 `calibrated` runs 13–20° coast attitude RMS with coast NEES/3 1.3–3.2 (roll NEES up to 9.2) and coast velocity RMS 2–3.8 m/s; with that coefficient at 0 the profile is back to 1.05° and NEES/3 0.13; apogee altitude unaffected; decision 37 on standby (your decision 2026-12-14); the temperature model is off by default since the same day (decision 38), so the default flights are back to the temperature-off figures (section B3, "NAV-07 re-measurement"). **Open (2026-12-14)**. The [thermal-off study](#nav-07-thermal-off-study) isolates fixed magnetometer errors in the stressed profile. A comparison of T10 with Kok and Schön is proposed | Navigation |
 | NAV-08 | High | Consistency | Boost velocity/position overconfident (velocity NEES/3 = 58; ≈15 m/s, ≈16 m peaks) — **re-measured 2026-12-01**: 4.2 / 3.3 m/s, NEES/3 3.8 / 2.3 (stressed / calibrated); driven by pad tilt, not the accelerometer — **boost velocity consistent after NAV-22 (2026-12-01)**: 3.75 / 3.19 m/s, NEES/3 0.73 / 1.55 | Navigation / Sensors |
 | NAV-09 | Medium | Separation | Mode switch and initial attitude come from truth (ignition time, `RocketInitialState`) — **fixed 2026-12-01**: Launch Detector (1.5 g) and TRIAD alignment, both switchable | Navigation / init |
 | NAV-10 | Medium | Defect (dead code) | Accelerometer-tilt update can never execute (its two gates now come from the Launch Detector output; still identical) — **fixed 2026-12-01: branch and `use_acc_tilt` input removed**; the accelerometer is used for attitude only on the pad (your decision); flights bit-identical; the pad phase keeps ending at the 1.5 g launch threshold (1.1 g tested in Monte Carlo, not adopted) | Navigation |
@@ -1048,6 +1048,7 @@ Added 2026-11-30 at your request. These are missing modeling effects, not defect
   - *Verify:* ellipsoid-fit calibration on simulated rotations recovers the injected parameters.
   - **Status: hard and soft iron added per profile 2026-11-30 (settings only).** Hard iron = `Mag.Error.Bias`; soft iron = per-axis `ScaleFactor` plus symmetric `NonOrthogonality`; chip mounting = its own rotation (not the IMU board's). Values are installation-specific assumptions (see the SEN-04 table). Open: current-induced fields ~~and the ellipsoid-fit recovery test~~.
   - **Calibration added 2026-12-01 (NAV-07 option D).** Test T10 in `docs/imu-calibration-procedure.md` and `functions/aux_Calibration/imuMagCalibrate.m`: an ellipsoid fit with \|B\| equal to the local field (hard iron and soft iron up to a rotation), then the rotation to the calibrated accelerometer frame from the dot-product invariant (u·(R h) = −sin(inclination) in every orientation), so no fixture heading is needed. `checkImuCalibration` H (stressed profile, 24 random orientations, 10 s each): hard iron within 1.3σ (residual 0.007 µT), residual soft iron 0.03 %, alignment residual 0.02°, inclination error 0.008°, corrected field direction within 0.06° over 500 new orientations (5.6° raw). `checkImuCalibration` 45 PASS, 0 FAIL, 28 INFO (was 40 / 0 / 25). These bench results are well inside the `calibrated` profile values (0.2 µT, 0.2 %, 0.2°), which remain placeholders until the installed avionics are calibrated. `runImuCalibration` does not read magnetometer columns yet.
+  - **2026-12-14.** The [NAV-07 thermal-off study](#nav-07-thermal-off-study) motivates a [proposed T10 comparison with Kok and Schön](../procedures/imu-calibration.md#proposed-t10-comparison-with-kok-and-schön). The existing log path supports T10 (NAV-18). The proposed maximum-likelihood refinement needs time histories through the rotations. T11 remains a separate measurement of switched-current interference.
 - **SEN-23 (Low): GNSS flight dynamics.**
   - *What:* tracking-loop lag that grows with acceleration and jerk; fades as the rolling rocket points its antenna away (outages tied to roll and attitude); antenna offset from the IMU (at 2 rad/s and 0.5 m: about 1 m/s apparent velocity, 0.5 m position).
   - *Where:* `Sensors/GNSS/GNSS Receiver`, which already supports outage and quality windows; these would become state-driven.
@@ -1541,6 +1542,63 @@ Evidence comes from isolated checks of the model's embedded filter code (`nav_is
 - **Status (2026-12-01): open.** Contributors addressed so far: SEN-04 (error profiles), NAV-03 (onboard degree 13), NAV-15 (via SEN-02) and NAV-30. Latest 10-run Monte Carlo (after NAV-09), stressed / calibrated: pad-end attitude error 3.46° / 0.93°, apogee attitude RMS 4.90° / 3.82°; the calibrated attitude NEES/3 is ≈ 0.06, so the filter is now pessimistic there. The NAV-32 trial showed that the remaining stressed error is the uncalibrated magnetometer (hard iron, soft iron, mounting) entering through the full-vector update, which has to stay because it is the only tilt reference after liftoff. Remaining options: magnetometer calibration (SEN-22 ellipsoid fit; not covered by `docs/imu-calibration-procedure.md`), magnetometer bias/misalignment states or consider covariance, a lower magnetometer update rate, and retuning `sigma_mag`/`sigma_g` against Monte Carlo NEES. The MEKF still fuses the magnetometer at 50 Hz with no innovation gate (NAV-24; gate added 2026-12-02).
 - **Review summary (2026-12-13), proposed addition:** Define separate acceptance criteria for physical attitude accuracy and covariance consistency.
 - **Status (2026-12-14): open, re-measured under the defaults of 2026-12-13 (temperature on)** (block "NAV-07 re-measurement" above, after NAV-27). The committed baselines reproduce at `e524c64`. The 2026-12-02 status (calibrated attitude pessimistic) holds only without the gyro scale-factor temperature term: with it, 3 of 10 `calibrated` runs reach 13–20° coast attitude RMS and are overconfident (coast NEES/3 1.3–3.2), because `gyro_rate_noise_k` has no temperature term. Raising k makes the covariance cover them but leaves 10–15°; a roll-axis scale-factor state or the onboard thermal correction are the remedies that can remove it. **Decision 37 on standby (your decision 2026-12-14)**; the temperature model is off by default since the same day (decision 38), so the default flights no longer carry the term.
+
+#### NAV-07 thermal-off study
+
+**2026-12-14 · Open · SEN-22, NAV-18, PA-04, VAL-05.** Fixed magnetometer
+errors were the main source of excess attitude NEES in the tested `stressed`
+configuration. Decisions 37 and 38 stand. This study used raw sensor outputs
+with thermal errors disabled.
+
+**All 100 flights.** Mean attitude NEES/3 was 1.476 in boost and 1.527 in
+coast. Mean coverage of the nominal 95% ellipsoid was 83.68% and 82.30%.
+For each sampled magnetometer, a separate calculation swept the field through
+one full roll at the initial inclination and computed the RMS direction error
+from the sensor parameters alone. Its Spearman correlation with NEES/3 was
+0.952 in boost and 0.959 in coast. This predictor uses only simulated inputs.
+
+**Matched controls.** Ten flights spanning the original NEES distribution
+were each replayed with the baseline and eight individual changes. The table
+gives means over those same ten flights. Each change starts from the baseline.
+
+| Simulated condition | Boost NEES/3 | Coast NEES/3 |
+|---|---:|---:|
+| Original thermal-off cases | 1.436 | 1.540 |
+| Remove magnetometer mounting rotation | 0.565 | 0.574 |
+| Remove hard-iron bias | 0.727 | 0.810 |
+| Remove magnetometer scale and cross-axis errors | 1.513 | 1.497 |
+| Remove all three magnetometer error groups | 0.092 | 0.085 |
+| Match gyro g-sensitivity to the onboard value | 1.429 | 1.541 |
+| Remove gyro scale and geometric errors | 1.423 | 1.485 |
+| Remove accelerometer bias, scale and geometric errors | 1.419 | 1.540 |
+| Remove the environmental magnetic anomaly | 1.406 | 1.526 |
+
+Removing the three magnetometer error groups together lowered NEES in
+both phases for all ten pairs. Coverage reached 100% in both phases and
+NEES/3 fell well below 1, indicating conservative covariance. The individual
+effects interact. Removing gyro scale and geometric errors reduced mean
+coast attitude RMSE from 5.80° to 3.89° despite the small change in NEES/3.
+
+**Direction matters.** Projecting the attitude error and covariance onto
+the field axis and its perpendicular plane gave the following normalized
+NEES for the ten baseline replays. The reference is 1 in each column.
+
+| Window | Along field (1 degree of freedom) | Perpendicular (2 degrees of freedom) |
+|---|---:|---:|
+| Final second before liftoff | 1.017 | 3.091 |
+| Boost | 0.204 | 2.043 |
+| Coast | 0.177 | 2.176 |
+
+The discrepancy perpendicular to the field was already present before
+liftoff. See [MEKF limits](../theory/mekf-explained.md#10-limits-of-the-design).
+These selected replays isolate simulated error sources. They cannot establish
+the performance of a calibration algorithm or the installed hardware.
+
+**Proposed follow-up.** Compare the existing T10 ellipsoid fit and
+accelerometer alignment with the [offline refinement of Kok and Schön](https://arxiv.org/abs/1601.05257)
+using [independent bench data](../procedures/imu-calibration.md#proposed-t10-comparison-with-kok-and-schön).
+Evaluate [accuracy and consistency separately](../procedures/monte-carlo.md#comparing-magnetometer-calibrations).
+Neither method was fitted in these replays. See [local evidence](#nav-07-thermal-off-evidence).
 
 ### NAV-08 (High): boost-phase velocity and position overconfident
 
@@ -3020,6 +3078,28 @@ Pitfall: `rocketPlantMain.m` re-adds the repository folders on top of the path, 
 - `ranks_pa09.m`: the distribution-free counts, with assertions against Wilks's 59 and 93 runs and Hanson and Beard's Table 1 (852, 1440, 1970, 2473).
 - `width_pa09.m` and `sizing_pa09.m` (MCP MATLAB session after `setupRocketGNC;`, about 1 min): Harrell–Davis smoothed quantile functions of the two 100-run full-flight campaigns in `results/monte-carlo` and of `nav100`, 4000 synthetic campaigns per run count from 72 to 2000, widths in `widths.mat`.
 - The comparison of runs 1–32 with `scratchpad\pa09\campaign32` (all numeric columns) and of runs 1–10 per profile with `tests/baselines/navigation-montecarlo-*.json` was run in the MCP session. The ledger before this edit: `review-issues.before.md` in the same scratchpad.
+
+### NAV-07 thermal-off evidence
+
+Local artifacts from 2026-12-14 under `results/monte-carlo/` are outside
+version control. See the [study and its limits](#nav-07-thermal-off-study).
+
+- `irec-100-thermal-off-20261214-134228/` contains the 100 IREC baseline cases,
+  Threefry seed `20261014`, sensor thermal model and spread off, airbrakes off,
+  `NavCalibrationSource='none'`. The model changed on disk during the campaign.
+  Simulink reported that it could not reload the root model on runs 33–100.
+- The archived `NavigationRocketPlant.slx` used for the controls matches
+  `4c8a5f0` and the campaign's initial SHA-256
+  `ab972215eaa20a7fe22d8f5edb73b38982905490cdd8f9ff62473f7d6f41dc28`.
+  `thermal-off-attribution-20261214/` contains `diagnoseAttitude.m`,
+  `paired.csv`, `fieldCheck.m` and `magnetic/diagnostics.csv` (column
+  `SweepSensorOnly`).
+- Rank flights by the average of boost and coast NEES/3. Ranks 5, 15, …, 95
+  correspond to IDs 49, 72, 83, 25, 28, 67, 58, 84, 6 and 75. Each run ended
+  55 s after ignition, past apogee. All ten baseline replays reproduced both
+  NEES and coverage in both phases. All 90 replays had matching attitude and
+  covariance timestamps and zero simulation warnings. The directional check
+  used the initial local IGRF field expressed in the estimated body frame.
 
 ## H. Aerospace standards and modeling references (review summary, 2026-12-13)
 

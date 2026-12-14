@@ -354,8 +354,12 @@ skipped sample is simply not used; there is no timeout and no covariance reset.
 
 The noise assigned to the magnetometer is larger than the sensor's own noise.
 Magnetometer errors from soft-iron, hard-iron and mounting are *correlated* in
-time, but the filter fuses them as if they were white. The extra variance is a
-margin that compensates for that.
+time, but the filter fuses them as if they were white. The extra variance is
+an approximate allowance. Repeated observations of a biased direction can
+reduce the reported uncertainty while the directional error persists.
+The [T10 calibration procedure](../procedures/imu-calibration.md#proposed-t10-comparison-with-kok-and-schön)
+addresses the fixed offset, distortion and relative alignment. Residual
+uncertainty still needs an independent check.
 
 ### 7.4 Barometer
 
@@ -486,10 +490,16 @@ Two consequences follow from this table.
 These are properties of the method and its current tuning, not hidden faults,
 but a user of the estimate should know them.
 
-* **Attitude uncertainty is pessimistic.** The process noise and magnetometer
-  noise are margins covering errors the filter does not model, so the reported
-  attitude covariance is larger than the actual error. Trading that margin away
-  made the covariance consistent but cost accuracy, so it was kept.
+* **Attitude uncertainty depends on direction and calibration.** In the
+  [ten thermal-off replays](../reviews/review-issues.md#nav-07-thermal-off-study)
+  with uncorrected `stressed` sensors, normalized attitude NEES in coast
+  averaged 2.18 perpendicular to the magnetic field and 0.18 along it.
+  Relative to the reference of 1, the filter understated the uncertainty in
+  the two directions constrained by the magnetometer and overstated it about
+  the field axis. A single three-axis mean can hide this difference. Removing
+  the simulated magnetic offsets and distortions, including mounting error,
+  brought the three-axis mean far below 1. Better accuracy alone does not
+  establish that the covariance describes the remaining errors.
 * **Correlated errors are fused as white.** Magnetometer errors and, partly,
   GNSS errors are correlated in time. The filter handles them by inflating
   variances, which is an approximation.

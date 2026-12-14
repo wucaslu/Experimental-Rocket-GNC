@@ -6,7 +6,7 @@
 | Revision | A, 2026-11-30 (first issue) |
 | Applies to | BMI088 IMU on the flight avionics, configured as in `config/sensors/sensorSettings.m` (gyro ±2000 °/s, accelerometer ±24 g) |
 | Software | `src/navigation/calibration/` (data reduction), `tests/integration/checkImuCalibration.m` (verification) |
-| Backlog items | VAL-01, SEN-02, SEN-04, SEN-18, SEN-20, SEN-21, NAV-18, NAV-21, NAV-24 (`docs/reviews/review-issues.md`) |
+| Backlog items | VAL-01, SEN-02, SEN-04, SEN-18, SEN-20, SEN-21, SEN-22, NAV-07, NAV-18, NAV-21, NAV-24 ([review ledger](../reviews/review-issues.md)) |
 
 "Shall" marks a step required before the calibration can be used for flight. "Should" marks a recommended step.
 
@@ -45,6 +45,7 @@ The IEEE standards are paywalled. This procedure applies their methods; it does 
 | R13 | D. Tedaldi, A. Pretto, E. Menegatti, "A robust and easy to implement method for IMU calibration without external equipments", IEEE ICRA 2014 | Field (hand-tumble) method (T2-U, T4c) |
 | R14 | D. Titterton, J. Weston, *Strapdown Inertial Navigation Technology*, 2nd ed., IET, 2004; P. Groves, *Principles of GNSS, Inertial, and Multisensor Integrated Navigation Systems*, 2nd ed., Artech House, 2013 | Background on testing and error models |
 | R15 | JCGM 106:2012, *Evaluation of measurement data — The role of measurement uncertainty in conformity assessment*; ISO 14253-1:2017, *Decision rules for verifying conformity or nonconformity with specifications* | Guarded acceptance decisions (section 10) |
+| R16 | M. Kok and T. B. Schön, [*Magnetometer Calibration Using Inertial Sensors*](https://doi.org/10.1109/JSEN.2016.2569160), IEEE Sensors Journal 16(14), 5679–5689, 2016 ([open paper](https://arxiv.org/abs/1601.05257)) | Proposed offline comparison with T10 (NAV-07, SEN-22) |
 
 ---
 
@@ -296,6 +297,36 @@ For all three methods, keep the IMU near the rotation centre. Centripetal accele
 - **Reduction:** log the magnetometer as columns `mx, my, mz` next to the accelerometer and gyro (Appendix B) and run `runImuCalibration` with `config.Mag.FieldMagnitude` (and `config.Mag.Inclination` for the acceptance check), either on the T2 session itself or with a separate T10 log in `config.Mag.Log` (section 8.1). The tool takes the mean field of every static interval and the up direction of the **calibrated** accelerometer in it (T2, or T2 + T8 for the body frame) and calls `imuMagCalibrate(magMean, struct('FieldMagnitude', |B|, 'Up', up, 'Sigma', magStd))`. Step 1 is an ellipsoid fit with \|B\| equal to the local field (b and K up to a rotation). Step 2 finds the rotation to the accelerometer frame from the dot-product invariant: at one site the angle between gravity and the field is the same in every orientation, so u·(R h) = −sin(inclination) for every position.
 - **Checks:** the estimated inclination shall agree with IGRF/WMM at the bench within 0.5° (a larger difference means a disturbed field or a wrong accelerometer frame), and the RMS \|B\| residual shall be consistent with the noise of the means.
 - **Simulation result** (`checkImuCalibration` H, stressed profile, 24 random orientations): hard iron within 1.3σ (residual 0.007 µT), residual soft iron 0.03 %, alignment residual 0.02° (reported σ ≈ 0.01°), inclination error 0.008°; the corrected field direction is within 0.06° over 500 new orientations, against 5.6° raw. Through the log path (`checkImuCalibration` I: the simulated 26-position session with the magnetometer, one heading, white, pink and random-walk noise): every estimate within 2.9σ, residual soft iron 0.07 %, rotation 0.03°, inclination 0.03°, corrected direction within 0.10°. The 100 nT pink noise makes the interval means scatter more than their white noise (χ²/dof 4, FLAG), so the a-posteriori covariance is used. A real bench adds field inhomogeneity and the accelerometer's own residual misalignment, which the magnetometer inherits.
+
+#### Proposed T10 comparison with Kok and Schön
+
+**Research proposal, 2026-12-14.** The [thermal-off study](../reviews/review-issues.md#nav-07-thermal-off-study)
+identified mounting misalignment and hard-iron bias as leading contributors to
+attitude inconsistency in simulation. T10 remains the implemented procedure.
+The project has yet to evaluate the maximum-likelihood refinement in R16.
+
+An ellipsoid fit can recover the field magnitude while leaving a rotation
+undetermined. [`imuMagCalibrate`](../../src/navigation/calibration/imuMagCalibrate.m)
+already resolves that rotation when supplied with calibrated accelerometer
+directions (`Up`). Kok and Schön use a related initialization, then refine the
+parameters offline using the time history of gyroscope, accelerometer and
+magnetometer measurements. Static interval means alone omit the motion
+needed for that refinement.
+
+For a comparison, retain synchronized samples through slow rotations and
+stationary intervals in a spatially uniform, stable field. The method assumes
+negligible translational acceleration and fixed sensor geometry. Boost and
+coast logs violate the gravity-based calibration assumption. Reserve them for
+evaluating the resulting estimates. Keep T11's time-varying interference
+survey separate. See [R16, sections 5–7 and 9](https://arxiv.org/pdf/1601.05257).
+
+Use the same bench sessions for both fits and reserve independent sessions
+with known reference orientations for validation. Compare field **direction**
+error as well as magnitude residuals, repeatability and computation time.
+Report the reference frame and its uncertainty so that alignment to the IMU
+can be distinguished from alignment to the airframe (T8). Then use the
+[paired simulation comparison](monte-carlo.md#comparing-magnetometer-calibrations)
+to assess attitude accuracy and covariance consistency separately.
 
 ### T11 Magnetic interference survey (servo, pyro and other switched loads)
 

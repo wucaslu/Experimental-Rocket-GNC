@@ -234,3 +234,35 @@ does not extend to pooled Sobol percentiles or event frequencies.
 
 Run `assertSuccess(runtests('tests/unit/testRocketMonteCarloConfidence.m'))`
 after setup to check the statistics and record links without flying the model.
+
+### Comparing magnetometer calibrations
+
+The [NAV-07 thermal-off study](../reviews/review-issues.md#nav-07-thermal-off-study)
+removed known errors from simulated sensors. It did not estimate calibration
+parameters. The [proposed T10 study](imu-calibration.md#proposed-t10-comparison-with-kok-and-schön)
+compares the existing procedure with the method of Kok and Schön.
+
+1. Use the same `stressed` sensor draws, thermal settings, noise seeds and
+   environmental inputs for each pair. Keep the IMU corrections and MEKF
+   settings fixed when isolating the magnetometer correction. Compare raw
+   magnetometer data, the existing T10 fit and the proposed refinement.
+   Include ideal removal of the fixed magnetic errors as a diagnostic control.
+2. Keep calibration and evaluation data separate. For each sensor draw, fit
+   both methods to the same simulated bench session, with the time history
+   available for the refinement. [`imuSimulatedBenchCalibration`](../../src/navigation/calibration/imuSimulatedBenchCalibration.m)
+   currently implements the static T10 fit. Switching `NavCalibrationSource`
+   from `'none'` to `'simulated'` also changes inertial corrections and the
+   [MEKF error budget](../../scripts/initialization/rocketPlantMain.m). That
+   comparison measures the combined effect of the calibration pipeline.
+3. Report paired changes in attitude RMSE, NEES/3 and 95% coverage for boost
+   and coast, with intervals across independent flight pairs. The standard
+   `AttitudeRMSEDeg` covers ignition to landing. Phase RMSE and the
+   [field-direction checks](../theory/mekf-explained.md#10-limits-of-the-design)
+   require synchronized truth, attitude and covariance histories. Project
+   both the error and its covariance and normalize by the dimension of each
+   subspace. Keep the full three-axis statistic as a separate check.
+
+Use independent bench measurements to assess the assumed residuals in
+the [validation matrix](../../data/validation/experimental-validation.csv)
+(`SENSOR` and `FIELD`). Simulation results alone leave their experimental
+evidence status unchanged.

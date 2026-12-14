@@ -5,15 +5,11 @@ mcNavigationDirectory=fileparts(fileparts(fileparts(mfilename('fullpath'))));
 
 n=10; % positive integer; edit for the desired number of simulations
 mcDefaults=rocketMonteCarloSettings();
-u=struct('Distribution','normal-lognormal', ...
-    'Scales',mcDefaults.Uncertainty,'TruncationSigma',3);
+u=struct('Distribution',mcDefaults.UncertaintyDistribution, ...
+    'Scales',mcDefaults.Uncertainty,'TruncationSigma',mcDefaults.TruncationSigma);
 % Alternative: u.Distribution='uniform'; scales remain standard deviations.
-% Edit individual uncertainties (SI units; angles in radians):
-u.Scales.DryMassRelative=0.02;
-u.Scales.DragAreaRelative=0.05;
-u.Scales.TemperatureK=3;
-u.Scales.WindOffsetNED=[2;2;0.25];
-% Fields not edited above retain the documented example uncertainty scales.
+% Optional overrides in SI units, for example u.Scales.TemperatureK=0.
+% All other scales come from rocketUncertaintyDatabase.
 
 %% Select the nominal flight and outputs.
 % Match the controlled IREC/Canario setup of the preceding Monte Carlo study.

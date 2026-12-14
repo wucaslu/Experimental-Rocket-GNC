@@ -48,11 +48,11 @@ The [legacy replay model](models/legacy/Navigation.slx) still uses the older est
 - `build/` and `results/` are local. Keep tracked test baselines and reference data in `tests/`.
 - Archived inputs live in `data/`. Configuration scripts live in `config/`.
 - **The plant is realistic by default (since 2026-12-11).** The nominal flight
-  carries light Dryden turbulence, sensor temperature errors and a 10 g
-  touchdown crush; the Monte Carlo adds a 0.1° thrust misalignment and a
-  10 K temperature spread. Comparisons with RocketPy or exact laws switch
-  them off (`Weather.TurbulenceW20 = 0`, `Sensor.Thermal.Enabled = 0`,
-  `Rocket.GroundImpactDecel = 0`).
+  carries light Dryden turbulence and a 10 g touchdown crush; the Monte Carlo
+  adds a 0.1° thrust misalignment. Comparisons with RocketPy or exact laws
+  switch them off (`Weather.TurbulenceW20 = 0`, `Rocket.GroundImpactDecel = 0`).
+  The sensor temperature model is off by default since 2026-12-14
+  (`Sensor.Thermal.Enabled = 1` and `u.SensorThermalOffsetK = 10` switch it on).
 - **Results are not flight predictions.** The truth plant matches RocketPy
   1.13.0 on the IREC ascent to within 0.2 m in altitude with those effects
   off (ledger section F, 2026-11-30),

@@ -1,4 +1,4 @@
-function [analysis,figures]=rocketMonteCarloAnalyze(results,options)
+function [analysis,figures,observations]=rocketMonteCarloAnalyze(results,options)
 %ROCKETMONTECARLOANALYZE Summarize and plot scalar Monte Carlo flight results.
 % [ANALYSIS,FIGURES] = rocketMonteCarloAnalyze(RESULTS,OPTIONS) accepts the
 % results table returned by runRocketMonteCarlo. It never runs simulations
@@ -9,7 +9,10 @@ function [analysis,figures]=rocketMonteCarloAnalyze(results,options)
 %   FigureVisible     'on' (default) or 'off'.
 %   MakePlots         true (default); false exports statistics without plots.
 %   CdMaximumMach     Optional Cd table upper Mach limit; default NaN.
-% ANALYSIS contains Summary, Apogee, MetricStatistics and EventFrequencies.
+%   Sampling          pseudorandom (default) or sobol, as in manifest.options.
+%   MeanPrecision     Optional struct of metric names and desired 95% half-widths.
+% ANALYSIS includes convergence by run prefix. OBSERVATIONS gives the
+% eligible values by row for paired and independent-replicate comparisons.
 % FIGURES contains the two
 % figure handles. Exports include PNG/PDF/FIG charts and CSV/MAT/JSON data.
 % Apogee statistics include only observed finite peaks from completed or
@@ -46,6 +49,23 @@ assert((ischar(directory) && (isrow(directory) || isempty(directory))) || ...
     (isstring(directory) && isscalar(directory)), ...
     'RocketMonteCarlo:Directory','OutputDirectory must be a text scalar.');
 directory=char(directory); n=height(results);
+metadata=results.Properties.UserData;
+sampling=string(option(options,'Sampling','pseudorandom'));
+if isstruct(metadata) && isscalar(metadata) && isfield(metadata,'Sampling')
+    assert(~isfield(options,'Sampling') || isequal(sampling,string(metadata.Sampling)), ...
+        'RocketMC:Sampling','Sampling disagrees with campaign metadata.');
+    sampling=string(metadata.Sampling);
+end
+assert(isscalar(sampling) && ismember(sampling,["pseudorandom","sobol"]), ...
+    'RocketMC:Sampling','Unknown sampling design.');
+iid=sampling=="pseudorandom";
+order=(1:n)';
+if ismember('RunId',results.Properties.VariableNames)
+    ids=column(results,'RunId');
+    assert(all(isfinite(ids) & ids>0 & ids==fix(ids)) && numel(unique(ids))==n, ...
+        'RocketMC:RunIds','RunId must contain distinct positive integers.');
+    [~,order]=sort(ids);
+end
 status=repmat("unknown",n,1);
 if ismember('Status',results.Properties.VariableNames)
     status=lower(string(results.Status)); status=status(:);
@@ -74,18 +94,28 @@ spec={ 'ApogeeAGL','m',observed; 'ApogeeErrorM','m',observed; ...
     'MaxMPCIterations','iterations',successful; ...
     'MaxMPCKKTResidual','1',successful; ...
     'MaxMPCConstraintViolation','1',successful; ...
-    'LandingTimeS','model s',landed; 'LandingRangeM','m',landingCoordinates};
-metricRows=cell(size(spec,1),1);
+    'LandingTimeS','model s',landed; 'LandingRangeM','m',landingCoordinates; ...
+    'NavigationPeakAGL','m',observed; 'NavigationPeakTimeS','model s',observed; ...
+    'ApogeeDetectionTimeS','model s',observed; 'ApogeeDetectionLatencyS','s',observed; ...
+    'LoggerApogeeAGL','m',observed; 'LoggerMinusApogeeM','m',observed};
+% These are already reduced to one observation per run and phase. Do not
+% count individual time samples as independent Monte Carlo realizations.
+for phase={'Boost','Coast'}
+    for block={'Attitude','Velocity','Position'}
+        spec(end+1,:)={[block{1} 'NEES' phase{1}],'1',successful}; %#ok<AGROW>
+        spec(end+1,:)={[block{1} 'Coverage95' phase{1}],'1',successful}; %#ok<AGROW>
+    end
+end
+observations=table();
 for k=1:size(spec,1)
     values=column(results,spec{k,1});
     if strcmp(spec{k,1},'ApogeeErrorM'),values=error;end
     if strcmp(spec{k,1},'LandingRangeM'),values=hypot(north,east);end
-    values=values(spec{k,3} & isfinite(values));
-    row=describe(values); row.Metric=string(spec{k,1}); row.Units=string(spec{k,2});
-    metricRows{k}=row;
+    values(~spec{k,3} | ~isfinite(values))=NaN;
+    observations.(spec{k,1})=values;
 end
-metrics=struct2table(vertcat(metricRows{:}));
-metrics=movevars(metrics,{'Metric','Units'},'Before',1);
+[metrics,convergence]=rocketMetricStatistics(observations(order,:),string(spec(:,2)),iid, ...
+    option(options,'MeanPrecision',struct()));
 
 events=eventRow("Completed flights",double(completed),n,"attempted runs");
 events(end+1)=eventRow("Censored flights",double(censored),n,"attempted runs");
@@ -129,9 +159,27 @@ events(end+1)=eventRow("Target overshoot beyond tolerance",flag,nnz(observed),"o
 flag=double(targetError < -tolerance); flag(~targetKnown)=NaN;
 events(end+1)=eventRow("Target undershoot beyond tolerance",flag,nnz(observed),"observed finite apogees");
 events=struct2table(events);
+events.KnownFraction=events.Count./events.Known;
+events.KnownCI95Lower=NaN(height(events),1);
+events.KnownCI95Upper=NaN(height(events),1);
+if iid
+    valid=events.Known>0;
+    m=events.Known(valid); p=events.KnownFraction(valid);
+    z=sqrt(2)*erfinv(.95);
+    center=(m.*p+z^2/2)./(m+z^2);
+    radius=z*sqrt(m.*p.*(1-p)+z^2/4)./(m+z^2);
+    events.KnownCI95Lower(valid)=max(0,center-radius);
+    events.KnownCI95Upper(valid)=min(1,center+radius);
+    events.KnownCI95Lower(events.Count==0 & valid)=0;
+    events.KnownCI95Upper(events.Count==events.Known & valid)=1;
+end
+events.MinPossibleFraction=events.Count./events.Denominator;
+events.MaxPossibleFraction=(events.Count+events.Missing)./events.Denominator;
 interpretation="Conditional on the chosen uncertainty model; small samples have broad uncertainty. Censored flights have unobserved later events. Event categories overlap.";
-if strcmp(char(option(options,'Sampling','pseudorandom')),'sobol')
-    interpretation=interpretation+" Sobol sampling: the runs are not independent draws, so SEM and the Student-t limits are not valid errors; use the spread across SobolReplicate values.";
+if ~iid
+    interpretation=interpretation+" One Sobol scramble. Use rocketMonteCarloCompare on independent replicates for mean intervals.";
+else
+    interpretation=interpretation+" Pointwise 95% intervals use Student t for means, order statistics for quantiles and Wilson scores for known events. Missing outcomes can bias estimates.";
 end
 summary=struct('AttemptedRuns',n,'CompletedFlights',nnz(completed), ...
     'CensoredFlights',nnz(censored),'FailedFlights',nnz(failed), ...
@@ -140,14 +188,14 @@ summary=struct('AttemptedRuns',n,'CompletedFlights',nnz(completed), ...
     'ObservedFiniteApogees',nnz(observed),'ObservedLandings',nnz(landed), ...
     'LandingsWithFiniteCoordinates',nnz(landingCoordinates), ...
     'TargetToleranceM',tolerance,'CdMaximumMach',machLimit, ...
-    'Apogee',describe(apogee(observed)), ...
+    'Sampling',sampling,'Apogee',table2struct(removevars(metrics(1,:),{'Metric','Units'})), ...
     'Interpretation',interpretation);
 apogeeSummary=summary.Apogee;
 apogeeSummary.Std=apogeeSummary.StandardDeviation;
 apogeeSummary.MeanCI95=[apogeeSummary.MeanCI95Lower apogeeSummary.MeanCI95Upper];
 analysis=struct('Summary',summary,'Apogee',apogeeSummary, ...
     'RequestedRuns',n,'ObservedApogees',nnz(observed), ...
-    'MetricStatistics',metrics,'EventFrequencies',events);
+    'MetricStatistics',metrics,'EventFrequencies',events,'Convergence',convergence);
 
 figures=gobjects(0,1);
 if makePlots
@@ -203,10 +251,12 @@ if ~isempty(directory)
     end
     writetable(metrics,fullfile(directory,'analysis-metrics.csv'));
     writetable(events,fullfile(directory,'analysis-events.csv'));
+    writetable(convergence,fullfile(directory,'analysis-convergence.csv'));
     save(fullfile(directory,'analysis.mat'),'analysis');
     serializable=struct('Summary',summary,'Apogee',apogeeSummary, ...
         'RequestedRuns',n,'ObservedApogees',nnz(observed), ...
-        'MetricStatistics',table2struct(metrics),'EventFrequencies',table2struct(events));
+        'MetricStatistics',table2struct(metrics),'EventFrequencies',table2struct(events), ...
+        'Convergence',table2struct(convergence));
     file=fopen(fullfile(directory,'analysis.json'),'w');
     assert(file>=0,'RocketMonteCarlo:Export','Cannot open analysis.json for writing.');
     cleanup=onCleanup(@() fclose(file));
@@ -226,30 +276,6 @@ if ismember(name,results.Properties.VariableNames)
         'RocketMonteCarlo:MetricColumn','%s must be a real scalar numeric column.',name);
     value=double(raw);
 end
-end
-
-function row=describe(values)
-values=values(:); values=sort(values(isfinite(values))); count=numel(values);
-row=struct('N',count,'Mean',NaN,'SampleVariance',NaN,'EmpiricalVariance',NaN, ...
-    'StandardDeviation',NaN,'SEM',NaN,'MeanCI95Lower',NaN,'MeanCI95Upper',NaN, ...
-    'Minimum',NaN,'P025',NaN,'P05',NaN,'P25',NaN,'Median',NaN, ...
-    'P75',NaN,'P95',NaN,'P975',NaN,'Maximum',NaN);
-if count==0,return;end
-row.Mean=mean(values); row.EmpiricalVariance=mean((values-row.Mean).^2);
-row.Minimum=values(1); row.Maximum=values(end);
-probabilities=[.025 .05 .25 .5 .75 .95 .975];
-indices=1+(count-1)*probabilities; lower=floor(indices); upper=ceil(indices);
-lowValues=reshape(values(lower),1,[]); highValues=reshape(values(upper),1,[]);
-q=lowValues+(indices-lower).*(highValues-lowValues);
-fields={'P025','P05','P25','Median','P75','P95','P975'};
-for k=1:numel(fields),row.(fields{k})=q(k);end
-if count<2,return;end
-row.SampleVariance=sum((values-row.Mean).^2)/(count-1);
-row.StandardDeviation=sqrt(row.SampleVariance); row.SEM=row.StandardDeviation/sqrt(count);
-degrees=count-1; beta=betaincinv(.05,degrees/2,.5);
-tCritical=sqrt(degrees*(1/beta-1));
-row.MeanCI95Lower=row.Mean-tCritical*row.SEM;
-row.MeanCI95Upper=row.Mean+tCritical*row.SEM;
 end
 
 function row=eventRow(name,flags,denominator,basis)

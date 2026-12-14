@@ -24,8 +24,9 @@ function [results,cases,summary] = runRocketMonteCarlo(numRuns,options)
 % records what the campaign used, derived from them (review item INT-12).
 % No persistent variables, set_param, model saving or base-workspace writes.
 % Model must be open: its existing PostLoadFcn writes sensor settings to base.
-% Outputs: manifest.mat, samples.csv, results.csv, summary.json, optional
-% plots and full run MAT files in a unique campaign directory by default.
+% Outputs include uncertainty-register.csv, validation-matrix.csv,
+% manifest.mat, samples.csv, results.csv, summary.json, optional
+% analysis statistics for simulated campaigns, optional plots and full run MAT files.
 
 if nargin<1,numRuns=100;end
 validateattributes(numRuns,{'numeric'},{'real','finite','scalar','integer','positive'});
@@ -86,6 +87,10 @@ assert(~isfile(fullfile(folder,'manifest.mat')),'RocketMC:ExistingCampaign', ...
     'This directory already contains a campaign. Choose a new OutputDirectory.');
 if ~isfolder(folder),mkdir(folder);end
 options.OutputDirectory=folder;
+[~,uncertaintyRegister]=rocketUncertaintyDatabase(options,nominal);
+validationMatrix=rocketValidationMatrix(uncertaintyRegister);
+writetable(uncertaintyRegister,fullfile(folder,'uncertainty-register.csv'));
+writetable(validationMatrix,fullfile(folder,'validation-matrix.csv'));
 blank=rocketMonteCarloMetrics([],nominal,1,0,options.TargetToleranceM);
 rows=repmat(blank,numRuns,1);
 caseTemplate=struct('RunId',0,'Sample',struct(),'Variables',struct(), ...
@@ -106,7 +111,8 @@ for index=1:numRuns
     end
 end
 % Save all draws before execution, so interrupted campaigns retain provenance.
-save(fullfile(folder,'manifest.mat'),'nominal','options','cases','-v7.3');
+save(fullfile(folder,'manifest.mat'),'nominal','options','cases', ...
+    'uncertaintyRegister','validationMatrix','-v7.3');
 sampleRows=flattenSamples(cases);
 writetable(sampleRows,fullfile(folder,'samples.csv'));
 if options.RunSimulations
@@ -177,7 +183,10 @@ for index=1:numRuns
     writetable(struct2table(rows(1:index)),fullfile(folder,'results.csv'));
 end
 results=struct2table(rows);
+results.Properties.UserData=struct('Sampling',string(options.Sampling));
 summary=summarize(results,options,nominal,cases);
+summary.UncertaintyRegister='uncertainty-register.csv';
+summary.ValidationMatrix='validation-matrix.csv';
 if options.RunSimulations
     summary.ModelParametersRestored=strcmp(originalInit,get_param(model,'InitFcn')) && ...
         strcmp(originalStop,get_param(model,'StopTime')) && ...
@@ -190,6 +199,12 @@ end
 save(fullfile(folder,'campaign.mat'),'results','summary','options','cases','nominal','-v7.3');
 writetable(results,fullfile(folder,'results.csv'));
 writelines(jsonencode(summary,PrettyPrint=true),fullfile(folder,'summary.json'));
+if options.RunSimulations
+    statsOptions=options;
+    statsOptions.MakePlots=false;
+    statsOptions.CdMaximumMach=max(nominal.CdLookup.MachBreakpoints);
+    rocketMonteCarloAnalyze(results,statsOptions);
+end
 if options.MakePlots && options.RunSimulations,makePlots(results,folder);end
 fprintf('Monte Carlo saved: %s\n',folder);
 end
@@ -253,7 +268,8 @@ for k=1:numel(names)
     validateattributes(value,{'numeric'},{'real','finite','nonnegative'});
     assert(isequal(size(value),size(defaults.Uncertainty.(names{k}))), ...
         'RocketMC:UncertaintyShape','Wrong uncertainty size: %s.',names{k});
-    if strcmp(options.UncertaintyDistribution,'uniform') && endsWith(names{k},'Relative')
+    if strcmp(options.UncertaintyDistribution,'uniform') && endsWith(names{k},'Relative') ...
+            && ~strcmp(names{k},'SensorSystematicRelative')
         assert(all(value(:)<1/sqrt(3)),'RocketMC:UniformSupport', ...
             'Uniform positive multipliers require %s < 1/sqrt(3).',names{k});
     end

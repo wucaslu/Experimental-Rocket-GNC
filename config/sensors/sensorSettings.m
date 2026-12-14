@@ -100,9 +100,10 @@ else
 end
 
 %% Sensor temperature (review item SEN-21)
-% Temperature-dependent errors of the gyroscope, accelerometer and barometer,
-% on by default since 2026-12-11 (decision 34; Enabled = 0 restores the
-% flights before SEN-21). The
+% Temperature-dependent errors of the gyroscope, accelerometer and barometer.
+% Off by default since 2026-12-14 (review-issues.md decision 38; on from
+% 2026-12-11, decision 34); Enabled = 1 switches them on with the profile
+% below. The
 % block Sensors/Sensor_temperature computes the die temperature minus the
 % calibration temperature,
 %   dT(t) = OffsetK + WarmupK*(1 - exp(-(t - PowerOnTime)/WarmupTauS))
@@ -123,7 +124,7 @@ end
 % SEN-21), warms 5 K more after power-on and cools 1 K per km in flight
 % (-3.5 K at the IREC apogee). Monte Carlo spreads the offset by
 % u.SensorThermalOffsetK and draws the coefficient signs.
-Sensor.Thermal.Enabled = 1;                   % 1 = add the temperature errors, 0 = off
+Sensor.Thermal.Enabled = 0;                   % 1 = add the temperature errors, 0 = off (default)
 Sensor.Thermal.OffsetK = 10;                  % [K] die minus calibration temperature at power-on
 Sensor.Thermal.WarmupK = 5;                   % [K] self-heating rise after power-on
 Sensor.Thermal.WarmupTauS = 300;              % [s] self-heating time constant

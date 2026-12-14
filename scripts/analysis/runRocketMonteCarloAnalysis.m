@@ -2,7 +2,7 @@ function [results,analysis,cases,figures] = runRocketMonteCarloAnalysis(n,u,opti
 %RUNROCKETMONTECARLOANALYSIS Run N coupled flights and plot their distributions.
 % [RESULTS,ANALYSIS,CASES,FIGURES] = RUNROCKETMONTECARLOANALYSIS(N,U,OPTIONS)
 % runs the open NavigationRocketPlant model with temporary SimulationInputs.
-% N is a positive integer number of independent sampled flights.
+% N is a positive integer number of sampled flights.
 % U is a scalar uncertainty structure:
 %   U.Distribution = 'normal-lognormal' (default) or 'uniform'.
 %   U.Scales = per-parameter numeric uncertainty scales, with names/units
@@ -11,6 +11,7 @@ function [results,analysis,cases,figures] = runRocketMonteCarloAnalysis(n,u,opti
 %   U.TruncationSigma = underlying normal cutoff, default 3. This cutoff is
 %                       ignored for uniform draws.
 % A plain structure of scale fields is also accepted for existing workflows.
+% With U empty, uncertainty overrides in OPTIONS are preserved.
 % Normal/lognormal scales are additive sigma or relative coefficient of
 % variation before truncation. Uniform scales are standard deviations: errors
 % are +/-sqrt(3)*sigma and multipliers 1 +/-sqrt(3)*relativeSigma. Uniform
@@ -36,19 +37,21 @@ function [results,analysis,cases,figures] = runRocketMonteCarloAnalysis(n,u,opti
 
 if nargin<1,n=10;end
 validateattributes(n,{'numeric'},{'real','finite','scalar','integer','positive'});
-navigationDirectory=fileparts(fileparts(fileparts(mfilename('fullpath'))));
 previousPath=path;pathCleanup=onCleanup(@() path(previousPath));
 
 defaults=rocketMonteCarloSettings();
+if nargin<3,options=struct();end
+assert(isstruct(options) && isscalar(options),'RocketMC:Options', ...
+    'options must be a scalar structure.');
 if nargin<2 || isempty(u)
     u=struct('Distribution',defaults.UncertaintyDistribution, ...
         'Scales',defaults.Uncertainty,'TruncationSigma',defaults.TruncationSigma);
+    if isfield(options,'Uncertainty'),u.Scales=options.Uncertainty;end
+    if isfield(options,'UncertaintyDistribution'),u.Distribution=options.UncertaintyDistribution;end
+    if isfield(options,'TruncationSigma'),u.TruncationSigma=options.TruncationSigma;end
 end
-if nargin<3,options=struct();end
 assert(isstruct(u) && isscalar(u),'RocketMC:Uncertainty', ...
     'u must be a scalar structure of Distribution, Scales and TruncationSigma.');
-assert(isstruct(options) && isscalar(options),'RocketMC:Options', ...
-    'options must be a scalar structure.');
 if any(isfield(u,{'Distribution','Scales','TruncationSigma'}))
     allowed={'Distribution','Scales','TruncationSigma'};
     assert(all(ismember(fieldnames(u),allowed)),'RocketMC:UncertaintyField', ...
@@ -72,7 +75,13 @@ analysisOptions=saved.options;
 analysisOptions.MakePlots=makePlots && analysisOptions.RunSimulations;
 analysisOptions.CdMaximumMach=max(saved.nominal.CdLookup.MachBreakpoints);
 if analysisOptions.RunSimulations
-    [analysis,figures]=rocketMonteCarloAnalyze(results,analysisOptions);
+    if analysisOptions.MakePlots
+        [analysis,figures]=rocketMonteCarloAnalyze(results,analysisOptions);
+    else
+        savedAnalysis=load(fullfile(runSummary.OutputDirectory,'analysis.mat'),'analysis');
+        analysis=savedAnalysis.analysis;
+        figures=gobjects(0,1);
+    end
     analysis.RunSummary=runSummary;
     analysis.Uncertainty=saved.options.Uncertainty;
     analysis.UncertaintyDistribution=saved.options.UncertaintyDistribution;

@@ -78,11 +78,11 @@ Where the main knobs live:
 | `rocketMotorSettings.m`, `mandioca_2024/`, `rocketpy_calisto/` | Thrust curves and grain data |
 | `weatherSettings.m`, `weatherForecastSettings.m`, `weatherSourceSettings.m` | Atmosphere, wind, gusts, Dryden turbulence (`Weather.TurbulenceW20`, light 15 kt by default, 0 = off), forecast source |
 | `config/environment/magneticFieldSettings.m`, `config/environment/IGRF14.m` | Magnetic field: IGRF-14 at the flight date (`Environment.IGRF.DecimalYear`), used by the truth and the onboard field blocks |
-| `sensorSettings.m` | Sensor error models and profiles; the sensor temperature model (`Sensor.Thermal`, on by default: die 10 K above the calibration temperature, 5 K warm-up, -1 K/km in flight; `Enabled = 0` turns it off) |
+| `sensorSettings.m` | Sensor error models and profiles; the sensor temperature model (`Sensor.Thermal`, off by default since 2026-12-14; `Enabled = 1` turns it on: die 10 K above the calibration temperature, 5 K warm-up, -1 K/km in flight) |
 | `mekfSettings.m` | MEKF process and measurement noise, gates and options |
 | `navCalibrationSettings.m` | Onboard calibration source |
 | `airbrakeSettings.m`, `airbrakeLQRSettings.m`, `airbrakeMPCSettings.m` | Control law and its settings |
-| `rocketMonteCarloSettings.m` | Monte Carlo seed, distributions and uncertainty scales; on by default: thrust misalignment (`u.ThrustMisalignmentRad`, 0.1°; skipped with a warning for a `MomentumModel` 1 vehicle), the magnetic field anomaly (`u.MagneticAnomalyNT`, WMM2025 error model) and the sensor temperature spread (`u.SensorThermalOffsetK`, 10 K); off: the thrust-line offset (`u.ThrustOffsetM`) and the sinusoid gusts (`u.AdditionalGustRmsNED`, replaced by the Dryden field); `TurbulenceW20` = [] keeps the nominal light turbulence |
+| `rocketMonteCarloSettings.m` | Monte Carlo seed, distributions and uncertainty scales; on by default: thrust misalignment (`u.ThrustMisalignmentRad`, 0.1°; skipped with a warning for a `MomentumModel` 1 vehicle), the magnetic field anomaly (`u.MagneticAnomalyNT`, WMM2025 error model); off: the sensor temperature spread (`u.SensorThermalOffsetK`, 0 since 2026-12-14; 10 K with the temperature model on), the thrust-line offset (`u.ThrustOffsetM`) and the sinusoid gusts (`u.AdditionalGustRmsNED`, replaced by the Dryden field); `TurbulenceW20` = [] keeps the nominal light turbulence |
 
 In the IREC configuration the airbrakes are disabled (`Airbrake.Enabled = 0`)
 because the supplied vehicle has only a nominal drag curve, so there is no

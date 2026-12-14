@@ -28,3 +28,136 @@ turbulence seed, like the sensor noise seeds, is renewed only when
 everything from one substream in that order; reproduce them from git history.
 `runRocketMonteCarloAnalysis` and the script `rocketMonteCarloAnalysis.m` add
 distribution plots.
+
+## Uncertainty and validation records
+
+[rocketUncertaintyDatabase](../../config/simulation/rocketUncertaintyDatabase.m)
+owns all 45 default scales. Edit that list once to change project assumptions.
+Use `options.Uncertainty` for individual campaigns. The runner merges partial
+overrides before writing `uncertainty-register.csv` and `validation-matrix.csv`
+and saves the two tables in `manifest.mat`, including for draw-only runs.
+For `runRocketMonteCarloAnalysis(n,[],options)`, the empty second argument
+keeps uncertainty settings from `options`. An explicit uncertainty argument
+takes precedence.
+
+```matlab
+setupRocketGNC;
+o = rocketMonteCarloSettings();
+[scales, register] = rocketUncertaintyDatabase(o);
+evidence = rocketValidationMatrix(register);
+[~,~,s] = runRocketMonteCarlo(2,struct('RunSimulations',false));
+m = load(fullfile(s.OutputDirectory,'manifest.mat'));
+m.uncertaintyRegister(m.uncertaintyRegister.ValidationID=="THERMAL",:)
+```
+
+The register has a row per scalar component in MATLAB index order. Draw
+nominals and support are in the sampler's coordinates before clipping,
+normalization or other physical transformations. See `m.nominal` for the
+initialized physical parameters and `m.cases` for realizations. A zero scale
+leaves the corresponding nominal setting in place. Model switches can also
+make a draw inactive, for example when initial attitude comes from alignment.
+
+- An offset uses the underlying standard deviation in the listed units.
+  A positive multiplier uses a relative standard deviation before truncation.
+  The normal family truncates the underlying normal variable at
+  `TruncationSigma`. Uniform support extends √3 times the scale on each side.
+  Gust amplitudes take the absolute value of the draw.
+- `SensorSystematicRelative` scales the absolute values of the selected sensor
+  profile. The IMU shares a board rotation. See `m.nominal.Sensor` for the
+  individual profile values. The register describes dependencies without
+  estimating correlations from absent data.
+- The second argument to `rocketUncertaintyDatabase(o,m.nominal)` adds the
+  initialized gyro, accelerometer and pressure thermal coefficients. With
+  thermal dispersion on, treating a typical magnitude as a standard deviation
+  remains an assumption. With zero thermal dispersion the signed nominal
+  coefficients stay fixed. The nominal thermal model may still be enabled.
+- [NIST TN 1297 §4](https://www.nist.gov/pml/nist-technical-note-1297/nist-tn-1297-4-type-b-evaluation-standard-uncertainty)
+  explains why a specified limit, a confidence interval and a typical value
+  require different treatment. Record the source, revision, applicable range
+  and conversion before changing a scale.
+
+The [experimental validation matrix](../../data/validation/experimental-validation.csv)
+links each `ValidationID` to ledger issues, measurement conditions, metrics and
+uncertainty sources. The exported matrix also lists related parameters.
+Blank evidence columns mean the claim lacks a linked record. Keep the hardware
+identifier, dataset and evidence paths alongside the measurement, including
+units and coverage factor in `MeasuredUncertainty`. Enter globally unique
+session IDs separated by spaces. The loader checks for disjoint fit and
+validation sets within each row. Mark a claim `Partial` while evidence is
+incomplete. `Validated` requires a validation session, dataset, evidence path,
+measured uncertainty and range. The loader checks metadata only. A reviewer
+must inspect the measurements. Simulation checks alone cannot validate hardware.
+
+## Confidence and convergence
+
+For a saved campaign, use its sampling settings. A CSV loses table metadata.
+The following example writes to a new directory without changing the campaign.
+
+```matlab
+d = load(fullfile(folder,'campaign.mat'),'results','options','nominal');
+o = d.options;
+o.MakePlots = false;
+o.OutputDirectory = tempname(fullfile(pwd,'results'));
+o.CdMaximumMach = max(d.nominal.CdLookup.MachBreakpoints);
+o.MeanPrecision = struct('ApogeeAGL',2); % illustrative 2 m half-width
+a = rocketMonteCarloAnalyze(d.results,o);
+a.Convergence(a.Convergence.Metric=="ApogeeAGL",:)
+```
+
+Both `runRocketMonteCarlo` and `runRocketMonteCarloAnalysis` write statistics
+automatically after simulations. The latter also returns the analysis structure.
+`analysis-metrics.csv`, `analysis-events.csv` and `analysis-convergence.csv`
+are also available through `analysis.mat` and `analysis.json`.
+
+- Prefixes contain 1, 2, 4, … attempts plus the full campaign, sorted by
+  `RunId` when available. `N` counts usable observations for each metric.
+  `Missing` includes failed, ineligible and unobserved values. Censored runs
+  can contribute an observed peak without contributing a landing.
+  Phase consistency and coverage use one summary per flight. Physical,
+  estimated and logger peaks have separate rows. Absent channels in older
+  tables yield zero usable observations for those metrics.
+- For independent pseudorandom trials the mean uses a two-sided Student t
+  interval. For P05, median and P95 the analysis inverts the
+  [binomial sign test](https://people.stat.sc.edu/Hitchcock/notes518fall13sec3132.pdf)
+  using order statistics. An unavailable endpoint remains NaN. For example,
+  100 ordered values give median bounds at ranks 40 and 61.
+- Event `KnownFraction` and [Wilson intervals](https://itl.nist.gov/div898/handbook/prc/section2/prc241.htm)
+  use only known outcomes. `FractionOfDenominator` retains the historical
+  denominator. Min/max possible fractions allow every missing case to be
+  either false or true. These bounds describe missingness, not sampling error.
+- All intervals are pointwise 95% estimates conditional on the input model
+  and the observation rules. Selective failures can bias observed outcomes.
+  `PrecisionStatus` compares the mean half-width with the requested precision
+  in that metric's units. With no requested precision the status is
+  `unspecified`. These checks do not authorize sequential stopping or certify
+  compliance. Choose a sample size independently of the final evaluation.
+
+### Comparing saved campaigns
+
+```matlab
+paired = rocketMonteCarloCompare([string(folderA) string(folderB)],"paired");
+sobol = rocketMonteCarloCompare(replicateFolders,"sobol");
+```
+
+Use a string array of campaign directories. The paired pseudorandom comparison
+computes **B minus A** for each common observed pair, after matching unique
+run IDs and checking the seed and saved sample structures. For an intentional
+change, list the changed top-level sample fields as a third argument, for
+example `"NavCalibrationSeed"`. Inspect the nominal settings and keep every
+other design choice fixed. Unmatched draws raise an error. The reported
+percentiles describe within-pair differences.
+
+A single Sobol scramble only supplies descriptive statistics. Use equal
+power-of-two campaign sizes, identical nominal inputs and settings, and
+at least two distinct randomizations. Different campaign seeds with randomized
+noise are appropriate for averaging over noise. At one fixed seed, distinct
+`SobolReplicate` values share the sensor noise seeds across campaigns.
+The report flags that conditional interpretation. It rejects duplicate or
+partially repeated seed designs. Each complete replicate contributes one mean
+to the [replicate t interval](https://www.gerad.ca/en/papers/G-2023-67).
+An incomplete metric has no interval. In this report the convergence axis
+counts replicates and `ObservedPerReplicate` records usable runs. The interval
+does not extend to pooled Sobol percentiles or event frequencies.
+
+Run `assertSuccess(runtests('tests/unit/testRocketMonteCarloConfidence.m'))`
+after setup to check the statistics and record links without flying the model.

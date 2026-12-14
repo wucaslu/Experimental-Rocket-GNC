@@ -98,6 +98,12 @@ Rocket.MainAttachment = [0; 0; 0.5];
 % reset.
 Rocket.GroundImpactDecel = 10*9.80665;    % [m/s^2]
 Rocket.IMUOffset = [0; 0; 0];              % fixed IMU station from body O [m]
+% Physical airbrake servo (review item ACT-05), read only by the Actuator
+% block; Control keeps its own assumption in Airbrake.MaxLevelRate. 0: the
+% servo slews at Control's assumed rate (default until bench step tests exist,
+% ACT-06). >0: the servo's own slew limit [level/s], which may differ from
+% Control's. Control law mode 1 applies its command directly either way.
+Rocket.AirbrakeMaxLevelRate = 0;           % [1/s]
 
 % Apply the selected example's geometry and recovery properties. The motor
 % settings also prepare its thrust data and translate component centroids.

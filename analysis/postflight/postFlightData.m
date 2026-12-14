@@ -197,6 +197,26 @@ if D.Has.Innovations
     g = lg.Gnss.X; m = lg.Mag.X;
     sm.GnssAccepted = nnz(g(:,1) > 0.5 & g(:,2) > 0.5); sm.GnssRejected = nnz(g(:,1) > 0.5 & g(:,2) < 0.5);
     sm.MagAccepted = nnz(m(:,3) > 0 & m(:,2) > 0.5); sm.MagRejected = nnz(m(:,3) > 0 & m(:,2) < 0.5);
+    % Mean NIS per degree of freedom of the accepted updates after ignition
+    % (1 for a consistent filter; PA-04). Barometer NIS is 1 dof.
+    b = lg.Baro.X; flown = @(tt) tt - R.IgnitionTime >= 0;
+    okG = g(:,1) > 0.5 & g(:,2) > 0.5 & flown(lg.Gnss.t);
+    okM = m(:,3) > 0 & m(:,2) > 0.5 & flown(lg.Mag.t);
+    okB = b(:,7) > 0.5 & flown(lg.Baro.t);
+    sm.InnovationNisPerDof = struct('Gnss',meanOrNaN(g(okG,3))/3,'Magnetometer',meanOrNaN(m(okM,1))/3, ...
+        'Barometer',meanOrNaN(b(okB,10)),'Updates',[nnz(okG) nnz(okM) nnz(okB)]);
+end
+% Apogee reported four ways, each with its datum and time (PA-16).
+flightMask = T >= 0;
+if isfinite(ev.Landing), flightMask = flightMask & T <= ev.Landing; end
+phT = []; phL = [];
+if D.Has.Phase, phT = lg.Phase.t - R.IgnitionTime; phL = lg.Phase.X(:,1); end
+sm.Apogee = rocketApogeeReport(T,tr.HeightAGL,dv.HeightNav,wx(:,5),pad,flightMask,phT,phL);
+% NEES and 95 % covariance coverage per block and truth phase (PA-04).
+if D.Has.Covariance
+    windows = struct('Boost',[ev.Liftoff ev.Burnout],'Coast',[ev.Burnout ev.Apogee], ...
+        'Descent',[ev.Apogee ev.Landing]);
+    sm.Consistency = rocketNavigationConsistency(T,[er.Att er.Vel er.Pos],lg.Covariance,windows);
 end
 if D.Has.Airbrake
     act = ct.Actuator; dt = median(diff(t));
@@ -226,6 +246,10 @@ end
 
 function v = firstOf(a)
 if isempty(a), v = NaN; else, v = a(1); end
+end
+
+function v = meanOrNaN(a)
+if isempty(a), v = NaN; else, v = mean(a); end
 end
 
 function v = eventTime(tAbs,R)

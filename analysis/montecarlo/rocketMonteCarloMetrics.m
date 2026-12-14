@@ -8,6 +8,9 @@ function row=rocketMonteCarloMetrics(out,vars,runId,elapsed,targetTolerance)
 % WeatherTruth and MC_Attitude/Velocity/Position/GyroBias/AccelBias Datasets.
 % Historical AirbrakeLQRDiagnostics is accepted when the generic guidance
 % log is absent. Both guidance logs contain 24 scalar diagnostic channels.
+% Optional logs: FlightPhase (onboard apogee detection, PA-16) and
+% MekfCovariance (NEES and covariance coverage per phase, PA-04); without
+% them those fields stay NaN.
 % q/p/v Dataset elements are truth then Navigation; bias elements are
 % Navigation then truth. Quaternions are scalar-last body-to-NED. Root
 % position is [North, East, absolute MSL Up]; velocity is NEU.
@@ -164,6 +167,85 @@ if any(postIgnition)
 end
 % Positive means Navigation's absolute Up exceeds the true height at peak.
 row.PeakNavigationHeightErrorM=-positionError(peakIndex,3);
+
+% Apogee reported four ways (review item PA-16): the physical apogee above,
+% the Navigation peak, the onboard detection (first Flight Phase DESCENT
+% sample) and an ideal COTS barometric logger (standard-atmosphere pressure
+% altitude of the true static pressure, WeatherTruth column 5, referenced to
+% the mean pad pressure over the 10 s before ignition - 1 s). Heights above
+% the pad, times absolute model seconds; NaN until apogee is observed.
+ignition=vars.Rocket.IgnitionTime;
+padMask=time>ignition-11 & time<ignition-1;
+if ~any(padMask),padMask=time<ignition;end
+flightMask=time>=ignition;
+if row.FlightLanded,flightMask=flightMask & time<=time(landingIndex);end
+phaseTime=[];phaseLevel=[];
+if ismember('FlightPhase',out.who)
+    [phaseTime,phaseLevel]=logRows(out.FlightPhase);
+end
+if row.ApogeeObserved
+    apogee=rocketApogeeReport(time,-truth(:,3),pNavNeu(:,3)-vars.LLA0(3), ...
+        weather(:,5),padMask,flightMask,phaseTime,phaseLevel);
+    row.NavigationPeakAGL=apogee.Estimated.PeakM;
+    row.NavigationPeakTimeS=apogee.Estimated.PeakTimeS;
+    row.ApogeeDetectionTimeS=apogee.Detection.TimeS;
+    row.ApogeeDetectionLatencyS=apogee.Detection.LatencyS;
+    row.LoggerApogeeAGL=apogee.Logger.PeakM;
+    row.LoggerMinusApogeeM=apogee.Logger.MinusPhysicalM;
+end
+
+% Navigation consistency per block and truth phase (review item PA-04):
+% mean NEES/3 and the fraction of samples inside the chi-square(3) 95 %
+% point, boost = liftoff to burnout, coast = burnout to apogee. Needs the
+% MekfCovariance log; NaN without it or before the phase ends.
+if ismember('MekfCovariance',out.who) && isfield(vars.Rocket,'Motor')
+    covariance=covarianceSamples(out.MekfCovariance,time);
+    qT=qTruth./qTruthNorm;qN=qNav./qNavNorm;
+    attitudeVector=zeros(numel(time),3);
+    for k=1:numel(time)
+        dq=quatMultiply([-qN(k,1:3).';qN(k,4)],qT(k,:).');
+        if dq(4)<0,dq=-dq;end
+        attitudeVector(k,:)=2*dq(1:3).';
+    end
+    velocityError=(vNavNeu-vTruthNeu).*[1 1 -1];
+    liftoff=time(find(truth(:,14)>=1 & time>=ignition,1));
+    burnout=ignition+vars.Rocket.Motor.StaticFire.Time(end);
+    apogeeTime=NaN;
+    if row.ApogeeObserved,apogeeTime=row.ApogeeTimeS;end
+    if isempty(liftoff),liftoff=NaN;end
+    consistency=rocketNavigationConsistency(time, ...
+        [attitudeVector,velocityError,positionError],covariance, ...
+        struct('Boost',[liftoff burnout],'Coast',[burnout apogeeTime]));
+    for phaseName={'Boost','Coast'}
+        for block={'Attitude','Velocity','Position'}
+            r=consistency.(phaseName{1}).(block{1});
+            row.([block{1} 'NEES' phaseName{1}])=r.ANEES;
+            row.([block{1} 'Coverage95' phaseName{1}])=r.Coverage95;
+        end
+    end
+end
+end
+
+function [t,X]=logRows(ts)
+% Time and samples [n x width] of a To Workspace timeseries.
+t=double(ts.Time(:));raw=double(ts.Data);
+if ts.IsTimeFirst
+    X=reshape(raw,numel(t),[]);
+else
+    X=reshape(permute(raw,[ndims(raw),1:ndims(raw)-1]),numel(t),[]);
+end
+end
+
+function P=covarianceSamples(ts,time)
+% MEKF covariance [m x m x numel(time)], previous-sample hold onto time.
+raw=double(ts.Data);sourceTime=double(ts.Time(:));
+if size(raw,3)~=numel(sourceTime),raw=permute(raw,[2 3 1]);end
+assert(size(raw,3)==numel(sourceTime) && size(raw,1)==size(raw,2) && size(raw,1)>=9, ...
+    'RocketMonteCarlo:Covariance','Expected an m x m x n MekfCovariance log (m >= 9).');
+[sourceTime,last]=unique(sourceTime,'last');raw=raw(:,:,last);
+index=interp1(sourceTime,(1:numel(sourceTime)).',time,'previous','extrap');
+index(isnan(index))=1;
+P=raw(:,:,index);
 end
 
 function row=blankRow(runId,elapsed)
@@ -178,7 +260,15 @@ row=struct('RunId',runId,'Status',"failed",'Message',"", ...
     'MaxMPCIterations',NaN,'MaxMPCKKTResidual',NaN,'MaxMPCConstraintViolation',NaN, ...
     'LowTargetUpdates',NaN, ...
     'HighTargetUpdates',NaN,'MaxPositionErrorM',NaN,'PositionRMSEM',NaN, ...
-    'MaxAttitudeErrorDeg',NaN,'AttitudeRMSEDeg',NaN,'PeakNavigationHeightErrorM',NaN);
+    'MaxAttitudeErrorDeg',NaN,'AttitudeRMSEDeg',NaN,'PeakNavigationHeightErrorM',NaN, ...
+    'NavigationPeakAGL',NaN,'NavigationPeakTimeS',NaN,'ApogeeDetectionTimeS',NaN, ...
+    'ApogeeDetectionLatencyS',NaN,'LoggerApogeeAGL',NaN,'LoggerMinusApogeeM',NaN, ...
+    'AttitudeNEESBoost',NaN,'AttitudeCoverage95Boost',NaN, ...
+    'VelocityNEESBoost',NaN,'VelocityCoverage95Boost',NaN, ...
+    'PositionNEESBoost',NaN,'PositionCoverage95Boost',NaN, ...
+    'AttitudeNEESCoast',NaN,'AttitudeCoverage95Coast',NaN, ...
+    'VelocityNEESCoast',NaN,'VelocityCoverage95Coast',NaN, ...
+    'PositionNEESCoast',NaN,'PositionCoverage95Coast',NaN);
 end
 
 function data=scopeSamples(dataset,index,time,width)

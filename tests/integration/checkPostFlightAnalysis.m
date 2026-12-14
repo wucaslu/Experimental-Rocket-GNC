@@ -14,6 +14,12 @@ function report = checkPostFlightAnalysis(outputDirectory)
 %   P6 with every optional log group marked missing the figures are still
 %      written (panels say "not available");
 %   P7 the model is not modified (file SHA-256 and dirty flag);
+%   P8 apogee reported four ways (PA-16): the physical apogee equals the
+%      height peak, the Navigation peak, the onboard detection and the
+%      logger reading are present, the detection follows the apogee and the
+%      logger peaks at it;
+%   P9 consistency by phase (PA-04): the summary's coast attitude NEES/3
+%      equals the mean of the per-sample NEES the figures plot;
 %   INFO rows: the flight numbers of summary.json.
 % report = checkPostFlightAnalysis(outputDirectory) also writes
 % post-flight-analysis-checks.json and keeps the figures there.
@@ -113,6 +119,28 @@ add('P7','model file unchanged and not dirty',double(~strcmp(shaBefore,shaAfter)
     double(strcmp(get_param(modelName,'Dirty'),'on')),0,'== 0', ...
     strcmp(shaBefore,shaAfter) && strcmp(get_param(modelName,'Dirty'),'off'),shaAfter(1:12));
 
+%% P8 apogee reported four ways (PA-16)
+ap = sm.Apogee;
+ok8a = abs(ap.Physical.HeightM - sm.ApogeeHeightAGLM) <= 1e-9 && ...
+    all(isfinite([ap.Estimated.PeakM ap.Estimated.PeakTimeS ap.Detection.TimeS ap.Logger.PeakM ap.Logger.PeakTimeS]));
+add('P8a','apogee four ways: physical = the height peak; Navigation peak, detection and logger reported', ...
+    [ap.Physical.HeightM ap.Estimated.PeakM ap.Logger.PeakM],NaN,'all finite',ok8a,'summary.Apogee');
+add('P8b','onboard detection (DESCENT) after the physical apogee',ap.Detection.LatencyS,NaN, ...
+    '0 <= latency < 3 s',ap.Detection.LatencyS >= 0 && ap.Detection.LatencyS < 3,'FlightPhase');
+add('P8c','logger peak (lowest static pressure) at the physical apogee',ap.Logger.PeakTimeS - ap.Physical.TimeS,0, ...
+    '|dt| <= 0.1 s',abs(ap.Logger.PeakTimeS - ap.Physical.TimeS) <= 0.1,'WeatherTruth pressure');
+
+%% P9 consistency by phase (PA-04)
+okFields = isfield(sm,'Consistency') && all(isfield(sm.Consistency,{'Boost','Coast','Descent'}));
+coast = D.T >= ev.Burnout & D.T < ev.Apogee;
+e9 = Inf;
+if okFields
+    e9 = abs(sm.Consistency.Coast.Attitude.ANEES - mean(D.Err.Nees(coast,1)));
+    okFields = okFields && sm.Consistency.Boost.Velocity.Samples > 0 && sm.Consistency.Coast.Position.Samples == nnz(coast);
+end
+add('P9','summary coast attitude NEES/3 equals the figure''s per-sample NEES over the coast window',e9,0, ...
+    '<= 1e-9',okFields && e9 <= 1e-9,'summary.Consistency vs D.Err.Nees');
+
 %% INFO
 add('I1','apogee [m AGL] / time [s]',[sm.ApogeeHeightAGLM sm.ApogeeTimeS],NaN,'info',[],'truth');
 add('I2','rail exit speed / max speed [m/s] / max Mach',[sm.RailExitSpeedMps sm.MaxSpeedMps sm.MaxMach],NaN,'info',[],'truth');
@@ -125,6 +153,19 @@ add('I5','descent drogue / main [m/s], analytic',[sm.DrogueDescentMps sm.DrogueT
     NaN,'info',[],'truth');
 add('I6','landing time [s] / range [m]',[ev.Landing sm.LandingRangeM],NaN,'info',[],'truth');
 add('I7','GNSS / magnetometer updates rejected',[sm.GnssRejected sm.MagRejected],NaN,'info',[],'innovation logs');
+add('I8','apogee [m]: physical, Navigation peak, Navigation at detection, logger; detection latency [s]', ...
+    [ap.Physical.HeightM ap.Estimated.PeakM ap.Detection.NavigationHeightM ap.Logger.PeakM ap.Detection.LatencyS], ...
+    NaN,'info',[],'summary.Apogee');
+cs = sm.Consistency;
+add('I9','NEES/3 boost, coast (attitude, velocity, position)',[cs.Boost.Attitude.ANEES cs.Boost.Velocity.ANEES ...
+    cs.Boost.Position.ANEES cs.Coast.Attitude.ANEES cs.Coast.Velocity.ANEES cs.Coast.Position.ANEES],NaN,'info',[], ...
+    '1 = consistent');
+add('I10','95 % coverage boost, coast (attitude, velocity, position)',[cs.Boost.Attitude.Coverage95 ...
+    cs.Boost.Velocity.Coverage95 cs.Boost.Position.Coverage95 cs.Coast.Attitude.Coverage95 ...
+    cs.Coast.Velocity.Coverage95 cs.Coast.Position.Coverage95],NaN,'info',[],'0.95 = consistent');
+nis = sm.InnovationNisPerDof;
+add('I11','mean NIS per dof after ignition: GNSS, magnetometer, barometer',[nis.Gnss nis.Magnetometer nis.Barometer], ...
+    NaN,'info',[],'accepted updates');
 
 %% Report
 resultList = {rows.Result}; failed = strcmp(resultList,'FAIL');

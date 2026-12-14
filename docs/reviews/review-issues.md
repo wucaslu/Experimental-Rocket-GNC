@@ -142,7 +142,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | ACT-02 | Medium | Gap | No failure modes (stuck, slow, partial, power loss); a non-finite command stops the simulation instead of a fail-safe | Actuator |
 | ACT-03 | Low | Behaviour | Mode 1 applies 0.02 steps and the below-1500 m reset instantaneously (RocketPy semantics, not physical) | Actuator |
 | ACT-04 | Low | Doc | Block comment says only modes 0/2 are rate-limited; modes 3/4 are too | Actuator |
-| ACT-05 | High | Enhancement | Separate truth-actuator settings from Control's assumptions (mismatch currently blocked by an assertion) | Actuator / Control |
+| ACT-05 | High | Enhancement | Separate truth-actuator settings from Control's assumptions (mismatch currently blocked by an assertion) — **fixed 2026-12-14 (your request)**: the Actuator block slews at the physical servo rate `Rocket.AirbrakeMaxLevelRate` (0 = Control's `Airbrake.MaxLevelRate`, the default; flights bit-identical); Control keeps its own assumption; a servo at half Control's rate flies in modes 5 and 4 without the assertion (`checkAirbrakeActuator`, 8 PASS) | Actuator / Control |
 | ACT-06 | Medium | Enhancement | Servo dynamics: lag/bandwidth, transport delay, resolution, backlash | Actuator |
 | ACT-07 | Medium | Enhancement | Aerodynamic hinge-moment load: torque-speed slowdown and stall | Actuator / Enviroment |
 | ACT-08 | Medium | Enhancement | Position sensor model and use of measured position in Control — **sensor additions survey 2026-12-09**: adds nothing in simulation until the truth actuator can differ from Control's proxy (ACT-05, then ACT-06) | Actuator / Control |
@@ -160,7 +160,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | PA-01 | Medium | Defect | Error sign convention differs: truth − estimate for q/v/p, estimate − truth for biases | Performance Analysis |
 | PA-02 | Medium | Defect (misleading) | Bias errors use the additive bias as reference; accelerometer ranking inverted vs the effective error | Performance Analysis |
 | PA-03 | Medium | Defect (misleading) | `q_error` is a component-wise quaternion difference (≈ half the angle in radians, no physical frame, sign-ambiguous) | Performance Analysis |
-| PA-04 | High | Gap | No consistency metrics (±σ, NEES/NIS); covariance is not routed to PA or the Monte Carlo metrics | Performance Analysis |
+| PA-04 | High | Gap | No consistency metrics (±σ, NEES/NIS); covariance is not routed to PA or the Monte Carlo metrics — **built 2026-12-14 (your request)**: NEES/3 and 95 % covariance coverage per block (attitude, velocity, position) and truth phase in the post-flight summary (boost, coast, descent, plus mean NIS per dof) and in the Monte Carlo row (boost, coast; 12 columns); nominal IREC `stressed` flight: attitude overconfident (coast NEES/3 1.79, coverage 0.76), velocity pessimistic (0.24, 1.00); residual distributions, autocorrelation and campaign statistics open | Performance Analysis |
 | PA-05 | Low | Gap | No phase/event windows in PA; scope outputs include post-landing artifacts | Performance Analysis |
 | PA-06 | Low | Gap | Error outputs feed scopes only (no named log with units); quantitative results depend on external scripts | Performance Analysis |
 | PA-07 | Low | Cleanup | Redundant ZOHs; NEU errors vs NED covariance; units not labelled | Performance Analysis |
@@ -172,7 +172,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | PA-13 | Low | Enhancement | Control-effort metrics (travel, time saturated, duty) | Performance Analysis |
 | PA-14 | Low | Enhancement | Same metrics on replayed flight data (`Navigation.slx`) | Performance Analysis |
 | PA-15 | Medium | Enhancement | Standard post-flight analysis plots for one flight (simulated or replayed): event markers, ±3σ bounds, consistency, airbrake, phase — **added 2026-12-11** (today's plots are scattered and use none of the covariance, innovation or phase logs) — **built 2026-12-13** (your request): `runPostFlightAnalysis` + `analysis/postflight`, IREC or Calisto airbrake flight, 10 figures + PDF + summary.json; `checkPostFlightAnalysis` 9 PASS, 0 FAIL, 7 INFO; flight-data replay still open (PA-14) | Performance Analysis |
-| PA-16 | High | Gap | Physical apogee, estimated peak, detection time and the official logger reading are not reported separately with their datum and timestamp; IREC scores the COTS barometric logger, which under-reads true height by about 100–200 m on a hot day — **added 2026-12-13 (review summary, with the scoring evidence)** | Performance Analysis / Control |
+| PA-16 | High | Gap | Physical apogee, estimated peak, detection time and the official logger reading are not reported separately with their datum and timestamp; IREC scores the COTS barometric logger, which under-reads true height by about 100–200 m on a hot day — **added 2026-12-13 (review summary, with the scoring evidence)** — **built 2026-12-14 (your request)**: the four are reported apart, each with its datum and time, in the post-flight summary and the Monte Carlo row (`rocketApogeeReport`); nominal IREC flight: physical 3498.3 m, Navigation peak 3500.9 m, detection 0.6 s after apogee, ideal ISA logger 3494.3 m; the warm-day table corrected by 2–3.5 m (40 / 59 / 77 points, not 39 / 58 / 76) | Performance Analysis / Control |
 | INT-01 | — | Done | Full-flight RocketPy comparisons (IREC both momentum modes, calm and 8 m/s wind; Calisto with and without airbrakes) | Section F |
 | INT-02 | Medium | Separation | Parachute deployment is triggered from truth apogee/height inside Enviroment, not by onboard logic | Integration |
 | INT-03 | Medium | Gap | No step-size convergence study (Ts 0.02 s, RK4 MaxStep 2 ms) for truth or closed loop | Integration |
@@ -1990,7 +1990,7 @@ Evidence comes from isolated checks of the model's embedded Control code (`ctl_i
 
 The Actuator is one MATLAB Function (`Actuator/Airbrake_deployment`) with a Unit Delay (`Actuator_deployment_state`, X0 = `AirbrakeInitialState(1)` = 0, retracted), at `Airbrake.Ts` = 0.02 s.
 - Mode 1: position = clamp(command, 0, 1).
-- All other modes: position moves toward the command at `MaxLevelRate` (0.2 /s for IREC and the Calisto airbrake scenario, i.e. 0.004 per tick), clamped to [0, 1].
+- All other modes: position moves toward the command at `MaxLevelRate` (0.2 /s for IREC and the Calisto airbrake scenario, i.e. 0.004 per tick), clamped to [0, 1]. *Since 2026-12-14 (ACT-05):* at the physical servo rate `Rocket.AirbrakeMaxLevelRate`, which is Control's `Airbrake.MaxLevelRate` when 0 (the default).
 
 Evidence comes from `act_checks.m` (isolated block code plus the closed-loop logs from the Control review): 14 PASS.
 - 0→1 takes exactly 5 s.
@@ -2031,6 +2031,14 @@ Added 2026-11-30 at your request. These are enhancements, not defects. Suggested
   - *Proposed:* a separate `Actuator` settings struct (rate, lag, backlash, failure parameters) read only by the Actuator block; `Airbrake.*` remains the controller's nominal assumption.
   - *Verify:* a mismatched run completes without tripping the assertion.
   - *Review summary (2026-12-13), proposed addition:* Separate physical actuator parameters from onboard assumptions. Verify that changing one set leaves the other unchanged.
+  - *Status: fixed 2026-12-14 (your request).*
+    - *Change:* a new truth setting `Rocket.AirbrakeMaxLevelRate` [1/s] in `config/vehicles/rocketPlantSettings.m` (validated in `rocketPlantValidateConfig`: scalar, ≥ 0). The `Actuator/Airbrake_deployment` block now takes `Rocket` as a parameter (tunable) and slews at that rate; 0 or an absent field uses Control's `Airbrake.MaxLevelRate`, so every existing configuration, test fixture and archived snapshot flies as before. Mode 1 still applies its command directly (ACT-13). It sits in `Rocket` rather than in a new workspace struct so that the Monte Carlo, the post-flight tool and every runner that passes an explicit variable list carry it unchanged, and ACT-11 can disperse it like the other vehicle properties.
+    - *Control side unchanged:* `Airbrake.MaxLevelRate` stays Control's assumption (the mode 3/4 actuator proxy). The `Airbrake:InconsistentActuatorSettings` assertion in `Guidance_diagnostics` and in `rocketAirbrakeControl.m` still requires that proxy rate to equal the optimizer's `MaxDeploymentRate`; it no longer constrains the physical servo. `rocketAirbrakeControl.m`, the numerical reference, models the matched servo.
+    - *Model:* only the `Actuator/Airbrake_deployment` code and its parameter list changed (scripted edit, compared block by block with `HEAD`: 24 charts, 661 blocks, one dialog parameter). SHA-256 `108c2abdaad15f61b07d083f0f8ba7756c42c19e3d9e3e1716054449b4721515`.
+    - *Bit-identity:* the Calisto airbrake flight (mode 5, Canario table, brake fully used), pad to ignition + 35 s, from a `git archive` of `HEAD` and from the working tree: `RocketPlantState` and `AirbrakeControl` differ by 0 (2751 samples; realized slew 0.200 /s).
+    - *Check* `checkAirbrakeActuator` (new, `tests/integration`, 8 PASS, 0 FAIL, 3 INFO, about 60 s after the model build): five Calisto airbrake flights to ignition + 35 s. S1: servo set explicitly to Control's 0.2 /s equals the default 0 sample for sample. S2: servo at 0.1 /s in mode 5 completes, its realized slew is 0.100 /s and its deployment differs from the default by up to 0.57. S3: mode 4 (MPC, own proxy at 0.2 /s) with the 0.1 /s servo completes without the assertion and stays within 0.1 /s. S4: Control's assumed rate halved with the servo explicit at 0.2 /s equals the default (mode 5 does not read it). S5: the two mismatched runs differ from the nominal settings only in the servo field (and the law mode). S6: the model file is not modified.
+    - *Numbers (INFO):* apogee 3256.0 m above the pad with the 0.2 /s servo, 3393.2 m with 0.1 /s (modes 5 and 4 alike: both laws command full open behind the Mach gate and the servo is the limit). The Canario table cannot reach the 3000 m target in either case, as the ENV-18 study and the PA-15 demonstration found.
+    - *Open:* lag, backlash, resolution and failures (ACT-06, ACT-09) go into the same `Rocket.Airbrake*` group; Control-side use of a measured position (ACT-08, ACT-12).
 - **ACT-06 (Medium): servo dynamics.**
   - *What:* speed limit plus first- or second-order response (bandwidth, damping) identified from bench step tests; command transport delay (servo PWM refresh ≈ 50 Hz plus bus latency); position resolution (PWM or encoder steps); linkage backlash/deadband.
   - *Verify:* step and ramp responses vs bench data; closed-loop apogee sensitivity.
@@ -2089,6 +2097,23 @@ Evidence from `pa_check.m` (whole-model default run, 350 s, temporary logging on
 - **What:** the MEKF covariance is logged (`MekfCovariance`) but not used by PA or the Monte Carlo metrics. There are no ±σ bounds, NEES or NIS anywhere in the standard pipeline; the Navigation review had to compute them separately (`nav_fullsim.m`).
 - **Proposed action:** NEES per block and phase, GNSS/baro NIS, and ±3σ bounds in the summary and the Monte Carlo row.
 - **Review summary (2026-12-13), proposed addition:** Add empirical covariance coverage, residual distributions and autocorrelation to consistency reporting, including the velocity and position coverage by flight phase proposed for NAV-08. priority change Medium → High approved 2026-12-13 (decision 35).
+- **Status: built 2026-12-14 (your request); analysis only, the model and the flights unchanged.**
+  - *Metric* (`analysis/metrics/rocketNavigationConsistency.m`, new folder registered in `setupRocketGNC`): for attitude (body axes, 2·vec(q̂⁻¹⊗q), the MEKF error), velocity and position (NED), estimate minus truth, against `MekfCovariance` rows 1–9, per truth-phase window: `ANEES` = mean NEES/3 (1 when consistent) and `Coverage95` = fraction of samples with NEES ≤ χ²₃(0.95) = 7.815 (0.95 when consistent). Samples of one flight are correlated, so one flight is indicative; the spread over a campaign is the test (PA-09).
+  - *Post-flight* (`postFlightData`, `summary.json`): `Consistency.Boost/Coast/Descent` (liftoff–burnout, burnout–apogee, apogee–landing) and `InnovationNisPerDof` (mean NIS per degree of freedom of the accepted GNSS, magnetometer and barometer updates after ignition). The ±3σ bounds and per-sample NEES were already in figures 3 and 5 (PA-15).
+  - *Monte Carlo row* (`rocketMonteCarloMetrics`): `AttitudeNEESBoost` … `PositionCoverage95Coast`, 12 columns, from the `MekfCovariance` log when present (NaN otherwise). Not yet in the campaign statistics of `rocketMonteCarloAnalyze` (being reworked for PA-09 in the same tree).
+  - *Nominal IREC flight* (`stressed`, no calibration, realism defaults, `checkPostFlightAnalysis` I9–I11):
+
+    | | Attitude | Velocity | Position |
+    |---|---|---|---|
+    | Boost NEES/3 | 2.16 | 0.90 | 1.07 |
+    | Boost 95 % coverage | 0.62 | 0.99 | 1.00 |
+    | Coast NEES/3 | 1.79 | 0.24 | 1.78 |
+    | Coast 95 % coverage | 0.76 | 1.00 | 0.87 |
+
+    Mean NIS per dof after ignition: GNSS 0.029, magnetometer 0.033, barometer 0.18 (the conservative R seen in the PA-15 figures). The attitude is overconfident on this flight (the temperature finding of decision 34, NAV-07); velocity is pessimistic in the coast. Nothing was retuned.
+  - *Monte Carlo trial* (3 IREC runs to ignition + 40 s, default dispersions): coast NEES/3 attitude 0.67 / 2.30 / 0.81, velocity 0.20 / 0.28 / 0.16, position 0.48 / 0.60 / 0.27; coast attitude coverage 1.00 / 0.58 / 0.99.
+  - *Checks:* `testRocketFlightMetrics` (new unit test class, 4 of 4): Gaussian errors drawn with a known covariance give NEES/3 1 ± 0.05 and coverage 0.95 ± 0.01; errors twice the claimed σ give NEES/3 4. `checkPostFlightAnalysis` P9: the summary's coast attitude NEES/3 equals the mean of the per-sample NEES the figures plot (difference 4e-16); 13 PASS, 0 FAIL, 11 INFO.
+  - *Open:* residual distributions and autocorrelation (the review's addition); campaign statistics of the new columns (PA-09).
 
 ### PA-05 (Low): no phase windows
 
@@ -2344,12 +2369,21 @@ Your question: which other sensors could be added? A desk survey from this ledge
 
     | Day above standard | Logger reading at a true 3048 m AGL | Points lost of 350 |
     |---|---|---|
-    | +10 K | 2946 m | 39 |
-    | +15 K | 2897 m | 58 |
-    | +20 K | 2850 m | 76 |
+    | +10 K | 2943.8 m | 40 |
+    | +15 K | 2894.3 m | 59 |
+    | +20 K | 2846.5 m | 77 |
+
+    *Corrected 2026-12-14:* the first version of this table (2946 / 2897 / 2850 m, 39 / 58 / 76 points) was 2–3.5 m high. The values above are the closed form of a constant-lapse atmosphere, p ∝ T^(g/(RL)), converted with the standard atmosphere, and agree with a numerical hydrostatic integration to 0.05 m (`testRocketFlightMetrics`).
 
     So the airbrake target should be defined in the logger's measure (CTL-04).
   - *Linked:* CTL-04, NAV-33 (barometer scale), NAV-34 (apogee flag, decision 20), PA-10.
+  - *Status: built 2026-12-14 (your request); analysis only, the model and the flights unchanged.*
+    - *Report* (`analysis/metrics/rocketApogeeReport.m`), heights above the pad, each with its datum: **physical** = peak true height (truth); **estimated** = peak Navigation height (MSL estimate minus the onboard pad altitude) and its value at the physical apogee; **detection** = first onboard Flight Phase DESCENT sample, its latency after the physical apogee and the Navigation height then; **logger** = an ideal COTS barometric altimeter: standard-atmosphere pressure altitude of the true static pressure at the vehicle (WeatherTruth column 5) minus that of the mean pad pressure over the 10 s before ignition − 1 s; no port error, lag or filtering. The conversion is the assumption stated above, to be checked on the unit flown.
+    - *Where:* `summary.json` of the post-flight tool (`Apogee`, with a `Datum` text per measure) and six Monte Carlo columns (`NavigationPeakAGL`, `NavigationPeakTimeS`, `ApogeeDetectionTimeS`, `ApogeeDetectionLatencyS`, `LoggerApogeeAGL`, `LoggerMinusApogeeM`; times absolute, as the other event columns; NaN until apogee is observed).
+    - *Nominal IREC flight* (`checkPostFlightAnalysis` I8): physical 3498.3 m at T+26.4 s; Navigation peak 3500.9 m; Navigation height at the detection 3499.3 m, 0.6 s after apogee; logger 3494.3 m (−4.0 m: the default weather is the standard atmosphere within 0.05 K, and the ISA conversion works in geopotential height).
+    - *Monte Carlo trial* (3 IREC runs to ignition + 40 s): detection latency 0.46 / 0.54 / 0.54 s; Navigation peak −1.2 / +4.1 / +0.5 m from the physical apogee; logger +38.3 / +38.2 / +48.0 m. The three weather draws were 2.8, 3.1 and 3.8 K colder than standard (with their lapse-rate and humidity draws), and on a cold day the ISA logger reads high by about 10 m per kelvin, the mirror of the table above.
+    - *Checks:* `testRocketFlightMetrics` (4 of 4): the logger on a synthetic warm-day flight equals the closed form at 0, +10, +15 and +20 K within 0.05 m; the four measures stay apart on a flight with a biased, late Navigation height and a late detection; absent inputs give NaN. `checkPostFlightAnalysis` P8a–P8c: all four reported and the physical apogee equals the height peak; detection after the apogee (0.6 s); the logger peaks at the physical apogee (0 s).
+    - *Open:* a replay where the events differ on recorded data (PA-14); the logger's own lag, port error and filtering; scoring and the airbrake target in the logger's measure (CTL-04, PA-10).
 
 ### Integration and model level
 
@@ -2698,6 +2732,15 @@ Pitfall: `rocketPlantMain.m` re-adds the repository folders on top of the path, 
 - `run1.log`: the first run of `checkDocumentedPresets` before the guide fixes (79 of 84 claims).
 - `run2.log`, `run3.log` and `documented-presets-checks.json`: the runs after the fixes (102 of 102); `run3.log` also confirms that the base workspace and the path are unchanged.
 - folder `mut`: the scratch copy used for the mutation test (README passage and `Sensor.Thermal.OffsetK` changed; 7 claims fail).
+
+**ACT-05, PA-16, PA-04 (2026-12-14).** Temporary scratchpad:
+`C:\Users\wujia\AppData\Local\Temp\claude\s\058716692345\scratchpad\act05`
+- `edit_act05.m` with `actuator_block_old.m` and `actuator_block_new.m`: the scripted model edit; `cmp_models.m` and `old.slx` (the `HEAD` model): the block-by-block comparison.
+- `job_act05.m` (`job_act05.log`, `flight_once.m`, folder `head` = a `git archive` of `HEAD`): the Calisto airbrake flight from `HEAD` and from the working tree (difference 0) and `checkAirbrakeActuator` (8 PASS; `report/airbrake-actuator-checks.json`).
+- `job_mc.m` (`job_mc.log`, folder `mc2`): the 3-run Monte Carlo trial with the new columns (`results.csv`, `samples.csv` for the weather draws).
+- `job_checks.m` (`job_checks.log`): `checkDocumentedPresets`, `checkIrecConfiguration`, `checkRocketDispersionOptions`, `checkPostFlightAnalysis` (13 PASS, 0 FAIL, 11 INFO; folder `postflight`), `checkNavigationMonteCarlo` `stressed` (18 PASS, R1 = 0) and `checkRocketPlant`, all passing.
+- `weather_probe.m`: the default IREC weather against the standard atmosphere (within 0.05 K).
+- `ledger`: the ledger before these edits and the edit scripts.
 
 ## H. Aerospace standards and modeling references (review summary, 2026-12-13)
 

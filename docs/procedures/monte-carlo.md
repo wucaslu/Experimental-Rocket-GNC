@@ -133,6 +133,44 @@ automatically after simulations. The latter also returns the analysis structure.
   `unspecified`. These checks do not authorize sequential stopping or certify
   compliance. Choose a sample size independently of the final evaluation.
 
+### Run count for tail statistics
+
+Choose the run count for the statistic the campaign must deliver. The counts
+below follow from the order-statistic ranks above. The measured widths come
+from 100-run IREC campaigns at the defaults of 2026-12-14 (issue ledger, PA-09,
+"Tail run count", decision 40).
+
+- The 10-run baselines of `checkNavigationMonteCarlo` are regression checks.
+  They compare means of fixed draws and bound P95 only from below, so they do
+  not estimate tails.
+- The P05 and P95 intervals get both ends from 72 runs. Up to 109 runs the
+  upper end of the P95 interval is the largest run. It moves inward from
+  110 runs and is no longer among the three largest from 173.
+- From about 150 runs the P95 half-width, half of
+  `P95CI95Upper - P95CI95Lower` in `analysis-metrics.csv`, falls roughly as
+  1/√N. Runs needed ≈ N × (current half-width / target half-width)². This is
+  a rough estimate. For the metrics measured, the half-width it predicts was
+  20 % too small to 30 % too large when starting from 150 runs, and 10 % too
+  small to 25 % too large from 300 runs. A single campaign's own interval adds
+  sampling noise on top of that, so allow a margin. For a normal
+  metric the half-width is about 4.3σ/√N between 500 and 2000 runs, against
+  1.96σ/√N for the mean, so P95 needs about 5 times the runs of the mean for
+  the same half-width.
+- Measured at the IREC defaults, the P95 half-width falls to 25 % of
+  P95 − median at about 120–150 runs for apogee, landing range, Navigation
+  height error and `calibrated` coast attitude. It needs about 240–330 runs
+  for attitude errors over the flight, 330–630 for coast NEES, and 460–650 for
+  `stressed` attitude at apogee and coast velocity. The apogee P95 half-width is about
+  39 m at 100 runs, 23 m at 300 and 13 m at 1000.
+- For a one-sided threshold check, if none of N runs exceeds the threshold,
+  P95 is below it with 95 % confidence from 59 runs. With one or two runs
+  above the threshold, it needs 93 or 124 runs. P99 needs 299 runs with none
+  above or 473 with one ([Hanson and Beard, 2010](https://ntrs.nasa.gov/citations/20100035661),
+  section III). Thresholds come from requirements (PA-10), not from this guide.
+- A full flight to landing takes about 14 s per run, and a
+  `checkNavigationMonteCarlo` run takes about 5 s. For example, 300 full
+  flights take 70–90 min.
+
 ### Landing dispersion ellipses
 
 `analysis.LandingDispersion` and `analysis-landing-ellipses.csv` describe the

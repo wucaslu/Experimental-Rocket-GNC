@@ -1,7 +1,7 @@
 function report = checkFlightPhase(outputDirectory)
 %CHECKFLIGHTPHASE Checks of the onboard flight phase block (review item NAV-34).
 % report = checkFlightPhase() extracts the embedded Flight Phase and
-% Control/Flight_enable MATLAB Function code from NavigationRocketPlant into a
+% GNC/Control/Flight_enable MATLAB Function code from NavigationRocketPlant into a
 % temporary folder and checks:
 %   P  the phase logic on synthetic signals: PAD until the Launch Detector
 %      latch, BOOST, COAST at the inferred burnout, DESCENT at the downward
@@ -17,7 +17,7 @@ function report = checkFlightPhase(outputDirectory)
 %      descent stop or speed ceiling, mode 2 altitude gate, invalid feedback);
 %   W  wiring: the Flight Phase block sees the sources Control used to see
 %      plus the Launch Detector state, with the same delays and initial
-%      conditions; Control reads only its flags;
+%      conditions. Control receives the phase flags and Guidance reference;
 %   F  one nominal flight (ignition + 40 s, airbrake off): the logged phase
 %      is monotone and its transitions follow liftoff, burnout and apogee.
 % report = checkFlightPhase(outputDirectory) also writes flight-phase-checks.json.
@@ -49,8 +49,10 @@ Airbrake = evalin('base','Airbrake'); Rocket = evalin('base','Rocket');
 AirbrakeInitialState = evalin('base','AirbrakeInitialState');
 load_system(fullfile(navigationDirectory,'models',[modelName '.slx']));
 root = sfroot;
-phaseBlock = [modelName '/Flight Phase/Flight_phase'];
-enableBlock = [modelName '/Control/Flight_enable'];
+gncPath = @(name) [modelName '/GNC/' name];
+fpName = gncPath('Flight Phase');
+phaseBlock = [fpName '/Flight_phase'];
+enableBlock = gncPath('Control/Flight_enable');
 phaseChart = root.find('-isa','Stateflow.EMChart','Path',phaseBlock);
 enableChart = root.find('-isa','Stateflow.EMChart','Path',enableBlock);
 assert(numel(phaseChart)==1 && numel(enableChart)==1, ...
@@ -214,15 +216,13 @@ add('G4','Mach gate: below MaxMach opens (modes 4, 5), above closes (mode 5), a 
     [g11 g12 g13 g14],[1 1 0 0],'== ',isequal([g11 g12 g13 g14],[1 1 0 0]),'Flight_enable block');
 
 %% W. Wiring
-modelPath = @(name) [modelName '/' name];
-fpName = modelPath('Flight Phase');
 srcs = cell(1,6);
 for k = 1:6, srcs{k} = sourceOf(fpName,k); end
 expectedSrcs = {'Navigation:3','Navigation:2','Navigation:1','Sensors:2','Navigation:5','Navigation:6'};
 add('W1','Flight Phase inputs: p, v, q, specific force, accelerometer bias, Launch Detector state', ...
     numel(find(strcmp(srcs,expectedSrcs))),6,'== 6',isequal(srcs,expectedSrcs),['sources ' strjoin(srcs,' ')]);
-seSource = sourceOf(modelPath('Navigation'),[],'launch_state_out');
-ldSource = sourceOf(modelPath('Navigation/State Estimation'),[],'launch_state_out');
+seSource = sourceOf(gncPath('Navigation'),[],'launch_state_out');
+ldSource = sourceOf(gncPath('Navigation/State Estimation'),[],'launch_state_out');
 add('W2','Navigation output 6 = State Estimation output 6 = Launch Detector output 2 (state)', ...
     double(strcmp(seSource,'State Estimation:6') && strcmp(ldSource,'Launch Detector:2')),1,'== 1', ...
     strcmp(seSource,'State Estimation:6') && strcmp(ldSource,'Launch Detector:2'),['sources ' seSource ', ' ldSource]);
@@ -257,13 +257,13 @@ add('W4','Latch memory: nextState -> Unit Delay (IC [0;AirbrakeInitialState(2:5)
 flagsData = enableChart.find('-isa','Stateflow.Data','Name','flags');
 phEn = get_param(enableBlock,'PortHandles');
 flagsSource = get_param(get_param(get_param(phEn.Inport(flagsData.Port),'Line'),'SrcBlockHandle'),'Name');
-ctPh = get_param(modelPath('Control'),'PortHandles');
-rootFlagsSource = sourceOf(modelPath('Control'),3);
-controlInputs = numel(ctPh.Inport);
-add('W5','Control has 3 inputs (p, v, flags); flags come from Flight Phase output 2 and feed only Flight_enable', ...
-    [controlInputs double(strcmp(rootFlagsSource,'Flight Phase:2')) double(strcmp(flagsSource,'flight_flags'))],[3 1 1],'== ', ...
-    controlInputs==3 && strcmp(rootFlagsSource,'Flight Phase:2') && strcmp(flagsSource,'flight_flags'), ...
-    ['sources ' rootFlagsSource ', ' flagsSource]);
+control = gncPath('Control');
+ctPh = get_param(control,'PortHandles');
+expectedInputs = {'Navigation:3','Navigation:2','Flight Phase:2','Guidance:1'};
+controlSources = arrayfun(@(k) sourceOf(control,k),1:numel(ctPh.Inport),'UniformOutput',false);
+controlOk = isequal(controlSources,expectedInputs) && strcmp(flagsSource,'flight_flags');
+add('W5','Control receives position, velocity, phase flags and Guidance reference. Flight_enable reads flight_flags', ...
+    double(controlOk),1,'== 1',controlOk,['sources ' strjoin(controlSources,', ') ', ' flagsSource]);
 logNames = {get_param([fpName '/Flight_phase_log'],'VariableName'),get_param([fpName '/Flight_phase_flags_log'],'VariableName')};
 add('W6','Flight Phase is logged as FlightPhase (phase) and FlightPhaseFlags (6 flags)', ...
     double(isequal(logNames,{'FlightPhase','FlightPhaseFlags'})),1,'== 1',isequal(logNames,{'FlightPhase','FlightPhaseFlags'}), ...
@@ -386,7 +386,14 @@ else
 end
 line = get_param(ph.Inport(1),'Line');
 sp = get_param(line,'SrcPortHandle');
-name = sprintf('%s:%d',get_param(get_param(sp,'Parent'),'Name'),get_param(sp,'PortNumber'));
+src = get_param(sp,'Parent');
+% Follow the GNC boundary to check the actual sensor and port, even when
+% multiple GNC Inports carry the same accelerometer measurement.
+if strcmp(get_param(src,'BlockType'),'Inport')
+    name = sourceOf(get_param(src,'Parent'),str2double(get_param(src,'Port')));
+else
+    name = sprintf('%s:%d',get_param(src,'Name'),get_param(sp,'PortNumber'));
+end
 end
 
 function name = writeRenamed(script,newName,folder)

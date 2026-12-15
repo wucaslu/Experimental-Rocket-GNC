@@ -7,7 +7,7 @@ function out = postFlightSimulate(modelName, vars, stopTime)
 % logging is added for this run only, on the output ports the post-flight
 % figures need:
 %   Enviroment 1..7 (q, w_B, f_B, pressure, p_NEU, v_NEU, B_B),
-%   Sensors 1..8, Navigation 1..6, Control 1..2, Actuator 1.
+%   Sensors 1..8, GNC/Navigation 1..6, GNC/Control 1..2, Actuator 1.
 % The model's own To Workspace logs (RocketPlantState, MekfCovariance,
 % gnss_updates, FlightPhase, AirbrakeControl, ...) come with it.
 % Logging does not change the flight (checkPostFlightAnalysis P4).
@@ -27,7 +27,7 @@ for j = 1:numel(names)
     end
 end
 ls = Simulink.Simulation.LoggingSpecification;
-ports = {'Enviroment',1:7; 'Sensors',1:8; 'Navigation',1:6; 'Control',1:2; 'Actuator',1};
+ports = {'Enviroment',1:7; 'Sensors',1:8; 'GNC/Navigation',1:6; 'GNC/Control',1:2; 'Actuator',1};
 for b = 1:size(ports,1)
     for p = ports{b,2}
         addSignalsToLog(ls,[modelName '/' ports{b,1}],p);

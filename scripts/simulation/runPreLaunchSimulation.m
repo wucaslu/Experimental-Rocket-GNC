@@ -329,7 +329,7 @@ end
 in = in.setBlockParameter(Simulink.ID.getFullName([modelName ':1649']), ...
     'Value', 'Airbrake.TargetApogeeAGL');
 ls = Simulink.Simulation.LoggingSpecification;
-ports = {'Enviroment',1:7; 'Sensors',1:8; 'Navigation',1:6; 'Control',1:2; 'Actuator',1};
+ports = {'Enviroment',1:7; 'Sensors',1:8; 'GNC/Navigation',1:6; 'GNC/Control',1:2; 'Actuator',1};
 for b = 1:size(ports,1)
     for p = ports{b,2}
         addSignalsToLog(ls, [modelName '/' ports{b,1}], p);

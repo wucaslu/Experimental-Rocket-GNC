@@ -92,7 +92,7 @@ boostSeen=memory(3)>0.5 || (forceProjectionNeeded && ...
     fUp>=Airbrake.BoostSpecificForceUp);
 coastLatched=memory(4)>0.5 || (forceProjectionNeeded && boostSeen && ...
     v>=Airbrake.ArmUpVelocity && fUp<=Airbrake.CoastSpecificForceUp);
-% Mach gate (review item CTL-04, 2026-12-08), as Control/Flight_enable:
+% Mach gate (review item CTL-04, 2026-12-08), as GNC/Control/Flight_enable:
 % Navigation ground speed over the onboard ISA sound speed. Structs without
 % MaxMach keep the upward-speed gate alone.
 belowMach=true;

@@ -157,7 +157,7 @@ for name = fieldnames(nominal).'
     else, in = in.setVariable(name{1},nominal.(name{1})); end
 end
 ls = Simulink.Simulation.LoggingSpecification;
-ports = {'Performance Analysis',1:8; 'Enviroment',[1 2 3 5 6]; 'Sensors',[1 2 7 8]; 'Navigation',1:5};
+ports = {'Performance Analysis',1:8; 'Enviroment',[1 2 3 5 6]; 'Sensors',[1 2 7 8]; 'GNC/Navigation',1:5};
 for b = 1:size(ports,1)
     for p = ports{b,2}, addSignalsToLog(ls,[modelName '/' ports{b,1}],p); end
 end
@@ -166,7 +166,7 @@ out = sim(in);
 assert(isempty(out.ErrorMessage),'PACheck:Simulation','%s',out.ErrorMessage);
 [t,state] = rowsOf(out.RocketPlantState);
 L = logged(out.logsout,modelName,t);
-qt = L('Enviroment',1); qn = L('Navigation',1);
+qt = L('Enviroment',1); qn = L('GNC/Navigation',1);
 qt = qt./vecnorm(qt,2,2); qn = qn./vecnorm(qn,2,2);
 n = numel(t);
 
@@ -187,14 +187,14 @@ add('S2','attitude vector vs 2 vec(q_true^-1 (x) q_nav) [deg]',s2,0,'<= 1e-9',s2
 
 % S3 velocity and position
 D = [1 1 -1];
-s3 = max(abs([L('Performance Analysis',3) - (L('Navigation',2) - L('Enviroment',6)).*D, ...
-    L('Performance Analysis',4) - (L('Navigation',3) - L('Enviroment',5)).*D]),[],'all');
+s3 = max(abs([L('Performance Analysis',3) - (L('GNC/Navigation',2) - L('Enviroment',6)).*D, ...
+    L('Performance Analysis',4) - (L('GNC/Navigation',3) - L('Enviroment',5)).*D]),[],'all');
 add('S3','velocity and position vs (Navigation - truth) .* [1 1 -1]',s3,0,'<= 1e-12',s3 <= 1e-12,'logged NEU signals');
 
 % S4 bias errors
 assert(~nominal.NavCalibration.Enabled,'PACheck:Calibration','Expected the default (disabled) calibration.');
 h = ones(1,taps)/taps;
-bg = L('Navigation',4); ba = L('Navigation',5);
+bg = L('GNC/Navigation',4); ba = L('GNC/Navigation',5);
 gyroSeen = L('Sensors',1);
 if nominal.MEKF.gyro_gsens_compensation
     gyroSeen = gyroSeen - (L('Sensors',2) - ba)*nominal.MEKF.gyro_gsens_matrix.';

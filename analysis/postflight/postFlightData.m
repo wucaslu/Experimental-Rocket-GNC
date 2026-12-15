@@ -58,6 +58,10 @@ end
         v = [];
         if isempty(ds), return; end
         k = find(strcmp(keys,sprintf('%s/%s:%d',modelName,block,p)),1);
+        % Saved flights from before the GNC grouping used root-level paths.
+        if isempty(k) && startsWith(block,'GNC/')
+            k = find(strcmp(keys,sprintf('%s/%s:%d',modelName,block(5:end),p)),1);
+        end
         if isempty(k), return; end
         [tt,v] = rowsOf(ds.getElement(k).Values);
         assert(numel(tt) == n && max(abs(tt - t)) < 1e-9,'PostFlight:TimeBase', ...
@@ -76,12 +80,12 @@ se.GyroBias = port('Sensors',7); se.AccelBias = port('Sensors',8);
 D.Sensors = se;
 D.Has.Sensors = ~any(structfun(@isempty,se));
 
-nv.Quat = port('Navigation',1); nv.VelNEU = port('Navigation',2); nv.PosNEU = port('Navigation',3);
-nv.GyroBias = port('Navigation',4); nv.AccelBias = port('Navigation',5); nv.Launch = port('Navigation',6);
+nv.Quat = port('GNC/Navigation',1); nv.VelNEU = port('GNC/Navigation',2); nv.PosNEU = port('GNC/Navigation',3);
+nv.GyroBias = port('GNC/Navigation',4); nv.AccelBias = port('GNC/Navigation',5); nv.Launch = port('GNC/Navigation',6);
 D.Nav = nv;
 D.Has.Navigation = ~any(structfun(@isempty,nv)) && ~isempty(tr.PosNEU) && ~isempty(tr.VelNEU) && ~isempty(tr.QuatEnv);
 
-ct.Command = port('Control',1); ct.Diagnostics = port('Control',2); ct.Actuator = port('Actuator',1);
+ct.Command = port('GNC/Control',1); ct.Diagnostics = port('GNC/Control',2); ct.Actuator = port('Actuator',1);
 D.Control = ct;
 
 %% To Workspace logs

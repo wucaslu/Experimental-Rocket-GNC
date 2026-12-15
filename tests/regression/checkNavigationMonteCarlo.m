@@ -88,12 +88,12 @@ for ip = 1:numel(o.Profiles)
     [~,cases] = runRocketMonteCarlo(o.Runs,mc);
     load_system(fullfile(navigationDirectory,'models',[modelName '.slx']));
     logNames = struct( ...
-        'Covariance',blockVariable(modelName,'Navigation/State Estimation/MEKF_Covariance_Log'), ...
-        'Gnss',blockVariable(modelName,'Navigation/State Estimation/GNSS_Update_Log'), ...
-        'Baro',blockVariable(modelName,'Navigation/State Estimation/Baro_Scale_Diagnostics'), ...
-        'Mag',blockVariable(modelName,'Navigation/State Estimation/Mag_Update_Log'), ...
+        'Covariance',blockVariable(modelName,'GNC/Navigation/State Estimation/MEKF_Covariance_Log'), ...
+        'Gnss',blockVariable(modelName,'GNC/Navigation/State Estimation/GNSS_Update_Log'), ...
+        'Baro',blockVariable(modelName,'GNC/Navigation/State Estimation/Baro_Scale_Diagnostics'), ...
+        'Mag',blockVariable(modelName,'GNC/Navigation/State Estimation/Mag_Update_Log'), ...
         'State',blockVariable(modelName,'Enviroment/Rocket_dynamics/Log_rocket_state'), ...
-        'Phase',blockVariable(modelName,'Flight Phase/Flight_phase_log'));
+        'Phase',blockVariable(modelName,'GNC/Flight Phase/Flight_phase_log'));
     workspaceInfo = whos(get_param(modelName,'ModelWorkspace'));
     modelWorkspaceNames = {workspaceInfo.name};
     M = nan(o.Runs,numel(metricInfo));
@@ -118,8 +118,8 @@ for ip = 1:numel(o.Profiles)
         end
         ls = Simulink.Simulation.LoggingSpecification;
         for p = [1 5 6], addSignalsToLog(ls,[modelName '/Enviroment'],p); end
-        for p = 1:3, addSignalsToLog(ls,[modelName '/Navigation'],p); end
-        for p = 1:2, addSignalsToLog(ls,[modelName '/Navigation/State Estimation/Launch Detector'],p); end
+        for p = 1:3, addSignalsToLog(ls,[modelName '/GNC/Navigation'],p); end
+        for p = 1:2, addSignalsToLog(ls,[modelName '/GNC/Navigation/State Estimation/Launch Detector'],p); end
         in = in.setLoggingSpecification(ls);
         tRun = tic;
         out = sim(in);
@@ -320,8 +320,8 @@ for k = 1:ds.numElements
 end
 G = @(b,p) toMat(ds.getElement(find(strcmp(names,sprintf('%s/%s:%d',mdl,b,p)),1)).Values);
 qT = G('Enviroment',1); pT = G('Enviroment',5); vT = G('Enviroment',6);
-qE = G('Navigation',1); vE = G('Navigation',2); pE = G('Navigation',3);
-detState = G('Navigation/State Estimation/Launch Detector',2);
+qE = G('GNC/Navigation',1); vE = G('GNC/Navigation',2); pE = G('GNC/Navigation',3);
+detState = G('GNC/Navigation/State Estimation/Launch Detector',2);
 t = ds.getElement(1).Values.Time; n = numel(t);
 Pv = out.get(logNames.Covariance); Pd = Pv.Data;
 if size(Pd,3) ~= numel(Pv.Time), Pd = permute(Pd,[2 3 1]); end

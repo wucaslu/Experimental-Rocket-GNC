@@ -18,7 +18,7 @@ function flight = navObsFlight(modelName, vars, flightSeconds)
 %       maximum height), Stop; ApogeeHeightAGL (m);
 %   MEKF: the filter settings of the run.
 
-mekfBlock = [modelName '/Navigation/State Estimation/MEKF'];
+mekfBlock = [modelName '/GNC/Navigation/State Estimation/MEKF'];
 w = navObsWiring(modelName, mekfBlock);
 stopTime = vars.Rocket.IgnitionTime + flightSeconds;
 

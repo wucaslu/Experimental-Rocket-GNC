@@ -1,6 +1,6 @@
 %% Onboard sensor calibration (review item NAV-18)
 % NavCalibration parameterizes the 'Calibration Correction' block in
-% Navigation/State Estimation. It corrects the raw gyro, accelerometer and
+% GNC/Navigation/State Estimation. It corrects the raw gyro, accelerometer and
 % magnetometer samples, then rotates them into the body frame, before the
 % MEKF and the Launch Detector (src/navigation/mekf/navCalibrationCorrect.m).
 % Choose the source with NavCalibrationSource in the calling workspace, like

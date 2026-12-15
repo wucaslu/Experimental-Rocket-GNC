@@ -55,11 +55,11 @@ LLA0 = evalin('base','LLA0'); Environment = evalin('base','Environment');
 Sensor = evalin('base','Sensor'); P0 = evalin('base','P0');
 q0Base = evalin('base','q0'); stationaryTime = evalin('base','stationaryTime');
 load_system(fullfile(navigationDirectory,'models',[modelName '.slx']));
-blocks = struct('mekf','Navigation/State Estimation/MEKF', ...
-    'lla2ned','Navigation/LLA to NED','ned2lla','Navigation/NED to LLA', ...
-    'magnav','Navigation/Magnetic Field Model/Magnetic Field Model', ...
+blocks = struct('mekf','GNC/Navigation/State Estimation/MEKF', ...
+    'lla2ned','GNC/Navigation/LLA to NED','ned2lla','GNC/Navigation/NED to LLA', ...
+    'magnav','GNC/Navigation/Magnetic Field Model/Magnetic Field Model', ...
     'magenv','Enviroment/Magnetic Field Model/Magnetic Field Model', ...
-    'launch','Navigation/State Estimation/Launch Detector');
+    'launch','GNC/Navigation/State Estimation/Launch Detector');
 root = sfroot;
 names = fieldnames(blocks); fn = struct();
 for k=1:numel(names)
@@ -87,7 +87,7 @@ hasTiltInput = any(strcmp({mekfInputs.Name},'use_acc_tilt'));
 % Onboard calibration correction (NAV-18): which block feeds the MEKF's gyro,
 % accelerometer and magnetometer inputs and the Launch Detector's force input.
 navCalibration = evalin('base','NavCalibration');
-correctionBlock = [modelName '/Navigation/State Estimation/Calibration Correction'];
+correctionBlock = [modelName '/GNC/Navigation/State Estimation/Calibration Correction'];
 correctionChart = root.find('-isa','Stateflow.EMChart','Path',correctionBlock);
 correctionScript = '';
 if ~isempty(correctionChart), correctionScript = correctionChart.Script; end

@@ -139,6 +139,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | CTL-13 | Low | Enhancement | Use the Navigation covariance in guidance aggressiveness | Control / Navigation |
 | CTL-14 | Low | Enhancement | Code-generation equivalence (float32 vs MATLAB) for all modes | Control |
 | CTL-15 | — | Closed | Active attitude control (roll and pitch/yaw stability augmentation) — **studied 2026-12-14/15, closed with no build (your decision 41)**: the competition rules allow only rate/stability augmentation after boost and neutral past 30° from launch elevation (TVC excluded); removing the 0.5° cant spin *doubles* the Navigation attitude error at apogee (+5.0°, rotation modulation); an ideal, unlimited pitch/yaw damper leaves the dispersions unchanged and raises the coast AoA. Study: `docs/theory/attitude-control-study.md` | Control / Actuator |
+| CTL-16 | Low | Enhancement | Guided parafoil recovery (EuRoC only) — **studied 2026-12-15, kept as an open EuRoC option (your decision 42), nothing built**: IREC forbids guided recovery (2026 §6.1.7, 2027 D&T-6.1.7) and gliders in payloads (D&T-9.1.3); EuRoC allows it (SRD 2025 RQT-0650) with the main at ≤ 450 m AGL. On 60 real-wind hours (2024 Cup week) the round main lands a median 1611 m from the pad; a parafoil opened at 450 m can reach the pad in 9 of 60 hours, a designated zone at the day's predicted landing point in 51; with reach to spare a scratch T-approach-style guidance lands a median 25–44 m from the target. Study: `docs/theory/parafoil-recovery-study.md` | Control / Enviroment / Actuator / Navigation |
 | ACT-01 | Medium | Gap | Ideal actuator identical to Control's own model: no lag, backlash, load-dependent rate or quantization; robustness to mismatch untested — **partly addressed 2026-12-14 (ACT-05, ACT-06)**: the servo's slew rate, delay, resolution, lag and backlash are now plant settings apart from Control's assumptions (off by default); load-dependent speed (ACT-07) and the mismatch campaign (ACT-11) open | Actuator / Control |
 | ACT-02 | Medium | Gap | No failure modes (stuck, slow, partial, power loss); a non-finite command stops the simulation instead of a fail-safe | Actuator |
 | ACT-03 | Low | Behaviour | Mode 1 applies 0.02 steps and the below-1500 m reset instantaneously (RocketPy semantics, not physical) | Actuator |
@@ -2540,6 +2541,27 @@ Your question: which other sensors could be added? A desk survey from this ledge
   - *Phase 0, passive cant (paired 3 × 60 runs).* Cant 0° against 0.5°: attitude error at apogee +5.0° [2.6, 7.3], mostly tilt; cant 1.0°: +4.6° [3.2, 6.0] and every run crosses p = ωn while q̄ ≥ 2 kPa. Apogee within ±2 m. The spin acts as rotation modulation of the transverse gyro errors (hypothesis consistent with the data, error terms not isolated). A roll damper to zero would hurt Navigation; any roll control should regulate to a target spin.
   - *Phase 2 bound, ideal pitch/yaw rate damper (paired 3 × 60 runs, ζ added 0 / 0.3 / 0.7, burnout to the 30° cut, no authority limit).* Dispersion sd ratios 0.94–1.00; mean apogee +3.5 / +6.8 m and distance at apogee −14 / −29 m, from resisting the gravity turn rather than from damping; coast AoA RMS +0.9° / +2.7° (13 of 60 runs above 45° at ζ 0.7; a washout filter would be needed); equivalent full-fin deflection P90 6° / 22°; Navigation −0.2° / −0.4°.
   - *Not done (options left open):* robustness of the passive spin to as-built cant and misalignment; a roll-spin regulator as a technology demonstrator; a washout pitch damper for loads; a lock-in coupling model (ENV-21).
+- **CTL-16 (Low, open EuRoC option since 2026-12-15, your decision 42): guided parafoil recovery.** Study only, on your request; nothing built ("Don't need to implement it yet"). Full study, numbers and references in `docs/theory/parafoil-recovery-study.md`.
+  - *Rules.*
+    - IREC DTEG 2026 V1.1 §6.1.7 and 2027 rev. P1 D&T-6.1.7: no portion of the rocket or payload may be guided during recovery, GPS input included. D&T-9.1.3: no gliders in deployable payloads. Unguided parafoils are allowed.
+    - EuRoC SRD issue 1.0 (7 Mar 2025, replaces DTEG v05): guided recovery, precision landing and guided deployable loads allowed (RQT-0650). Drogue at apogee with 23–46 m/s (RQT-0360). Main at ≤ 450 m AGL with < 9 m/s (RQT-0370, 0380). Deployable payloads may use a single 8–9 m/s system from apogee, case-by-case (§9.2). Landing zones are set in the Logistics & Launch Operations Guide.
+    - The IREC preset's drogue (19.6 m/s; 20.8 m/s at 1000 m AGL on the real-wind days) is below the EuRoC range.
+    - Swivels (IREC §6.6, EuRoC RQT-0400) let the body and its IMU turn under the canopy, so guidance needs a canopy heading.
+  - *Real-wind baseline.* 60 whole flights at `1178aa8`: six Spaceport America snapshots × 10 hours (ENV-18), one Monte Carlo draw each, 0 failed.
+    - Apogee 3636 m median, 499 m from the pad horizontally.
+    - 1319 m from the pad at 450 m AGL on the drogue.
+    - Round-main landing 1611 m from the pad (P10 1029, P90 2209, max 2469 m), against the calm-air PA-09 campaign's σ 363 × 226 m around a point 682 m north.
+    - Mean wind at the ground 5.6 m/s median, P90 9.8 m/s.
+  - *Reach* (straight glide, L/D 3, 6 m² for 25.2 kg, 10.9 m/s horizontal and 3.6 m/s sink at 1.04 kg/m³, density-dependent drift, 45 m lost while opening).
+    - Pad reachable in 9 / 22 / 45 / 55 of 60 hours from 450 / 800 / 1500 / 3000 m AGL.
+    - From 450 m with a EuRoC-legal faster drogue: 9 / 14 / 20 of 60 at 23 / 30 / 46 m/s.
+    - A designated zone at the same-day predicted landing point (leave-one-out median of that day's round-main landings) is reachable from 450 m in 51 of 60 hours (median margin 657 m). The round main lands a median 390 m from it (P90 859 m).
+  - *Landing accuracy* (scratch 4-DOF kinematic parafoil from the plant's drogue state, the plant's wind with its Dryden field; canopy, actuator and navigation errors dispersed; 720 descents).
+    - With more than 100 m of reach to spare, the T-approach style (energy management, upwind final) lands a median 25–44 m from the target, P90 about 105 m. Homing alone: 63 m from 1500 m.
+    - Out of reach from 450 m (51 of 60 hours), the parafoil still lands about 0.75 km closer to the pad than the round main.
+    - Literature for comparison: DLR ALEX about 50 m (Jann 2006); Sener HALER 1σ 46 m along the wind (EuroGNC 2026).
+  - *Data needed before a build:* the canopy (area, glide ratio, turn-rate gain, line travel), the EuRoC landing zones (Logistics & Launch Operations Guide), Ponte de Sor wind snapshots, the competition's drogue (23–46 m/s), and drop tests.
+  - *Open sub-decisions (decision 42, items 2–4):* the concept (vehicle main to a designated zone, or a deployable payload back to the pad), the guidance, and the model fidelity.
 
 ### Actuator
 
@@ -2839,6 +2861,12 @@ Your question: which other sensors could be added? A desk survey from this ledge
 39. **Servo dynamics defaults (ACT-06).** Built off by default (flights bit-identical). The plant realism rule of decision 34 would put realistic values on, but no flight servo has been identified or bench-tested. Options: (1) keep 0 until bench step tests of the flight servo exist; (2) on with typical values (delay 20 ms, resolution 0.002, τ 50 ms, backlash 0.01): measured +5.9 m on the saturated Calisto flight and at most 0.08 m at a reachable target; IREC is unchanged while its airbrake is disabled, the Calisto airbrake checks would take the new values. **Decided 2026-12-14 (your decision): option 1**, the four settings stay 0 until bench step tests of the flight servo exist; nothing changed in code.
 40. **Monte Carlo run count for the tails (PA-09).** Options of the 2026-12-14 sizing (section B6, PA-09, "Tail run count"): (1) record the rule in `docs/procedures/monte-carlo.md` only: the 10-run baselines stay regression references; tail statistics need at least 110 runs (the P95 upper end then no longer rests on the largest run) and 300 to resolve P95 to ±25 % of P95 − P50 for every metric measured except the largest flight attitude error (312), the coast NEES (326–629) and the `stressed` apogee attitude and coast velocity (459–648); requirement checks use the one-sided plans (59 runs for P95 at 95 % confidence, 299 for P99); (2) option 1 plus a tail precision report in `rocketMonteCarloAnalyze`: `PercentilePrecision` (requested P05 and P95 half-widths per metric, like `MeanPrecision`), its status, a flag while the P95 upper end is the largest run, and the runs needed estimated from the campaign's own spread; analysis only, campaigns without the option give the same numbers as now; (3) option 2 plus 300-run tail reference campaigns now (IREC full flight about 80 min, Navigation 300 runs per profile about 50 min), saved in `results/` and recorded here; (4) raise `checkNavigationMonteCarlo` to 100 runs per profile: the check takes about 16 min instead of 3 and the baselines are rewritten. Recommended first option 2, then option 1: the intervals are already in `analysis-metrics.csv`, and the report would automate that comparison and the runs-needed arithmetic. **Decided 2026-12-14 (your decision): option 1, with option 2 as future work**; the rule is in `docs/procedures/monte-carlo.md`, "Run count for tail statistics" (section B6, PA-09).
 41. **Attitude control (CTL-15).** Options of the 2026-12-15 study (`docs/theory/attitude-control-study.md`, section 10): (a) close the study with no build and record it; (b) test the passive spin against as-built cant and misalignment; (c) build a roll-spin regulator as a technology demonstrator; (d) test a washout pitch damper. Phase 0 was run at your request ("Yes, run Phase 0") and the pitch bound instead of a finer cant sweep (your choice "Pitch damping instead"). **Your decision (2026-12-15): (a), close the study and log it.** No model, settings or baseline changed.
+42. **Guided parafoil recovery (CTL-16).** Study of 2026-12-15 on your request ("Study a parafoil landing control recuperation"; then "Don't need to implement it yet"), `docs/theory/parafoil-recovery-study.md`, section 8.
+    - Item 1, what to do with the study: (a) record it as closed with no build, as for CTL-15 (recommended, since the presets fly IREC, where guided recovery is banned); (b) record it as an open EuRoC option, with the data still needed; (c) document only. **Your decision (2026-12-15): (b), keep it as a EuRoC option.** No model, settings or baseline changed.
+    - Items 2–4, open until a EuRoC entry is planned:
+      - Concept: the vehicle's main as a parafoil at ≤ 450 m steering to a designated zone (recommended), or a guided deployable payload from near apogee back to the pad (case-by-case approval; its 3–4 m/s sink is below the 8–9 m/s of §9.2).
+      - Guidance: T-approach style (recommended) or homing.
+      - Model fidelity: 4-DOF kinematic first as a plant option off by default (recommended), or a 9-DOF model with a swivel.
 
 ## E. Evidence and reproduction
 
@@ -3117,6 +3145,20 @@ version control. See the [study and its limits](#nav-07-thermal-off-study).
 - `phase0Run.m` (`phase0.log`, `matlab -batch` from a fresh session in the worktree): `runRocketMonteCarlo(60)` three times with `NominalVariables` differing only in `Rocket.FinCant` (0, 0.5, 1.0°, aero rebuilt), seed 20261014, `FlightDurationS` 32, run files saved; 0 of 180 failed. `phase0Analyze.m` (`phase0analyze2.log`): the metrics and paired differences of the study, section 9.
 - `dampRun.m` (`damp.log`, fresh `matlab -batch` in the same worktree): a scratch ideal damper added to the worktree's `rocketPlantLoads.m` only (fields `IdealDampZeta`, `IdealDampC` 0.14, `IdealDampMaxNm` 1e9), three 60-run campaigns at ζ 0, 0.3, 0.7; 0 of 180 failed. `dampAnalyze.m` (`dampanalyze.log`): section 10 of the study.
 - Outputs, moved out before the worktree was removed: `attitude-results\attitude-phase0` and `attitude-results\attitude-damp` (run files, `phase0-metrics.csv`, `damp-metrics.csv`, 2.7 GB); the scratch damper as `attitude-results\ideal-damper-scratch.diff`. The ledger before this edit: `review-issues.before.md`.
+
+**CTL-16 guided parafoil study (2026-12-15).** Only this ledger and `docs/theory/parafoil-recovery-study.md` changed. Temporary scratchpad:
+`C:\Users\wujia\AppData\Local\Temp\claude\s\525799441203\scratchpad`
+- `wt-para`: a detached worktree at `1178aa8`. It was used because another editor had uncommitted changes to `models/NavigationRocketPlant.slx` and ten other files in the main checkout.
+- `parafoil\job_descent.m` (`parafoil\descent.log`, `matlab -batch` from a fresh session in the worktree): `runRocketMonteCarlo(1)` per hour with `WeatherSource='snapshot'`, the six `spaceport-america-2024-06-17…22` snapshots at 14–23 UTC, seed 20261215 + k, `FlightDurationS` 380. The run file was reduced to a 10 Hz descent record `parafoil\out\desc-kk.mat` and then deleted. 0 of 60 failed; 12–13 s per run.
+- Parafoil model and guidance (MATLAB only):
+  - `parafoil\pf_sim.m`: 4-DOF kinematic model and guidance.
+  - `pf_dubins.m`: checked by `pf_dubins_test.m`, end pose of 5000 random paths to 1e-12 m.
+  - `pf_params.m`, `pf_draw.m`, `pf_guid.m`.
+  - `pf_windtables.m`: the plant's `rocketWeatherWind` on a 1 m grid, truth, mean and forecast.
+- `parafoil\job_pf.m` (`parafoil\pf.log`, `pf_results.mat`): 60 flights × opening at 450 / 800 / 1500 / 3000 m × three guidance variants.
+- `parafoil\pf_reach.m` (`reach2.mat`) and `pf_analyze.m` (`pf_table.mat`): the tables of the study, section 6.
+- `parafoil\fig_parafoil_study.png`: the summary figure.
+- `lit`: text extracted with `pdftotext` from the EuRoC SRD 2025, Jann (ICAS 2006), the HALER paper (EuroGNC 2026) and the Aerospace Team Graz thesis (first pages only). The IREC 2026 and 2027 texts are those of the CTL-15 and review-summary scratchpads above.
 
 ## H. Aerospace standards and modeling references (review summary, 2026-12-13)
 

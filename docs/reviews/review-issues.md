@@ -138,7 +138,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | CTL-12 | Medium | Enhancement | Safety interlocks: Mach 1, dynamic-pressure limit, retract before drogue or when Navigation is invalid | Control |
 | CTL-13 | Low | Enhancement | Use the Navigation covariance in guidance aggressiveness | Control / Navigation |
 | CTL-14 | Low | Enhancement | Code-generation equivalence (float32 vs MATLAB) for all modes | Control |
-| CTL-15 | — | Closed | Active attitude control (roll and pitch/yaw stability augmentation) — **studied 2026-12-14/15, closed with no build (your decision 41)**: the competition rules allow only rate/stability augmentation after boost and neutral past 30° from launch elevation (TVC excluded); removing the 0.5° cant spin *doubles* the Navigation attitude error at apogee (+5.0°, rotation modulation); an ideal, unlimited pitch/yaw damper leaves the dispersions unchanged and raises the coast AoA. Study: `docs/theory/attitude-control-study.md` | Control / Actuator |
+| CTL-15 | — | Closed | Active attitude control (roll and pitch/yaw stability augmentation) — **studied 2026-12-14/15, closed with no build (your decision 41)**: the competition rules allow only rate/stability augmentation after boost and neutral past 30° from launch elevation (TVC excluded); removing the 0.5° cant spin *doubles* the Navigation attitude error at apogee (+5.0°, rotation modulation); an ideal, unlimited pitch/yaw damper leaves the dispersions unchanged and raises the coast AoA; an ideal attitude hold towards vertical (added 2026-12-15, your decision 43: still closed) cuts the drift at apogee from 598 to 107 m with about 2.6° of fin deflection, but it was simulated on truth attitude and the IREC reading of it is open. Study: `docs/theory/attitude-control-study.md` | Control / Actuator |
 | CTL-16 | Low | Enhancement | Guided parafoil recovery (EuRoC only) — **studied 2026-12-15, kept as an open EuRoC option (your decision 42), nothing built**: IREC forbids guided recovery (2026 §6.1.7, 2027 D&T-6.1.7) and gliders in payloads (D&T-9.1.3); EuRoC allows it (SRD 2025 RQT-0650) with the main at ≤ 450 m AGL. On 60 real-wind hours (2024 Cup week) the round main lands a median 1611 m from the pad; a parafoil opened at 450 m can reach the pad in 9 of 60 hours, a designated zone at the day's predicted landing point in 51; with reach to spare a scratch T-approach-style guidance lands a median 25–44 m from the target. Study: `docs/theory/parafoil-recovery-study.md` | Control / Enviroment / Actuator / Navigation |
 | ACT-01 | Medium | Gap | Ideal actuator identical to Control's own model: no lag, backlash, load-dependent rate or quantization; robustness to mismatch untested — **partly addressed 2026-12-14 (ACT-05, ACT-06)**: the servo's slew rate, delay, resolution, lag and backlash are now plant settings apart from Control's assumptions (off by default); load-dependent speed (ACT-07) and the mismatch campaign (ACT-11) open | Actuator / Control |
 | ACT-02 | Medium | Gap | No failure modes (stuck, slow, partial, power loss); a non-finite command stops the simulation instead of a fail-safe | Actuator |
@@ -2540,6 +2540,16 @@ Your question: which other sensors could be added? A desk survey from this ledge
   - *Dynamics (nominal IREC flight, e7df3f9).* Roll τ 0.05–0.5 s; full-fin roll effectiveness 42 → 0.67 N·m/° across the window (q̄ 46 → 0.8 kPa); pitch fn 3.55 → 0.43 Hz with ζ ≈ 0.07; static margin 2.5–2.8 cal. The 50 Hz model rate would be too slow for a roll loop.
   - *Phase 0, passive cant (paired 3 × 60 runs).* Cant 0° against 0.5°: attitude error at apogee +5.0° [2.6, 7.3], mostly tilt; cant 1.0°: +4.6° [3.2, 6.0] and every run crosses p = ωn while q̄ ≥ 2 kPa. Apogee within ±2 m. The spin acts as rotation modulation of the transverse gyro errors (hypothesis consistent with the data, error terms not isolated). A roll damper to zero would hurt Navigation; any roll control should regulate to a target spin.
   - *Phase 2 bound, ideal pitch/yaw rate damper (paired 3 × 60 runs, ζ added 0 / 0.3 / 0.7, burnout to the 30° cut, no authority limit).* Dispersion sd ratios 0.94–1.00; mean apogee +3.5 / +6.8 m and distance at apogee −14 / −29 m, from resisting the gravity turn rather than from damping; coast AoA RMS +0.9° / +2.7° (13 of 60 runs above 45° at ζ 0.7; a washout filter would be needed); equivalent full-fin deflection P90 6° / 22°; Navigation −0.2° / −0.4°.
+  - *Vertical hold bound (2026-12-15, after closure, study section 11; paired 60 runs, ideal hold on truth attitude, burnout to the 30° cut).*
+    - Hold towards vertical:
+      - horizontal distance at apogee 598 → 107 m, −491 m [−535, −447];
+      - North/East sd ratio 0.26 / 0.19;
+      - apogee +13.6 m [11.3, 15.8];
+      - max AoA +1.3° while q̄ ≥ 1 kPa;
+      - equivalent all-moving-fin deflection max 2.6° (P95 4.1°);
+      - Navigation error at apogee +1.65° [1.10, 2.20].
+    - Hold of the rail direction: −231 m, apogee +22 m, Navigation −0.58°.
+    - Open: the Navigation tilt error (first-order estimate: about 50 m of drift per degree) and the IREC §7.1.2/§7.2.2 reading. Your decision 43: kept closed, no build.
   - *Not done (options left open):* robustness of the passive spin to as-built cant and misalignment; a roll-spin regulator as a technology demonstrator; a washout pitch damper for loads; a lock-in coupling model (ENV-21).
 - **CTL-16 (Low, open EuRoC option since 2026-12-15, your decision 42): guided parafoil recovery.** Study only, on your request; nothing built ("Don't need to implement it yet"). Full study, numbers and references in `docs/theory/parafoil-recovery-study.md`.
   - *Rules.*
@@ -2867,6 +2877,7 @@ Your question: which other sensors could be added? A desk survey from this ledge
       - Concept: the vehicle's main as a parafoil at ≤ 450 m steering to a designated zone (recommended), or a guided deployable payload from near apogee back to the pad (case-by-case approval; its 3–4 m/s sink is below the 8–9 m/s of §9.2).
       - Guidance: T-approach style (recommended) or homing.
       - Model fidelity: 4-DOF kinematic first as a plant option off by default (recommended), or a 9-DOF model with a swivel.
+43. **Vertical attitude hold (CTL-15, after decision 41).** Bound of 2026-12-15 on your request ("Study an attitude control for a vertical flight"), `docs/theory/attitude-control-study.md`, section 11. Options: (a) record it and keep CTL-15 closed; (b) simulate the hold on the MEKF attitude, which needs the plant deflection input; (c) ask the organisers first; (d) find the cause of the Navigation penalty first. **Your decision (2026-12-15): (a), close for now ("Close by now").** No model, settings or baseline changed.
 
 ## E. Evidence and reproduction
 

@@ -5,6 +5,8 @@ Written 2026-12-14 as the starting study for attitude control. Nothing is built 
 ## 1. Summary
 
 > **Closed 2026-12-15 with no build (your decision 41, ledger CTL-15).** Sections 9 and 10 hold the evidence. Section 10 lists the options left open, should attitude control be reopened.
+>
+> **Added after closure (section 11): ideal attitude hold.** An ideal hold towards vertical cuts the horizontal distance at apogee from 598 to 107 m (sd 180 → 39 m) with about 2.6° of fin deflection. It gains +14 m of apogee. The result uses truth attitude, and the Navigation tilt error would return part of the gain. The rules question (IREC §7.1.2/§7.2.2) is open. Kept closed (decision 43).
 
 > **Update 2026-12-15 (Phase 0, section 9):** a paired 60-run Monte Carlo shows that removing the 0.5° cant roughly *doubles* the Navigation attitude error at apogee (+5.0°, 95 % CI [2.6, 7.3]). The spin averages out transverse sensor errors, so a roll damper that drives roll to zero would hurt. Doubling the cant is also worse (+4.6°) and puts every run through p = ωn. The recommendation below is superseded: if roll is controlled, regulate it to a target spin, not to zero. The plant also cannot show roll lock-in.
 >
@@ -172,7 +174,7 @@ Paired differences against 0.5°, mean and 95 % CI:
 
 **What this changes:**
 
-1. **Less roll is not better for Navigation.** Removing the spin roughly doubles the attitude error at apogee, mostly in tilt. This matches rotation modulation in inertial navigation: spinning about one axis turns constant errors on the transverse gyro axes into oscillations that average out. Errors on the spin axis are not modulated and grow with the roll angle, which matches the 1.0° case getting worse again. In this vehicle the spin acts as free carouseling. *This explanation is a hypothesis consistent with the data; the error terms have not been isolated run by run.* See the rotation-modulation literature in section 10.
+1. **Less roll is not better for Navigation.** Removing the spin roughly doubles the attitude error at apogee, mostly in tilt. This matches rotation modulation in inertial navigation: spinning about one axis turns constant errors on the transverse gyro axes into oscillations that average out. Errors on the spin axis are not modulated and grow with the roll angle, which matches the 1.0° case getting worse again. In this vehicle the spin acts as free carouseling. *This explanation is a hypothesis consistent with the data; the error terms have not been isolated run by run.* See the rotation-modulation literature in section 12.
 2. **The current 0.5° cant is already a good passive point.** Its coast-window resonance ratio has P95 0.77 above 2 kPa, and its Navigation error is the lowest of the three. Doubling the cant puts every run through p = ωn at significant dynamic pressure.
 3. **The plant cannot show roll lock-in.** Every 1.0° run crosses p = ωn with no growth in angle of attack. That is expected: the plant has none of the couplings that cause lock-in (induced roll from angle of attack and fin interference, lateral CM or mass asymmetry, Magnus terms). Its resonance margins are kinematic only; whether a crossing is dangerous cannot be judged in this model (ENV-21).
 4. **Revised objective for active roll control.** A damper that drives p to zero would make Navigation worse. If roll control is pursued, it should regulate p to a target spin. The target should be high enough to modulate the transverse errors and low enough to limit the spin-axis roll error and keep p/ωn below about 0.7 while q̄ matters. Its value over a well-chosen passive cant is then robustness to as-built cant and misalignment errors (σ 0.05° here; real builds may be worse). That benefit has not been measured yet.
@@ -235,7 +237,65 @@ Paired differences against ζa = 0, mean and 95 % CI:
 - (c) Build a roll-spin regulator as a technology demonstrator anyway: tabs, a PI law scheduled on q̄, a target spin around 10 rad/s.
 - (d) Test a washout pitch damper, if the purpose is load and AoA reduction rather than apogee.
 
-## 11. References
+## 11. Vertical hold bound (2026-12-15, after closure)
+
+**Question.** Sections 9 and 10 tested damping only. What does an ideal attitude hold buy, either towards vertical or towards the launch-rail direction (scope option 1c), and how much authority does it need?
+
+**Setup:**
+- Revision 1178aa8, which has the same code as e7df3f9. A detached scratch worktree.
+- Seed, defaults and the 60 draws are the same as sections 9 and 10. The baseline is the saved ζa = 0 campaign of section 10, paired by run ID. Fin cant is 0.5°. Each run lasts 32 s.
+- A scratch term in `rocketPlantLoads` (worktree only, not in the repo) applies a pure couple to the transverse axes, made of two parts:
+  - it cancels the aerodynamic transverse moment about the CM;
+  - it adds `Ixx·(ωc²·e − 2ζc·ωc·ω)`, where `e` is the rotation from the body axis to the target direction, ωc = 2π·1 Hz and ζc = 0.7.
+- The hold is active from burnout until the elevation leaves launch elevation ± 30°.
+- The hold uses truth attitude. There is no sensor, Navigation or actuator error.
+- Equivalent all-moving-fin deflection = moment / (0.194 m³ · q̄). The 0.194 m³ is the fins' Mα/q̄, finite-differenced at 5–20 s; it varies by ±4 %. It is reported while q̄ ≥ 1 kPa.
+- Cases:
+  - `vert`: hold vertical.
+  - `rail`: hold the true rail direction (85° elevation, rail azimuth).
+  - `vertlim`: vertical, with the moment capped at 10° of equivalent fin deflection.
+- Scripts: `holdRun.m` and `holdAnalyze.m` (scratch, not in the repo).
+
+| Metric (mean / sd) | baseline | vertical hold | rail hold |
+|---|---|---|---|
+| Apogee [m AGL] | 3467 / 86.9 | 3481 / 85.0 | 3489 / 84.7 |
+| Horizontal distance at apogee [m] | 598 / 180 (P95 953) | 107 / 39 (P95 172) | 367 / 52 (P95 439) |
+| Flight-path elevation at 20 s [°] | 71.3 / 5.5 | 87.2 / 1.4 | 82.3 / 2.0 |
+| AoA while q̄ ≥ 1 kPa, RMS / max [°] | 1.6 / 3.5 | 1.8 / 4.8 | 1.9 / 4.7 |
+| Hold moment, max (P95) [N·m] | — | 368 (579) | 169 (344) |
+| Equivalent fin deflection while q̄ ≥ 1 kPa, max mean (P95) / RMS [°] | — | 2.6 (4.1) / 0.55 | 1.8 (2.5) / 0.65 |
+| Navigation attitude error at apogee [°] | 4.34 | 5.99 | 3.75 |
+
+Paired differences against the baseline, mean and 95 % CI:
+
+| | vertical hold | rail hold |
+|---|---|---|
+| Apogee | +13.6 m [11.3, 15.8] | +22.1 m [17.5, 26.7] |
+| Horizontal distance at apogee | −491 m [−535, −447] | −231 m [−274, −188] |
+| Dispersion sd ratio (apogee / North / East) | 0.98 / 0.26 / 0.19 | 0.98 / 0.28 / 0.20 |
+| Max AoA while q̄ ≥ 1 kPa | +1.3° [0.9, 1.7] | +1.2° [0.8, 1.6] |
+| Navigation attitude error at apogee | +1.65° [1.10, 2.20] | −0.58° [−1.02, −0.15] |
+
+The 10° cap never binds while q̄ ≥ 1 kPa. Up to apogee, `vertlim` is identical to `vert`; the two differ only in when the 30° cut happens after apogee, once q̄ is near zero.
+
+**What this says:**
+
+1. **Holding attitude is what works; damping did not.** An ideal hold collapses the drift at apogee. For the vertical hold, the mean falls from 598 to 107 m and the scatter is about 4–5 times smaller, because the vehicle no longer weathercocks into the wind or follows the gravity turn. Apogee gains only 14–22 m, and its dispersion is unchanged. The first-order cause is clear: the 2.5–2.8 cal static margin turns the airframe into the relative wind, and that wind, not the lightly damped mode, sets the drift.
+2. **The authority is small.** The peak moment comes from pulling the 6° burnout tilt back to vertical at high q̄. That takes about 2.6° of all-moving-fin deflection (P95 4.1°), and only 0.5° RMS afterwards. Tabs would need a few times more and are probably still feasible; this has not been sized.
+3. **The angle of attack rises only slightly** (+1.3° at most while q̄ matters). Holding a fixed direction is not the same as the rate damper, which lagged the turning flight path (section 10).
+4. **The ideal result overstates the real one.** A real hold would steer to the Navigation tilt, not the truth. A tilt error of ε gives a flight path about ε off target. That is roughly 2800 m of climb × ε, so about 50 m per degree. The coast tilt error is 4–6° RMS on average and much larger in the tail runs (NAV-07, section 9). It would therefore return a large part of the 490 m. *This estimate is first-order. The hold on the MEKF attitude has not been simulated.*
+5. **Holding vertical makes the Navigation error at apogee worse (+1.7°).** The rail hold makes it slightly better (−0.6°). The cause has not been isolated. One candidate is a near-vertical apogee: the tilt reference to gravity is then weakest, and the vehicle tips over late at low q̄.
+6. **The rules remain the deciding question.** At EuRoC, §5.5 invites the rail hold, and crosswind compensation is allowed. At IREC, a hold "towards vertical" removes about 490 m of downrange travel. That goes well beyond "mitigate small perturbations" (§7.2.2), and the organisers could read it as guidance (§7.1.2). Section 2 stands: ask before relying on either.
+
+**Options (for your decision):**
+- (a) Record the result and keep CTL-15 closed. The bound is now known: worthwhile for drift, not for apogee.
+- (b) Simulate the hold on the MEKF attitude, with a sensor and servo model. This is the real test of point 4, and it needs the plant deflection input of section 7, item 1, so it means building that input.
+- (c) Ask ESRA (EuRoC rail hold) and the IREC organisers (vertical hold) before any build.
+- (d) Find the Navigation cause of point 5 first.
+
+**Your decision (2026-12-15, ledger decision 43): (a), keep the study closed for now.**
+
+## 12. References
 
 Rotation modulation, added 2026-12-15 (summaries read, full texts not reviewed):
 - Overview of rotation-modulated INS (MDPI *Sensors* 24(15):5025, 2024, [link](https://www.mdpi.com/1424-8220/24/15/5025)).

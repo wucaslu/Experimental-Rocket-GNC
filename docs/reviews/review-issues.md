@@ -2550,6 +2550,19 @@ Your question: which other sensors could be added? A desk survey from this ledge
       - Navigation error at apogee +1.65° [1.10, 2.20].
     - Hold of the rail direction: −231 m, apogee +22 m, Navigation −0.58°.
     - Open: the Navigation tilt error (first-order estimate: about 50 m of drift per degree) and the IREC §7.1.2/§7.2.2 reading. Your decision 43: kept closed, no build.
+  - *Thrust vector control survey (2026-12-15, your request "Search for TVC applications").* A web search only; summaries were read, not the full texts. Nothing changed.
+    - *Methods in use:*
+      - gimbaled engine or flexible-seal movable nozzle (large liquid and solid boosters; NASA's 1970 solid-booster TVC study shortlisted movable nozzles and liquid injection, NTRS 19700027043);
+      - jet vanes (refractory graphite or W–Mo; give roll control with one motor, at the cost of thrust loss and erosion; AIM-9X);
+      - jet tabs, jetavators (Polaris) and liquid injection (older missile solutions).
+    - *Student and hobby work:*
+      - University of Calgary 2024 capstone: servo-driven graphite jet vanes, validated on a test stand.
+      - Chalmers bachelor's thesis 2026: jet vanes for vertical landing, in simulation; limited authority, because the vanes deflect only part of the exhaust.
+      - IST Lisbon (RED team) thesis: TVC attitude control for a future solid-motor sounding rocket; *Aerotecnica Missili & Spazio*, 2023.
+      - CTU Prague bachelor's thesis 2023: TVC model rocket.
+      - arXiv 2509.00061 (2025): 3D-printed servo gimbal, ±5°, model rockets.
+      - BPS.space: Scout F propulsive landing on a solid motor (2022); Signal R2 kit (holds the rocket upright during the burn, locks the mount at burnout; sales to US citizens and residents only).
+    - *Fit to this vehicle.* Every example acts during the burn. On a solid motor, thrust exists only in boost (burnout 3.99 s, IREC preset), and IREC §7.4 (neutral until burnout, max Q or 2000 m) and EuRoC §5.4 (1500 m) keep any control system dormant then. No clause allowing TVC was found. At IREC, active control in practice means airbrakes. TVC remains excluded for competition flights (the *Rules* bullet above); it could only be a separate test-stand or demonstrator project.
   - *Not done (options left open):* robustness of the passive spin to as-built cant and misalignment; a roll-spin regulator as a technology demonstrator; a washout pitch damper for loads; a lock-in coupling model (ENV-21).
 - **CTL-16 (Low, open EuRoC option since 2026-12-15, your decision 42): guided parafoil recovery.** Study only, on your request; nothing built ("Don't need to implement it yet"). Full study, numbers and references in `docs/theory/parafoil-recovery-study.md`.
   - *Rules.*

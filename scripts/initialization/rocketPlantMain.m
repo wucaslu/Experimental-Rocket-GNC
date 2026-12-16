@@ -59,6 +59,8 @@ run(fullfile(rocketNavigationDir,'config','control','airbrakeSettings.m'));
 % field blocks, onboard degree 13 (NAV-03), truth-only anomaly (ENV-08).
 run(fullfile(rocketNavigationDir,'config','environment','magneticFieldSettings.m'));
 
+% Legacy pad switch, used only when MEKF.launch_detect_enabled is false: the
+% nominal ignition time (Monte Carlo ignition offsets are not applied here).
 stationaryTime = Rocket.IgnitionTime;
 % Avionics power-on time for the sensor warm-up (review item SEN-21).
 Sensor.Thermal.PowerOnTime = Rocket.IgnitionTime - Sensor.Thermal.PowerOnBeforeIgnitionS;

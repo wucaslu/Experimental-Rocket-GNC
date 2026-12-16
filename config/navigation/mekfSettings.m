@@ -1,5 +1,5 @@
 %% Active MEKF settings
-% Loaded by main.m and rocketPlantMain.m; MEKF is a chart Parameter.
+% Loaded by rocketPlantMain.m and legacy/main.m; MEKF is a chart Parameter.
 % These values describe filter uncertainty, not sensor calibration constants.
 
 % Continuous diffusion amplitudes: Qd = G*diag(sigma.^2)*G'*dt.
@@ -160,7 +160,9 @@ MEKF.gnss_correlated_inflation = 1;         % [-], set by rocketPlantMain.m
 % consecutive steps, after launch_detect_min_time. At rest the measured force
 % stays at 1 g until the vehicle moves, so the pad updates stay valid until
 % motion. false: legacy switch at the configured ignition time stationaryTime
-% (truth). Implemented by the Launch Detector block in Navigation.
+% (nominal Rocket.IgnitionTime; equals the truth ignition only without the
+% Monte Carlo ignition-time offset). Implemented by the Launch Detector block
+% in GNC/Navigation/State Estimation.
 % The pad updates pause from the first step above the threshold (a short
 % excursion resumes them) and launch latches after launch_detect_samples steps.
 % 1.5 g (not 2 g): the measured force only exceeds 2 g about 0.1 s after the

@@ -331,8 +331,8 @@ frozen and carried through the flight.
 The magnetometer measures the Earth's field in the body frame. Only its
 *direction* is used, because the magnitude is affected by hard-iron and
 soft-iron distortion. The filter predicts the direction by rotating the
-geomagnetic reference (from the onboard IGRF model, evaluated at the launch
-site) into the body frame:
+geomagnetic reference (from the onboard IGRF model, evaluated at the filter's
+position estimate of the previous step) into the body frame:
 
 ```
 ẑ = Cᵀ · m_ref          z = B_measured / |B_measured|

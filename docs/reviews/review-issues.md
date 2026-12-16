@@ -140,6 +140,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | CTL-14 | Low | Enhancement | Code-generation equivalence (float32 vs MATLAB) for all modes | Control |
 | CTL-15 | — | Closed | Active attitude control (roll and pitch/yaw stability augmentation) — **studied 2026-12-14/15, closed with no build (your decision 41)**: the competition rules allow only rate/stability augmentation after boost and neutral past 30° from launch elevation (TVC excluded); removing the 0.5° cant spin *doubles* the Navigation attitude error at apogee (+5.0°, rotation modulation); an ideal, unlimited pitch/yaw damper leaves the dispersions unchanged and raises the coast AoA; an ideal attitude hold towards vertical (added 2026-12-15, your decision 43: still closed) cuts the drift at apogee from 598 to 107 m with about 2.6° of fin deflection, but it was simulated on truth attitude and the IREC reading of it is open. Study: `docs/theory/attitude-control-study.md` | Control / Actuator |
 | CTL-16 | Low | Enhancement | Guided parafoil recovery (EuRoC only) — **studied 2026-12-15, kept as an open EuRoC option (your decision 42), nothing built**: IREC forbids guided recovery (2026 §6.1.7, 2027 D&T-6.1.7) and gliders in payloads (D&T-9.1.3); EuRoC allows it (SRD 2025 RQT-0650) with the main at ≤ 450 m AGL. On 60 real-wind hours (2024 Cup week) the round main lands a median 1611 m from the pad; a parafoil opened at 450 m can reach the pad in 9 of 60 hours, a designated zone at the day's predicted landing point in 51; with reach to spare a scratch T-approach-style guidance lands a median 25–44 m from the target. Study: `docs/theory/parafoil-recovery-study.md` | Control / Enviroment / Actuator / Navigation |
+| CTL-17 | Low | Enhancement | Thrust vector control (TVC) project, non-competition — **design basis written 2026-12-15 on your request, nothing built (decision 44 open)**. IREC and EuRoC keep control neutral through boost, so TVC is a separate project. On the IREC vehicle TVC is the stronger actuator only from rail exit (0.9 s) to about 2.2 s (59–90 N·m per degree). The regressive tail-off leaves 22 N·m per degree at max Q, where holding against a 5 m/s crosswind takes 4.2° of gimbal. Drift at apogee grows about 97 m per degree of burnout tilt along the rail heading, and the 5° rail tilt makes almost all of the nominal 575 m. A cascaded P/PI law, inverted by the control effectiveness T·l/I, reaches a 1.6–1.9 Hz crossover with ≥ 11.6 dB and ≥ 50° (linear check, 10 Hz servo). Recommended: simulation, then a bench, then a subscale demonstrator; not full scale. Study: `docs/theory/tvc-design.md` | Control / Actuator / Enviroment |
 | ACT-01 | Medium | Gap | Ideal actuator identical to Control's own model: no lag, backlash, load-dependent rate or quantization; robustness to mismatch untested — **partly addressed 2026-12-14 (ACT-05, ACT-06)**: the servo's slew rate, delay, resolution, lag and backlash are now plant settings apart from Control's assumptions (off by default); load-dependent speed (ACT-07) and the mismatch campaign (ACT-11) open | Actuator / Control |
 | ACT-02 | Medium | Gap | No failure modes (stuck, slow, partial, power loss); a non-finite command stops the simulation instead of a fail-safe | Actuator |
 | ACT-03 | Low | Behaviour | Mode 1 applies 0.02 steps and the below-1500 m reset instantaneously (RocketPy semantics, not physical) | Actuator |
@@ -2537,7 +2538,7 @@ Your question: which other sensors could be added? A desk survey from this ledge
 - **CTL-14 (Low): code-generation equivalence.** Check that generated float32 code matches MATLAB for all modes (beyond CTL-07 timing).
 - **CTL-15 (closed 2026-12-15, your decision 41): active attitude control.** Full study, numbers and references in `docs/theory/attitude-control-study.md`.
   - *Rules.* IREC DTEG 2026 V1.1 §7 and EuRoC DTEG v05 §5: pitch/roll stability augmentation (or braking) only, no guidance to a target, naturally stable with the surfaces inert, neutral on abort, power loss or (IREC) attitude beyond launch elevation ± 30°, dormant through boost (IREC 10k: until max Q, burnout or 2000 m AGL; EuRoC: 1500 m AGL, roll de-spin included). TVC on the solid motor is excluded in practice. On the nominal IREC flight the window is 3.26 s (max Q) to 23.6 s (30° cut).
-  - *Dynamics (nominal IREC flight, e7df3f9).* Roll τ 0.05–0.5 s; full-fin roll effectiveness 42 → 0.67 N·m/° across the window (q̄ 46 → 0.8 kPa); pitch fn 3.55 → 0.43 Hz with ζ ≈ 0.07; static margin 2.5–2.8 cal. The 50 Hz model rate would be too slow for a roll loop.
+  - *Dynamics (nominal IREC flight, e7df3f9).* Roll τ 0.05–0.5 s; full-fin roll effectiveness 42 → 0.67 N·m/° across the window (q̄ 46 → 0.8 kPa); pitch fn 3.55 → 0.43 Hz with ζ ≈ 0.07; static margin 2.5–2.8 cal. The 50 Hz model rate would be too slow for a roll loop. *Caveat (2026-12-16):* the study's Mα column is high (54 % at 2.0 s, about 23 % near burnout), and the pitch fn and the damper's c = 0.14 m³ inherit it; conclusions unchanged; see CTL-17 (side finding) and `docs/theory/tvc-design.md` section 4.
   - *Phase 0, passive cant (paired 3 × 60 runs).* Cant 0° against 0.5°: attitude error at apogee +5.0° [2.6, 7.3], mostly tilt; cant 1.0°: +4.6° [3.2, 6.0] and every run crosses p = ωn while q̄ ≥ 2 kPa. Apogee within ±2 m. The spin acts as rotation modulation of the transverse gyro errors (hypothesis consistent with the data, error terms not isolated). A roll damper to zero would hurt Navigation; any roll control should regulate to a target spin.
   - *Phase 2 bound, ideal pitch/yaw rate damper (paired 3 × 60 runs, ζ added 0 / 0.3 / 0.7, burnout to the 30° cut, no authority limit).* Dispersion sd ratios 0.94–1.00; mean apogee +3.5 / +6.8 m and distance at apogee −14 / −29 m, from resisting the gravity turn rather than from damping; coast AoA RMS +0.9° / +2.7° (13 of 60 runs above 45° at ζ 0.7; a washout filter would be needed); equivalent full-fin deflection P90 6° / 22°; Navigation −0.2° / −0.4°.
   - *Vertical hold bound (2026-12-15, after closure, study section 11; paired 60 runs, ideal hold on truth attitude, burnout to the 30° cut).*
@@ -2562,7 +2563,7 @@ Your question: which other sensors could be added? A desk survey from this ledge
       - CTU Prague bachelor's thesis 2023: TVC model rocket.
       - arXiv 2509.00061 (2025): 3D-printed servo gimbal, ±5°, model rockets.
       - BPS.space: Scout F propulsive landing on a solid motor (2022); Signal R2 kit (holds the rocket upright during the burn, locks the mount at burnout; sales to US citizens and residents only).
-    - *Fit to this vehicle.* Every example acts during the burn. On a solid motor, thrust exists only in boost (burnout 3.99 s, IREC preset), and IREC §7.4 (neutral until burnout, max Q or 2000 m) and EuRoC §5.4 (1500 m) keep any control system dormant then. No clause allowing TVC was found. At IREC, active control in practice means airbrakes. TVC remains excluded for competition flights (the *Rules* bullet above); it could only be a separate test-stand or demonstrator project.
+    - *Fit to this vehicle.* Every example acts during the burn. On a solid motor, thrust exists only in boost (burnout 3.99 s, IREC preset), and IREC §7.4 (neutral until burnout, max Q or 2000 m) and EuRoC §5.4 (1500 m) keep any control system dormant then. No clause allowing TVC was found. At IREC, active control in practice means airbrakes. TVC remains excluded for competition flights (the *Rules* bullet above); it could only be a separate test-stand or demonstrator project. Continued as CTL-17 (TVC design basis, decision 44).
   - *Not done (options left open):* robustness of the passive spin to as-built cant and misalignment; a roll-spin regulator as a technology demonstrator; a washout pitch damper for loads; a lock-in coupling model (ENV-21).
 - **CTL-16 (Low, open EuRoC option since 2026-12-15, your decision 42): guided parafoil recovery.** Study only, on your request; nothing built ("Don't need to implement it yet"). Full study, numbers and references in `docs/theory/parafoil-recovery-study.md`.
   - *Rules.*
@@ -2585,6 +2586,45 @@ Your question: which other sensors could be added? A desk survey from this ledge
     - Literature for comparison: DLR ALEX about 50 m (Jann 2006); Sener HALER 1σ 46 m along the wind (EuroGNC 2026).
   - *Data needed before a build:* the canopy (area, glide ratio, turn-rate gain, line travel), the EuRoC landing zones (Logistics & Launch Operations Guide), Ponte de Sor wind snapshots, the competition's drogue (23–46 m/s), and drop tests.
   - *Open sub-decisions (decision 42, items 2–4):* the concept (vehicle main to a designated zone, or a deployable payload back to the pad), the guidance, and the model fidelity.
+
+- **CTL-17 (Low, design only since 2026-12-15, decision 44 open): thrust vector control project (non-competition).** Design basis on your request ("begin a TVC project design, write down the model, controller and assumptions before implementing ... report the best way"). Nothing built. Full text: `docs/theory/tvc-design.md`.
+  - *Method.*
+    - One nominal IREC flight in plain MATLAB (`rocketPlantStep`; revision 0cdefd3, whose plant files are unchanged since e7df3f9; preset weather; no Monte Carlo draws). Finite-difference derivatives about the instantaneous CM.
+    - A linear pitch-plane model with a second-order servo, delays and Padé(2).
+    - Three flights to apogee at different launch elevations.
+    - All in fresh `matlab -batch` sessions.
+  - *Authority.*
+    - Motor: 4882 N peak, 2667 N mean, 10.6 kN·s, burnout 3.99 s. Rail exit at 0.9 s, 25.6 m/s.
+    - T·l per degree: 59 (rail exit) → 90 (2 s) → 44 (3 s) → 22 (max Q, 3.26 s) → 7 N·m (3.9 s).
+    - All-moving fins at 0.9 / 1.5 / 2 / 3 s: 1.0 → 16 → 54 → 168 N·m per degree, about the moving CM. The two cross at about 2.2 s.
+    - Gimbal to hold against a 5 m/s crosswind: 0.1–0.5° up to 2 s, 2.1° at 3 s, 4.2° at max Q, 12.7° at 3.9 s.
+  - *Drift proxy.*
+    - Launch elevation 85 / 87.5 / 90°: burnout tilt North 6.00 / 3.03 / 0.07° and East 0.63 / 0.62 / 0.62°; distance at apogee 575 / 289 / 29 m (North 574 / 287 / −2 m, East 29 m); apogee 3494 / 3518 / 3526 m.
+    - North drift is 97 m per degree of North burnout tilt. The 5° rail tilt accounts for about 576 m of North drift.
+    - The 29 m East, from a 0.6° East tilt picked up in the burn, adds under 1 m to the total.
+    - A rail-direction hold during the burn can remove only what the tilt grows in boost: about 100 m North and 29 m East.
+  - *Linear check of the recommended law.*
+    - Law: cascaded attitude-P / rate-PI, inverted by b̂ = T̂·l̂/Î. Gains Kq 2π·1.5, Kθ 2π·0.4, Ki/Kq 2π·0.15 rad/s.
+    - Servo 10 Hz, ζ 0.7, 10 ms dead time; 200 Hz loop.
+    - Up to 1.5 s: crossover 1.6–1.9 Hz, gain margin ≥ 11.6 dB, phase margin ≥ 50°.
+    - Stable at every point and for effectiveness errors from × 0.7 to × 1.5. From 2 s the aerodynamic stiffness dominates (lowest closed-loop ζ 0.2).
+    - With a 5 Hz, 20 ms servo, the same gains go unstable from 3.26 s.
+  - *Whole-motor gimbal at full scale.* Assumed 4 kg case plus the remaining propellant: 11.4 kg at rail exit, 4.3 kg at max Q. Includes the steady CM-shift term m_n·l_n·a_x.
+    - Pivot at the nozzle end: effectiveness −19 % at rail exit; a right-half-plane zero at 6.1 → 8.7 → 5.5 Hz (rail exit, 2 s, max Q); unstable from 3.6 s.
+    - Pivot at the motor CG: T·l halves; a tail-wags-dog notch at 6.5 → 10.2 → 6.8 Hz; stable throughout (gain margin ≥ 7.6 dB).
+    - Servo torque at ±1°, 5 Hz: 16 → 6 N·m with the CG pivot; 72 N·m with the nozzle-end pivot, plus an 11–14 N·m per degree steady hinge load.
+  - *Side finding.* Here Mα at 3.9 s is −5538 N·m/rad, equal to CNα (10.75 /rad) × q̄ × S × 2.78 cal × d (the review confirmed it within 0.1 % at four times). The attitude study's section 3 table is high by different amounts: 54 % at 2.0 s (same q̄), about 23 % at burnout. Its derived pitch frequencies and the damper constant c = 0.14 m³ inherit the error. Its conclusions do not change. The table is kept as measured; a caveat was added below it and in CTL-15 (2026-12-16).
+  - *Recommendation (for decision 44).*
+    - P1 simulation: a plant gimbal option, bit-identical when off; the cascaded law first, then INDI.
+    - Then P3, a bench; then P4, a subscale demonstrator. Not P2, full scale.
+    - First step: an ideal-TVC bound (Step 0, a paired 60-run Monte Carlo).
+  - *Independent review (2026-12-15).* Four corrections applied to the note before recording:
+    - the attitude-feedback sign (ω_c = −Kθ·e) and the INDI sign mapping;
+    - the whole-motor numbers recomputed with the burning motor;
+    - the steady CM-shift term added;
+    - the 200 Hz loop made to reach the plant (5 ms frame, servo states inside the plant step).
+
+    The margin tables were unaffected.
 
 ### Actuator
 
@@ -2891,6 +2931,13 @@ Your question: which other sensors could be added? A desk survey from this ledge
       - Guidance: T-approach style (recommended) or homing.
       - Model fidelity: 4-DOF kinematic first as a plant option off by default (recommended), or a 9-DOF model with a swivel.
 43. **Vertical attitude hold (CTL-15, after decision 41).** Bound of 2026-12-15 on your request ("Study an attitude control for a vertical flight"), `docs/theory/attitude-control-study.md`, section 11. Options: (a) record it and keep CTL-15 closed; (b) simulate the hold on the MEKF attitude, which needs the plant deflection input; (c) ask the organisers first; (d) find the cause of the Navigation penalty first. **Your decision (2026-12-15): (a), close for now ("Close by now").** No model, settings or baseline changed.
+44. **TVC project (CTL-17).** Design basis of 2026-12-15 on your request, `docs/theory/tvc-design.md`, section 10. **Open.**
+    - Item 1, purpose and platform: (a) simulation, then bench, then subscale demonstrator (recommended); (b) simulation study only; (c) full scale on the IREC motor.
+    - Item 2, actuator to model first: (a) two-axis servo gimbal, with the pivot as a setting (recommended); (b) jet vanes.
+    - Item 3, reference: (a) rail-direction hold (recommended); (b) vertical; (c) lateral-velocity nulling.
+    - Item 4, law: (a) cascaded P/PI with effectiveness inversion, then INDI (recommended); (b) LQI.
+    - Item 5, simulation rate: (a) 5 ms frame for TVC runs, with controller and gyro path at 200 Hz, Navigation at 50 Hz and servo states inside the plant step; 20 ms kept when off (recommended); (b) the controller inside the plant's sub-steps.
+    - Item 6, first step: (a) the Step 0 ideal-TVC bound (recommended); (b) the plant option.
 
 ## E. Evidence and reproduction
 
@@ -3183,6 +3230,28 @@ version control. See the [study and its limits](#nav-07-thermal-off-study).
 - `parafoil\pf_reach.m` (`reach2.mat`) and `pf_analyze.m` (`pf_table.mat`): the tables of the study, section 6.
 - `parafoil\fig_parafoil_study.png`: the summary figure.
 - `lit`: text extracted with `pdftotext` from the EuRoC SRD 2025, Jann (ICAS 2006), the HALER paper (EuroGNC 2026) and the Aerospace Team Graz thesis (first pages only). The IREC 2026 and 2027 texts are those of the CTL-15 and review-summary scratchpads above.
+
+**CTL-17 TVC design basis (2026-12-15).**
+
+Only this ledger and `docs/theory/tvc-design.md` changed. During the runs, the main checkout held another editor's uncommitted changes to the model and ten other files, none of them in `src/environment` or `config/vehicles`; they have since been committed as `fd5c983`. The runs used only the plant functions, in plain MATLAB; the model file was not loaded. The plant files are unchanged at `0b1ab35`.
+
+Temporary scratchpad: `C:\Users\wujia\AppData\Local\Temp\claude\s\407915212797\scratchpad`
+- `tvcSizing.m` (`tvcSizing.mat`):
+  - nominal IREC flight to 10 s after ignition with `rocketPlantStep`;
+  - thrust-curve statistics;
+  - finite-difference Mα, Nα and Mq about the CM at eight times;
+  - jet damping;
+  - crosswind gimbal.
+
+  Checks:
+  - Mα does not depend on the step size (1e-4 to 3e-2 rad), nor on whether the attitude or the air velocity is rotated.
+  - It equals CNα·q̄·S·SM·d from the plant's own outputs.
+  - A fresh batch session reproduces the table exactly.
+- `tvcLinear.m` and `tvcDriver.m` (`tvcDriver.log`); `tvcDriver2.m` (`tvcDriver2.log`, `tvcLinear2.mat`): linear margins (`allmargin`, `isstable`, `damp`, `stepinfo`) for the law, its robustness cases and the tail-wags-dog cases. The final print loop of `tvcDriver2.m` failed after all tables had printed.
+- `tvcTiltProxy.m` (`tvcTiltProxy.log`, and `tvcTiltProxy2.log` with the North/East split): flights to apogee at launch elevations of 85°, 87.5° and 90°.
+- `tvcTwd.m` (`tvcTwd.log`): whole-motor gimbal with the burning motor and the steady term; fin Mα/q̄ about the moving CM.
+- `review\tvcReviewCheck.m`, `review\finArm.m`: the independent review's checks, in fresh `matlab -batch` sessions.
+- A second call in the shared MCP MATLAB session returned no response and was stopped. Nothing from it is used.
 
 ## H. Aerospace standards and modeling references (review summary, 2026-12-13)
 

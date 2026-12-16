@@ -60,6 +60,8 @@ One nominal flight of `NavigationRocketPlant`:
 | 20 | 0.21 | 1.7 | −0.32 | 0.37 | 1.35 | −204 | −6.4 | 0.61 | 0.06 | 2.51 |
 | 22 | 0.15 | 0.8 | −0.22 | 0.52 | 0.67 | −102 | −4.5 | 0.43 | 0.06 | 2.50 |
 
+> **Caveat (2026-12-16).** The Mα column is high. The TVC design basis (`tvc-design.md`, section 4, note on Mα) re-derived Mα on the same plant code and checked it against CNα × q̄ × S × static margin × d: −1508 N·m/rad at 2.0 s (this table: 54 % high) and −5538 at 3.9 s (about 23 % high near burnout). The pitch frequencies here, and c = Mα/q̄ = 0.14 m³ used in section 10, inherit the error. The conclusions of this study do not change. The table is kept as measured (ledger CTL-15, CTL-17).
+
 Izz (roll) = 0.116 kg·m², Ixx = Iyy = 13.7 kg·m² after burnout.
 
 Nominal flight events:
@@ -193,7 +195,7 @@ Paired differences against 0.5°, mean and 95 % CI:
 **Setup:**
 - Same worktree (e7df3f9), seed and defaults as section 9. Fin cant 0.5°.
 - Three paired campaigns of 60 runs, 32 s each.
-- A scratch term in `rocketPlantLoads` (worktree only, not in the repo) adds the moment −D·[ωx; ωy; 0], with D = 2ζa·√(Iyy·c·q̄) and c = Mα/q̄ = 0.14 m³ (section 3). This raises the weathercock damping ratio by ζa at every q̄.
+- A scratch term in `rocketPlantLoads` (worktree only, not in the repo) adds the moment −D·[ωx; ωy; 0], with D = 2ζa·√(Iyy·c·q̄) and c = Mα/q̄ = 0.14 m³ (section 3; high, see the caveat there). This raises the weathercock damping ratio by ζa at every q̄.
 - The damper is active from burnout until the elevation leaves launch elevation ± 30° (IREC §7.3, §7.4). There is no authority limit, no delay, and no sensor or actuator error.
 - Cases: ζa = 0 (as today), 0.3 and 0.7. The plant already gives ζ ≈ 0.07.
 - Scripts: `dampRun.m` and `dampAnalyze.m` (scratch).

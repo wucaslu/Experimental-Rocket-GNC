@@ -1,7 +1,7 @@
 function [q, v, p, bg, ba, P, delta_scale] = updateVector3( ...
     z, zhat, H, Rvar, q, v, p, bg, ba, P, estimate_bias, ...
     estimate_acc_bias, acc_bias_step_limit, acc_bias_nis_limit, ...
-    estimate_scale, scale_step_bounds)
+    estimate_scale, scale_step_bounds, frozen_states)
 %UPDATEVECTOR3 Fuse a three-component measurement into the MEKF.
 % Inputs: measured/predicted vectors z/zhat, Jacobian H, scalar noise variance
 % Rvar, nominal q/v/p/bg/ba, covariance P, gyro/accelerometer learning flags
@@ -9,6 +9,10 @@ function [q, v, p, bg, ba, P, delta_scale] = updateVector3( ...
 % enables state 16 with correction bounds [lower;upper] that include zero.
 % Outputs: corrected nominal states/P and additive pressure-scale correction;
 % the latter is zero for 15-state callers or disabled scale learning.
+% Optional frozen_states (logical, one per error state) zeroes those rows of
+% the gain: the measurement then does not correct them, and the Joseph form
+% keeps their covariance consistent with that suboptimal gain (NAV-20: the
+% GNSS velocity update leaves the position to the position fixes).
 
     % Legacy callers use one enable flag for both bias groups.
     if nargin < 12, estimate_acc_bias = estimate_bias; end
@@ -16,6 +20,7 @@ function [q, v, p, bg, ba, P, delta_scale] = updateVector3( ...
     if nargin < 14, acc_bias_nis_limit = inf; end
     if nargin < 15, estimate_scale = false; end
     if nargin < 16, scale_step_bounds = [0;0]; end
+    if nargin < 17, frozen_states = false(size(P,1),1); end
 
     R = Rvar * eye(3);
     
@@ -23,6 +28,7 @@ function [q, v, p, bg, ba, P, delta_scale] = updateVector3( ...
     
     S = H * P * H' + R;
     K = (P * H') / S;
+    K(frozen_states,:) = 0;
     % Frozen biases retain uncertainty; use the same gain for state and Joseph.
     if ~estimate_bias
         K(10:12,:) = 0;

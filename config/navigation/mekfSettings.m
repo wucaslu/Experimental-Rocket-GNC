@@ -260,3 +260,33 @@ MEKF.acc_bias_force_max = 2 * 9.80665; % Specific-force norm [m/s^2].
 MEKF.acc_bias_nis_max = 16.3; % Three-dimensional GPS position innovation gate.
 MEKF.acc_bias_max_rate = 0.10; % Maximum bias correction norm per second [m/s^3].
 MEKF.acc_bias_variance_floor = 0.01; % Effective bias uncertainty [(m/s^2)^2].
+
+% GNSS Doppler velocity update (review item NAV-20, your decision 45: built as
+% a setting, off until the receiver's velocity delay is measured). With it on,
+% each fresh valid fix also fuses the receiver's NED velocity, predicted back
+% to (acquisition time - gnss_vel_lag). The accelerometer-bias and s steps of
+% the position and velocity updates share one per-epoch budget.
+MEKF.gnss_vel_enabled = false;
+MEKF.gnss_vel_lag = 0.0;           % assumed receiver velocity delay [s]
+MEKF.gnss_vel_sigma_scale = 1.0;   % multiplies the reported speed sigma [-]
+MEKF.gnss_vel_sigma_add = 0.0;     % added model-error sigma [m/s]
+MEKF.gnss_vel_nis_limit = 16.27;   % chi-square, 3 dof, 99.9 %
+MEKF.gnss_vel_learn_bias = 1;      % same accelerometer-bias rules as the position update
+MEKF.gnss_vel_adapt_scale = 1;     % s correction through the cross-covariance
+% The velocity update does not correct the position (0): after the 4 g boost
+% outage the filter's position-velocity correlation would otherwise turn a
+% precise velocity into an overconfident position (2026-12-17, IREC, 30 paired
+% runs, 4 g limit on, coast position NEES/3: calibrated 3.36 -> 0.69,
+% stressed 0.79 -> 0.51; apogee altitude error RMS calibrated 2.47 -> 1.71 m).
+% Cost with the limit off: stressed apogee altitude error RMS 0.18 -> 0.24 m.
+MEKF.gnss_vel_correct_position = 0;
+% Correlated GNSS error with the velocity update: precise velocity ties the
+% fixes together, so the slow error is averaged over longer than the 3 s of
+% gnss_correlated_window. 2026-12-17 study (IREC stressed, 30 paired runs,
+% 4 g limit on): coast position NEES/3 3.32 / 1.19 / 0.79 / 0.60 for windows
+% 3 / 10 / 20 / 60 s; with the limit off 0.80 / 0.58 / 0.56 / 0.55; velocity
+% unchanged. With gnss_vel_correct_position = 0 the 20 s window is still
+% needed (3 s: NEES/3 3.2-3.3). Used instead of gnss_correlated_window when
+% gnss_vel_enabled.
+MEKF.gnss_vel_correlated_window = 20.0;    % [s]
+MEKF.gnss_vel_correlated_inflation = 1;    % [-], set by rocketPlantMain.m

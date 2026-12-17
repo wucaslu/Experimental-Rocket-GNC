@@ -644,6 +644,21 @@ Sensor.GPS.GeoidSeparation = NaN; % [m], configured after LLA0 is imported
 % keeps a 30 m, 1 s jump below the gate (NIS 6-7). inf disables the gate; the
 % former (ADXL375) stressed IMU made a finite gate lose GNSS after launch.
 Sensor.GPS.Navigation.NISLimit = 16.27; % [-]
+% Doppler velocity output (review item NAV-20, your decision 45). The receiver
+% packet carries the NED velocity at the acquisition time and a reported speed
+% sigma (sAcc); Navigation fuses it only with MEKF.gnss_vel_enabled. White
+% noise per axis at twice the MAX-M10S static figure (0.05 m/s) for flight
+% dynamics, from its own random stream (position errors are unchanged).
+% LagTau is a first-order receiver lag applied at the acquisition epochs (its
+% effective delay on a ramp is Ts*(1-a)/a, a = 1-exp(-Ts/LagTau)): 0 until the
+% receiver's velocity delay is measured (procedure T12). The 2026-12-16 study
+% showed that an unmodelled delay of a few hundredths of a second makes the
+% velocity update worse than none.
+Sensor.GPS.VelocityOutput.Enabled = 1;
+Sensor.GPS.VelocityOutput.Sigma = 0.10*[1;1;1]; % [m/s] per NED axis
+Sensor.GPS.VelocityOutput.ReportedSigma = 0.10; % [m/s] reported sAcc
+Sensor.GPS.VelocityOutput.LagTau = 0; % [s]
+Sensor.GPS.VelocityOutput.Bias = zeros(3,1); % [m/s] constant NED offset
 Sensor.GPS.Navigation.LatencyAccelerationSigma = 10; % [m/s^2]
 Sensor.GPS.Position.R = diag(Sensor.GPS.Noise.TotalSigma.^2);
 GNSSConfig = Sensor.GPS; % Parameter of the GNSS and LLA conversion charts

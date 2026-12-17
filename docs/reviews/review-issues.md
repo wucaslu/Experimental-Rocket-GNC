@@ -107,7 +107,7 @@ Types: **Defect** = confirmed by a check; **Suspected** = plausible, not yet con
 | NAV-17 | Medium | Gap | No tracked Navigation checks; `checkBaroScaleIntegration` needs arguments — **fixed 2026-12-01** (`tests/checkNavigation.m`); **Monte Carlo consistency and regression check added 2026-12-01** (`tests/checkNavigationMonteCarlo.m`, baselines in `tests/baselines/`) | Navigation |
 | NAV-18 | High | Enhancement | Pre-flight accelerometer calibration (6-position/tumble, temperature) applied before the filter — **procedure and offline tools added 2026-11-30** (`docs/imu-calibration-procedure.md`, `functions/aux_Calibration`); no real-IMU calibration yet; magnetometer added 2026-12-01 (T10); **onboard correction block added 2026-12-02** (`Calibration Correction` before the MEKF, `NavCalibrationSource` none / file / simulated): stressed sensors with a simulated calibration fly at `calibrated`-profile accuracy; **magnetometer (T10) from real bench logs through `runImuCalibration` 2026-12-02** (`calMag` reaches `'file'` mode) | Sensors / Navigation |
 | NAV-19 | High | Enhancement | Accelerometer scale-factor and misalignment filter states (or consider parameters) | Navigation |
-| NAV-20 | Medium | Enhancement | GNSS Doppler velocity measurement and update — **ranked first in the sensor additions survey 2026-12-09** (no new hardware; the 4 g limit drops the fix only in the boost, so it covers the coast, the airbrake phase); gain not measured | Sensors / Navigation |
+| NAV-20 | Medium | Enhancement | GNSS Doppler velocity measurement and update — **ranked first in the sensor additions survey 2026-12-09** (no new hardware; the 4 g limit drops the fix only in the boost, so it covers the coast, the airbrake phase); **scratch prototype measured 2026-12-16**: coast vertical-speed error ÷5–14, Calisto mode 5 apogee miss RMS 12.9 → 4.1 m and 3.9 → 0.4 m; an unmodelled receiver velocity delay makes it worse than no update; **built 2026-12-17 as a setting, off (your decision 45: option 4)**: receiver velocity output, MEKF update with assumed delay, procedure T12 and `gnssVelocityDelayEstimate` to measure the delay; switch on after T12 | Sensors / Navigation |
 | NAV-21 | Medium | Enhancement | Resolve pad tilt-vs-bias ambiguity: rail attitude measurement, calibrated bias prior — **bias prior from the sensor profile 2026-12-01**; **rail attitude update added 2026-12-02 as a setting, off by default (your decision)**: pad-end attitude 0.92° → 0.43° (calibrated) and 3.47° → 1.72° (stressed), bias made observable; flight metrics barely change | Navigation / init |
 | NAV-22 | Medium | Enhancement | Accelerometer process noise scaled with specific force during the burn — **implemented 2026-12-01** (`MEKF.acc_force_noise_enabled`, default on); `sigma_a` lowered 1.0 → 0.3 with NAV-12 | Navigation |
 | NAV-23 | Low | Enhancement | Local (Somigliana) gravity in the stationary accelerometer update — **fixed 2026-12-01** (with NAV-14) | Navigation |
@@ -1526,6 +1526,174 @@ Added 2026-11-30 at your request. These are missing modeling effects, not defect
 
 Evidence comes from isolated checks of the model's embedded filter code (`nav_isolated.m`) and one full-flight whole-model run (`nav_fullsim.m`: default IREC configuration, fixed seeds, a single noise realization). Statistical conclusions from one realization are indicative, not proof.
 
+**NAV-20 study (2026-12-16): GNSS Doppler velocity update, scratch prototype (decision 25, option 1, your request).** Nothing tracked changed. The repository model's SHA-256 was checked unchanged at `0b1ab35` (`a9afcfeb…`).
+
+- *Prototype (scratch copy of the checkout from `git archive HEAD`):*
+  - *Receiver.* The receiver packet `fix_info` is widened from 8 to 12: the four new entries are the NED velocity at the acquisition time and the reported speed sigma, or −1 when there is no velocity.
+  - *Velocity error model.* White noise per axis, `Sensor.GPS.VelocityOutput.Sigma`, 0.10 m/s, twice the MAX-M10S static figure. Two further terms, both 0 by default: an optional first-order lag (`LagTau`) and a constant bias.
+  - *Random stream.* The velocity noise draws from its own random stream, derived from the GNSS seeds, so every position error is unchanged.
+  - *MEKF update.* After the position update, at the same fresh, valid epoch, the MEKF fuses z = v_meas against zhat = v − a·(age + `gnss_vel_lag`), with a = C_nb·(f − b_a) + g.
+  - *Jacobian.* H = [age·C_nb·[f×], I, 0, 0, age·C_nb, 0].
+  - *Noise and gate.* R = (reported sigma)² + (`LatencyAccelerationSigma`·age)², with its own 3-dof gate at 16.27.
+  - *Bias and `s` learning.* Bias and `s` learning follow the position update's rules. In-flight `b_a` learning is off by default.
+  - *Model edits.* GNSS Consume packet 11 → 15. New MEKF output 14 (attempted, accepted, NIS, residual norm), logged as `gnss_vel_updates`.
+- *Off equals the model:* with `MEKF.gnss_vel_enabled = false`, `checkNavigationMonteCarlo` on the prototype gives R1 = 0 for both baselines (10 runs each; 36 PASS, 0 FAIL, 38 INFO).
+- *Independent review* (`gnc-physics-reviewer`, static). No high-severity finding: frames, signs and Jacobian consistent with `injectError`; no truth in the filter; the velocity stream does not overlap the position streams (offset about 1.5e9 draws).
+  - Medium: an unmodelled receiver lag is not in zhat (measured below).
+  - Medium: the per-step `b_a` and `s` step limits are spent once by the position update and again by the velocity update.
+  - Low: the velocity is fused even when the same epoch's position was rejected.
+- *Campaign.* 30 paired flights per case, seed 20261014, so run k has the same draws in every case.
+  - IREC: `stressed` and `calibrated`, airbrake disabled (CTL-01), ignition + 32 s.
+  - Calisto: `rocketpy-airbrakes`, mode 5 closed loop, ignition + 36 s.
+  - The 4 g limit (`SensorScenario = 'gnss-dynamics-limit'`) is off and on throughout.
+  - Burnout is the sampled motor's last static-fire time.
+  - Paired differences of |x| with 95 % t intervals.
+- *Navigation, IREC (no velocity update → velocity update; RMS over runs unless noted):*
+
+  | Case | Coast speed error RMS [m/s] | Vertical speed error, burnout + 1 s / + 3 s [m/s] | Coast velocity NEES/3 | Apogee altitude error RMS [m] | Coast attitude RMS [°] |
+  |---|---|---|---|---|---|
+  | stressed, 4 g off | 0.88 → 0.13 | 1.06 → 0.08 / 0.63 → 0.09 | 0.23 → 0.55 | 2.40 → 0.20 | 6.2 → 4.8 |
+  | stressed, 4 g on | 1.69 → 1.20 | 0.81 → 0.08 / 0.48 → 0.09 | 0.25 → 0.55 | 2.41 → 2.01 (n.s.) | 7.1 → 4.9 |
+  | calibrated, 4 g off | 0.41 → 0.12 | 0.75 → 0.07 / 0.53 → 0.08 | 0.11 → 0.50 | 2.44 → 0.19 | 1.24 → 1.02 |
+  | calibrated, 4 g on | 0.64 → 0.51 | 0.44 → 0.07 / 0.48 → 0.08 | 0.10 → 0.49 | 2.45 → 2.08 (n.s.) | 1.32 → 1.07 |
+
+  - With the 4 g limit on, the coast speed RMS stays above 1 m/s: the fix is invalid 0.7–4.2 s after ignition (SEN-05), so the coast window starts with the boost's velocity error until the fix returns. From the first fix on, the vertical speed error is the same as with the limit off.
+  - No velocity fix was rejected (0 to 0.03 per flight). The mean velocity NIS was 1.8–1.9, below the 3 expected.
+  - *Regressions.*
+    - With the 4 g limit on, coast position NEES/3 rises from 0.77 to 3.3 (stressed) and from 0.80 to 5.1 (calibrated). After the outage, the velocity update shrinks the position covariance faster than the position error recovers.
+    - Stressed attitude error at apogee: +2.2° [0.4, 4.1] (5.1 → 7.3°). The calibrated profile is unchanged (1.16 → 1.19°).
+- *Calisto mode 5 closed loop (stressed).*
+  - *Default target.* With the default 3000 m AGL target the dispersion decides: the natural apogee (brakes retracted) is 3701 ± 142 m. 27 of 30 flights end 60–500 m high whatever Navigation does, so the miss cannot be compared.
+  - *Per-flight targets.* Each flight was therefore given a target 40 m or 300 m below its own natural apogee, with the mode 5 curves rebuilt for that target. This is a test design: the target is onboard configuration, not truth used in flight.
+
+  | Target below natural apogee | 4 g limit | Apogee miss RMS, no velocity update → with [m] | Paired change of \|miss\| [m] |
+  |---|---|---|---|
+  | 40 m | off | 12.9 → 4.1 (max 34.7 → 13.8) | −6.5 [−9.8, −3.2] |
+  | 40 m | on | 18.0 → 4.4 (max 45.8 → 14.0) | −8.6 [−13.6, −3.6] |
+  | 300 m | off | 3.9 → 0.39 (max 11.3 → 1.2) | −2.7 [−3.6, −1.7] |
+  | 300 m | on | 4.5 → 1.75 (max 11.2 → 3.6) | −2.1 [−3.2, −0.9] |
+
+  - Calisto navigation, 4 g off (no update → update):
+    - coast speed RMS 2.8 → 0.13 m/s;
+    - coast velocity NEES/3 4.1 → 0.53;
+    - coast attitude RMS 17.7 → 5.4°.
+  - The baseline overconfidence and attitude error during brake deployment are not studied here.
+- *Sensitivity (IREC stressed).*
+  - *Noise.* With 0.5 m/s noise (reported 0.5) the gain stays, at about half: coast speed RMS 0.33 m/s, vertical speed error at + 1 s 0.20 m/s, apogee altitude error RMS 1.15 m. 0.13–0.17 velocity fixes were rejected per flight.
+  - *Receiver velocity delay.* The receiver applies a first-order lag of τ = 0.1 s, updated at the 10 Hz epochs. Its effective delay on a ramp is Ts·(1−α)/α ≈ 0.058 s, with α = 1 − e^(−Ts/τ). `gnss_vel_lag` is the delay assumed by the MEKF.
+
+    | 4 g limit | Assumed delay [s] | Coast vertical speed RMS [m/s] | Vertical speed error, + 1 s RMS [m/s] | Coast velocity NEES/3 | Coast position NEES/3 | Apogee altitude error RMS [m] | Velocity fixes rejected per flight |
+    |---|---|---|---|---|---|---|---|
+    | off | no update | 0.43 | 1.06 | 0.23 | 0.81 | 2.40 | — |
+    | off | (no receiver lag) | 0.07 | 0.08 | 0.55 | 0.80 | 0.20 | 0 |
+    | off | 0 | 2.11 | 5.89 | 19.6 | 97 | 2.83 | 50.5 |
+    | off | 0, R + 1 m/s | 0.96 | 2.36 | 2.4 | 23 | 5.11 | 5.3 |
+    | off | 0.05 | 0.14 | 0.17 | 0.24 | 3.9 | 1.15 | 0 |
+    | off | 0.10 | 0.53 | 0.46 | 1.05 | 10.7 | 2.73 | 0 |
+    | off | 0.15 | 1.06 | 0.62 | 2.6 | 7.3 | 5.89 | 10.4 |
+    | on | no update | 0.40 | 0.81 | 0.25 | 0.77 | 2.41 | — |
+    | on | 0 | 0.85 | 1.42 | 23.4 | 30 | 10.3 | 0.1 |
+    | on | 0.05 | 0.19 | 0.24 | 0.23 | 3.5 | 2.87 | 0 |
+
+  - *Reading.* A velocity delay of a few hundredths of a second, if not modelled, makes the update worse than no update. Compensating the effective delay recovers most of the gain. An error of about 0.05 s in the assumed delay gives most of it back.
+  - This prototype's lag is an assumption, not receiver data.
+- *Not tested:* in-flight `b_a` learning from the velocity update (`acc_bias_flight_enabled` stays off); the shared step limits (reviewer M2); the 2-of-3 apogee logic (decision 20); wind scenarios; Delay > 0; packet loss; a correlated velocity error; the IREC closed loop (CTL-01).
+- *Decision:* section D item 45. Evidence in section E.
+
+**NAV-20, decision 45 option 4 implemented (2026-12-17): GNSS velocity update as a setting, off; receiver delay test T12.** Branch `nav20-gnss-velocity`, uncommitted when written. NavigationRocketPlant after it: SHA-256 `07869030a95f214921f6f6b64cf99d76643bf1b42b17694d7561d3aa92b0f20a`. The model diff is the code of `Sensors/GNSS/GNSS Receiver`, `GNSS Consume` and `GNC/Navigation/State Estimation/MEKF`, plus two new blocks (`GNSS_vel_dimensions`, `GNSS_Vel_Log` → `gnss_vel_updates`). No other block parameter changed (scripted comparison of every chart and block parameter).
+- *Receiver (plant).*
+  - The packet `fix_info` grows from 8 to 12: the NED velocity at the acquisition time and the reported speed sigma, which is −1 when no velocity is delivered. GNSS Consume (packet 11 → 15) and `gnssPacketRead` follow.
+  - `Sensor.GPS.VelocityOutput` sets the velocity error model:
+    - `Enabled = 1`.
+    - `Sigma = 0.10` m/s per NED axis, twice the MAX-M10S static figure.
+    - `ReportedSigma = 0.10` m/s.
+    - `LagTau = 0` s until T12 measures it.
+    - `Bias = 0`.
+  - The velocity noise draws from its own stream (`rngVel` in the receiver state), so every position error is unchanged. `gnssPositionInitialize` validates the new fields.
+- *MEKF (flight code), off by default (`MEKF.gnss_vel_enabled = false`).*
+  - *Prediction and noise.*
+    - The prediction is zhat = v − a·(age + `gnss_vel_lag`).
+    - R = (reported sigma · `gnss_vel_sigma_scale`)² + `gnss_vel_sigma_add`² + latency term.
+    - Gate `gnss_vel_nis_limit` = 16.27.
+  - *Fixes since the prototype.*
+    - (a) One accelerometer-bias step budget per epoch shared with the position update, and one `s` budget per step shared with the barometer and position updates (reviewer M2).
+    - (b) With the velocity update on, the position update's correlated-error inflation uses `gnss_vel_correlated_window` = 20 s instead of 3 s. Precise velocity ties the fixes together, so the slow error is averaged longer.
+    - (c) The velocity update does not correct the position: `gnss_vel_correct_position = 0` zeroes its position gain rows through a new optional `frozen_states` mask in `updateVector3`, and the Joseph form keeps P consistent.
+  - *Why (b) and (c).* A time-history diagnostic showed two separate causes of the post-outage position overconfidence:
+    - Stressed: the position sigma kept shrinking (1.9 → 0.4 m) while the error stayed at the 1–2 m of the GNSS slow error.
+    - Calibrated: a 3 m vertical error from the boost met a Down sigma that collapsed from 3 m to 0.95 m at reacquisition, through the position–velocity correlation.
+  - *Selection (IREC, 30 paired runs, 4 g limit on, coast position NEES/3, stressed / calibrated):*
+
+    | Variant | Stressed | Calibrated |
+    |---|---|---|
+    | Prototype (3 s window, position corrected) | 3.32 | 5.1 |
+    | 20 s window | 0.79 | 3.36 |
+    | 60 s window | 0.60 | 3.30 |
+    | `s` correction off | 0.80 | 3.36 |
+    | Position frozen, 3 s window | 3.16 | 3.26 |
+    | **Position frozen, 20 s window (built)** | **0.51** | **0.69** |
+
+- *Results of the built defaults with the update switched on.* 30 paired runs, seed 20261014, against the update off, which is bit-identical to the model before.
+
+  | Case | Coast vertical speed RMS [m/s] | Vertical speed error, burnout + 1 s [m/s] | Coast position NEES/3 | Apogee altitude error RMS [m] |
+  |---|---|---|---|---|
+  | IREC stressed, 4 g off | 0.43 → 0.07 | 1.06 → 0.08 | 0.81 → 0.60 | 2.40 → 0.24 |
+  | IREC stressed, 4 g on | 0.40 → 0.14 | 0.81 → 0.08 | 0.77 → 0.51 | 2.41 → 1.53 |
+  | IREC calibrated, 4 g off | 0.29 → 0.07 | 0.75 → 0.07 | 0.86 → 0.53 | 2.43 → 0.18 |
+  | IREC calibrated, 4 g on | 0.26 → 0.08 | 0.44 → 0.07 | 0.80 → 0.69 | 2.44 → 1.71 |
+
+  | Calisto mode 5, target below the flight's natural apogee | 4 g limit | Apogee miss RMS [m] | Paired change of \|miss\| [m] |
+  |---|---|---|---|
+  | 40 m | off | 12.9 → 4.1 (max 34.7 → 13.8) | −6.5 [−9.8, −3.2] |
+  | 40 m | on | 18.0 → 4.2 (max 45.8 → 13.4) | −9.0 [−14.1, −4.0] |
+  | 300 m | off | 3.9 → 0.48 (max 11.3 → 1.5) | −2.6 [−3.6, −1.6] |
+  | 300 m | on | 4.5 → 1.3 (max 11.2 → 3.4) | −2.5 [−3.6, −1.4] |
+
+  - No velocity fix was rejected in any nominal flight (0–0.03 per flight).
+  - Calisto coast attitude RMS 28 → 9° (4 g off).
+- *Open.*
+  - Stressed attitude error at apogee +2.2° [0.4, 4.1] (5.1 → 7.3°) with the update on, while coast attitude RMS improves (6.2 → 4.8°). The calibrated profile is unchanged (1.16 → 1.19°). Cause not studied.
+  - The receiver's real velocity delay is unknown. An unmodelled delay of a few hundredths of a second reverses the gains (NAV-20 study block).
+- *Delay measurement (T12, `docs/procedures/imu-calibration.md`).*
+  - New tool `src/navigation/calibration/gnssVelocityDelayEstimate.m`. It compares each GNSS velocity change between fixes with the IMU's kinematic acceleration integrated over the same interval shifted by a trial delay, fits a constant acceleration bias, and refines the cost minimum with a parabola.
+  - It reports `Delay`, `DelaySigma` and `EquivalentLagTau`; the latter sets `Sensor.GPS.VelocityOutput.LagTau` from the measured delay.
+  - A filter-type lag has a frequency-dependent delay (0.1 s at 10 Hz: 58 ms on a ramp, 44 ms at 1–1.5 Hz), so T12 asks for slow, sustained accelerations like the coast.
+- *Checks (2026-12-17).*
+  - `checkNavigation` 80 PASS, 0 FAIL, 13 INFO. New group V:
+    - V1 off equals the position-only fix.
+    - V2 applied R.
+    - V3 zero residual for the age-plus-delay prediction in coast deceleration.
+    - V4 attitude posterior covariance against (P⁻¹ + HᵀR⁻¹H)⁻¹ to 8e-9.
+    - V5 sign: a 2° attitude error is reduced to 0.17°.
+    - V6 gate.
+    - V7 one bias budget per epoch.
+    - V8 20 s inflation factor and applied R.
+    - V10 position frozen.
+    - V9 defaults and logging.
+  - `checkSensors` 97 PASS, 0 FAIL, 7 INFO. New group V:
+    - velocity noise 0.0999 m/s;
+    - −1 sigma on invalid fixes;
+    - position stream unchanged with the velocity output off;
+    - a 0.1 s lag on a 2 m/s² ramp gives exactly Ts(1−a)/a·2 = 0.1164 m/s.
+  - `checkGnssVelocityDelay` (new, 5 PASS):
+    - an 80 ms delay recovered as 79.3 ± 1.1 ms;
+    - the receiver's 0.1 s lag gives 57.9 ms against 58.2 ms, with τ 0.0997 s;
+    - no delay;
+    - a delay outside the search range;
+    - a one-axis ground test.
+  - `checkNavigationMonteCarlo` (new option `GnssVelocity`, new gate metric `gnssVelRejected`, diagnostic `gnssVelNis`):
+    - update off: R1 = 0 against the existing baselines for both profiles;
+    - update on: new baselines `navigation-montecarlo-{stressed,calibrated}-gnssvel.json`, then R1 = 0 on rerun;
+    - every NEES/dof at or below 1.78; G1 no velocity fix rejected.
+  - `checkBaroScaleEstimator` passes (changed `updateVector3`). `checkDocumentedPresets` 104 of 104.
+  - Not run: `checkFlightPhase`, `checkPerformanceAnalysis`, `checkPostFlightAnalysis`, `checkAirbrakeActuator`. With the update off the flights are bit-identical, as the Monte Carlo R1 = 0 on both profiles shows.
+- *Docs:*
+  - `docs/procedures/imu-calibration.md` (scope, T12, section 14);
+  - `docs/procedures/verification.md` (check table);
+  - `docs/theory/mekf-explained.md` (section 7.5);
+  - comments in `sensorSettings.m`, `mekfSettings.m` and `rocketPlantMain.m` (the 20 s inflation factor).
+- *Next:* run T12 on the flight receiver, set `MEKF.gnss_vel_lag` and `Sensor.GPS.VelocityOutput.LagTau` from it, rerun the paired comparison, then decide the default (section D item 45).
+
 ### NAV-07 (High): attitude estimate inaccurate and overconfident
 
 - **Where:** `Navigation/State Estimation/MEKF` (magnetometer and ZUPT updates); `settings/mekfSettings.m:12`, `:22`.
@@ -1712,6 +1880,8 @@ Added 2026-11-30 at your request, from `acc_bias_study.m`.
   - *Status (2026-12-01):* not implemented; the filter has 16 states. NAV-22 covers the effect in the covariance only.
 - **NAV-20 (Medium): GNSS Doppler velocity.** The MAX-M10S provides velocity (about 0.05 m/s), but the Sensors model does not output it (`sensorSettings.m` keeps velocity settings as legacy). A velocity update sees accelerometer errors after one integration instead of two, so bias/scale learning is much faster. Requires a Sensors output plus an MEKF update; check the receiver's dynamics limits (SEN-05). *Status (2026-12-01):* open; the `GNSS Receiver` block still states that no velocity measurement is generated.
   - *Sensor additions survey (2026-12-09, section G):* ranked first. With the 4 g limit enforced the fix is invalid only 0.7–4.2 s after ignition (SEN-05: 50.70–54.18 s with the 50 s pad, the 1 s reacquisition included), so velocity would be available through the coast, when the airbrake acts. Velocity needs the age correction more than position does: at the coast deceleration (below 4 g, since the limit does not trip after burnout), 0.1 s of uncorrected age is up to about 4 m/s (estimate). The 0.05 m/s datasheet figure is a static value, so it is optimistic in flight (tracking-loop stress, SEN-23). The receiver block already reads the truth velocity for its envelope check. Gain not measured.
+  - *Status (2026-12-16): scratch prototype measured* (decision 25, option 1). Large coast-velocity and closed-loop apogee gains. An unmodelled receiver velocity delay reverses them, so the receiver's effective delay must be measured or modelled. See the NAV-20 study block at the end of the dated blocks in this section.
+  - *Status (2026-12-17): built as a setting, off (your decision 45: option 4).* Receiver velocity output on; MEKF update `MEKF.gnss_vel_enabled = false` until the receiver's velocity delay is measured with procedure T12. See the NAV-20 implementation block in this section.
 - **NAV-21 (Medium): pad tilt-vs-bias ambiguity.**
   - Use the surveyed rail elevation and heading as an attitude measurement on the pad, which makes horizontal bias observable.
   - Replace the 3 m/s² initial bias σ (`rocketPlantMain.m:73`) with a calibration-based value (e.g. ≈0.05 m/s² after calibration).
@@ -2901,7 +3071,7 @@ Your question: which other sensors could be added? A desk survey from this ledge
 22. **Airbrake control law (CTL-04 study, 2026-12-08).** Options compared in section B4 (dated block): mode 0, MPC (mode 4), the reference curves of a 2025 EuRoC technical report, A0/A100 interpolation and rate-aware shooting, each with or without an in-flight drag-scale estimate. Recommended: shooting with the continuous drag estimate (the only law robust to a 30 % airbrake-drag error, 1.75 m RMS with a 1 s actuator). **Your choices 2026-12-08:** the reference curves, built as mode 5 (an option); the Mach 0.8 gate (now the default); the actuator rate kept at 0.2/s, with the actuator to be modelled later. ~~**Open:** mode 5 as the default of the Calisto airbrake scenario (now mode 4), and of IREC once its airbrake data exist (CTL-01).~~ **Decided 2026-12-13 (your decision): mode 5 is the default law.** The Calisto `rocketpy-airbrakes` scenario already used it (`config/control/airbrakeSettings.m`, your commit `56f2931`, 2026-12-09); the IREC preset was switched from mode 4 to mode 5 the same day, with its airbrake still disabled until its drag data exist (CTL-01). Checked: the nominal IREC flight in mode 5 and in mode 4 is bit-identical in all 41 logged outputs (truth, Sensors, Navigation, Control, Actuator, to 240 s after ignition); `checkNavigationMonteCarlo` `stressed` R1 = 0; `checkIrecConfiguration` 8 of 8 (its preset assertion now expects mode 5). Plain Calisto (airbrake retracted) and the generic example keep mode 0, which this decision did not cover.
 23. **Weather-table limit (ENV-06).** Options of the 2026-12-09 measurement (section A, ENV-06): (1) record and close, keeping the loud failure; (2) an initialization check of the table height above the site; (3) ISA-lapse continuation above the table, with a count of extrapolated samples; (4) a taller RocketPy table when a higher-flying vehicle is configured. Recommendation: (1), with (4) when such a vehicle appears. ~~Pending~~ **Decided 2026-12-09 (your decision): option 1, record and close**; nothing changed. Revisit with option 4 if a vehicle with an apogee above about 6000 m AGL is configured.
 24. **Wind scenario library (ENV-18).** Options of the 2026-12-09 study (section G, ENV-18): (1) named wind cases as a setting, default `none` (bit-identical), used by the nominal flight and both Monte Carlo runners; (2) archived real profiles at the site as weather sources; (3) climatological Monte Carlo dispersion from (2); (4) record only. Recommendation: (1) now, (2) with the launch window, (3) after (2). ~~Pending~~ **Decided 2026-12-09 (your decision): option 2**, built the same day from Open-Meteo's historical forecasts (section G, ENV-18, "Implemented"); options 1 and 3 not built.
-25. **Sensor additions (survey 2026-12-09, section G "Sensor additions survey").** (1) prototype the GNSS velocity update (NAV-20) in a scratch model and measure its gain on the coast velocity and the airbrake apogee, with the 4 g limit on and off; (2) the actuator chain ACT-05 → ACT-06 → ACT-08 (position sensor); (3) a second or third barometer (SEN-30) together with the apogee-flag decision 20; (4) record only. Recommendation: (1). Pending.
+25. **Sensor additions (survey 2026-12-09, section G "Sensor additions survey").** (1) prototype the GNSS velocity update (NAV-20) in a scratch model and measure its gain on the coast velocity and the airbrake apogee, with the 4 g limit on and off; (2) the actuator chain ACT-05 → ACT-06 → ACT-08 (position sensor); (3) a second or third barometer (SEN-30) together with the apogee-flag decision 20; (4) record only. Recommendation: (1). **Option 1 done 2026-12-16 (your request "Prototype the NAV-20 GNSS velocity update")**: NAV-20 study block in section B3; follow-up in item 45.
 26. **Touchdown impact (ENV-17).** Options of the 2026-12-09 study (section A, ENV-17): (1) record only; (2) a constant-deceleration crush as a setting, 0 by default (bit-identical); (3) the same, on by default at 10 g; (4) option 2 plus a prescribed tip-over. Recommendation: (2). **Decided 2026-12-10 (your decision): option 2**, implemented the same day. Also on 2026-12-10 you stated that the main parachute replaces the drogue; implemented as `Rocket.MainReplacesDrogue = 1` by default (section A, ENV-12). **Revised 2026-12-11 by decision 34: 10 g by default.**
 27. **Thrust misalignment in the Monte Carlo (ENV-15).** Options of the 2026-12-10 study (section A, ENV-13 to ENV-16): (1) record only; (2) dispersion settings, 0 by default, drawn last; (3) on by default at σ = 0.1°, baselines rewritten. Recommendation: (2), with 0.1° switched on for drift and landing-area studies. **Decided 2026-12-10 (your decision): option 2**, implemented the same day. **Revised 2026-12-11 by decision 34: 0.1° by default** (option 3), baselines rewritten.
 28. **Turbulence model (ENV-13).** Options of the same study: (1) record only; (2) a Dryden option, off by default, with a direct-index lookup and a seed per draw; (3) Dryden light in place of the Monte Carlo sinusoid gusts, baselines rewritten. Recommendation: (2). **Decided 2026-12-10 (your decision): option 2**, implemented the same day. **Revised 2026-12-11 by decision 34: light turbulence (15 kt) by default in place of the Monte Carlo sinusoid gusts** (option 3), baselines rewritten.
@@ -2938,6 +3108,15 @@ Your question: which other sensors could be added? A desk survey from this ledge
     - Item 4, law: (a) cascaded P/PI with effectiveness inversion, then INDI (recommended); (b) LQI.
     - Item 5, simulation rate: (a) 5 ms frame for TVC runs, with controller and gyro path at 200 Hz, Navigation at 50 Hz and servo states inside the plant step; 20 ms kept when off (recommended); (b) the controller inside the plant's sub-steps.
     - Item 6, first step: (a) the Step 0 ideal-TVC bound (recommended); (b) the plant option.
+45. **GNSS velocity update (NAV-20).** Options of the 2026-12-16 prototype study (section B3, "NAV-20 study"). **Decided 2026-12-17 (your decision): option 4; built the same day, off** (section B3, "NAV-20, decision 45 option 4 implemented"). Open: the T12 delay measurement on the flight receiver, then the default.
+    - (1) Record only. The gain is shown, but the real receiver's velocity delay is unknown.
+    - (2) Build it as a setting. The receiver gets a velocity output: a plant effect, on with 0.10 m/s noise and no lag until measured. The MEKF gets `gnss_vel_enabled` (off, bit-identical) and `gnss_vel_lag`.
+      - Fix the reviewer's M2: one shared bias and `s` step budget per epoch, or no `s` correction from velocity.
+      - Fix the post-outage position NEES.
+      - Add checks: Jacobian and lag-prediction unit tests, and a Monte Carlo case with the update on.
+    - (3) As (2), on by default, with the baselines rewritten.
+    - (4) As (2), plus a receiver-delay measurement first. Before switching it on, log the MAX-M10S velocity against an IMU on a moving test (car or drone), estimate the effective velocity delay, and set the plant lag and `gnss_vel_lag` from it.
+    - Recommendation: (4). Build (2) now; switch on after the delay is measured, because a few hundredths of a second of unmodelled delay make the update worse than none.
 
 ## E. Evidence and reproduction
 
@@ -3252,6 +3431,24 @@ Temporary scratchpad: `C:\Users\wujia\AppData\Local\Temp\claude\s\407915212797\s
 - `tvcTwd.m` (`tvcTwd.log`): whole-motor gimbal with the burning motor and the steady term; fin Mα/q̄ about the moving CM.
 - `review\tvcReviewCheck.m`, `review\finArm.m`: the independent review's checks, in fresh `matlab -batch` sessions.
 - A second call in the shared MCP MATLAB session returned no response and was stopped. Nothing from it is used.
+
+**Navigation (NAV-20 GNSS velocity, 2026-12-16):**
+
+Temporary scratchpad: `C:\Users\wujia\AppData\Local\Temp\claude\s\886137273268\scratchpad\nav20`
+- `wt20\`: scratch copy of `0b1ab35` (`git archive HEAD`) with the prototype.
+  - Model edits by `make_proto20.m`, then `make_proto20b.m` for `gnss_vel_lag`; chart code in `code\` (`receiver.m`, `consume.m`, `mekf.m`, `mekf_lag.m`), generated by `make_code.py` from the dumped block code in `charts\`.
+  - Settings edits by `edit_settings.py`.
+- `bitid.log`: `checkNavigationMonteCarlo` on the prototype with the update off. R1 0, both profiles.
+- `mc20.m`: the campaign harness (case sets `irec`, `irec-sens`, `calisto`, `calisto-natural`, `calisto-target`, `calisto-target300`, `irec-lag0`, `irec-lag1`).
+  - One CSV per case in `res\`.
+  - Logs `runA.log` to `runE.log`.
+  - `irec_stressed_lim0_vel1_recheck` reproduces `irec_stressed_lim0_vel1` exactly after the `gnss_vel_lag` code change.
+- `analyze20.py` (`analysis.txt`) and `analyze20b.py` (`analysis_b.txt`): paired statistics.
+**Navigation (NAV-20 build, 2026-12-17):** same scratchpad (`C:\Users\wujia\AppData\Local\Temp\claude\s\886137273268\scratchpad\nav20`).
+- `repo_edit_sources.py`, `make_repo_code.py` (chart code `code\receiver_repo.m`, `code\mekf_repo.m`, `code\consume.m`), `make_repo20.m` and `rebuild_mekf.m` (model edits on the branch), `cmp\cmp_models.m` (chart and parameter comparison against `HEAD`).
+- `diag_nees.m`, `diag_nees2.m` (`diag.log`, `diag_cal.log`): post-outage position error against sigma, stressed and calibrated.
+- `mc20.m` sets `irec-win0/1`, `final-a/b`, `calwin-a/b`, `calscale`, `freeze-a/b`, `final2-calisto` (CSV in `res\`). The update-off cases of the study pair with them because the off build is bit-identical.
+- `repo_mc_off.log`, `repo_mc_final.log` (`checkNavigationMonteCarlo` off and on), `checknav.log`, `checksens.log`, `final_checks.log`.
 
 ## H. Aerospace standards and modeling references (review summary, 2026-12-13)
 

@@ -1,16 +1,18 @@
 function [lla, info, lastEpoch, skippedEpochs] = gnssPacketRead( ...
     packet, time_s, lastEpoch, cfg)
 %GNSSPACKETREAD Poll an atomic GNSS packet at the navigation/IMU rate.
-%   packet = [LLA(3); metadata(8)], with metadata(1) a HELD received-packet
+%   packet = [LLA(3); metadata(12)], with metadata(1) a HELD received-packet
 %   marker. Output metadata(1) pulses once per newly observed received epoch.
 %   Recompute age at the consumer tick, including rate-transfer waiting.
 %   Explicit lastEpoch feedback resets to -1. Faster acquisition uses the
 %   latest packet; skippedEpochs counts acquisition epochs not observed.
+%   metadata(9:12) = [vNorth; vEast; vDown (m/s); reported speed sigma (m/s),
+%   -1 when no velocity is delivered] (review item NAV-20).
 
-    assert(isequal(size(packet), [11, 1]));
+    assert(isequal(size(packet), [15, 1]));
     assert(isfinite(time_s) && time_s >= 0.0);
     lla = packet(1:3);
-    info = packet(4:11);
+    info = packet(4:15);
     skippedEpochs = 0.0;
     tolerance = 1.0e-9 * max(1.0, abs(time_s));
     epoch = info(3);

@@ -16,7 +16,7 @@
 
 This procedure defines how to calibrate and characterize the gyroscope and accelerometer triads of the flight IMU, how to reduce the data, how to state the uncertainty, and how the results feed the simulation and the flight software.
 
-**Covered:** bias, scale factor, misalignment and non-orthogonality, the accelerometer second-order (quadratic) coefficient, gyro g-sensitivity, noise coefficients (Allan variance), temperature sensitivity, repeatability, the alignment of the IMU to the airframe, and the magnetometer's hard iron, soft iron and alignment to the IMU (T10, added 2026-12-01), and a survey of the magnetic interference from the avionics' own servo, pyro and other switched currents (T11, added 2026-12-02).
+**Covered:** bias, scale factor, misalignment and non-orthogonality, the accelerometer second-order (quadratic) coefficient, gyro g-sensitivity, noise coefficients (Allan variance), temperature sensitivity, repeatability, the alignment of the IMU to the airframe, and the magnetometer's hard iron, soft iron and alignment to the IMU (T10, added 2026-12-01), and a survey of the magnetic interference from the avionics' own servo, pyro and other switched currents (T11, added 2026-12-02), and the effective delay of the GNSS receiver's velocity output against the IMU (T12, added 2026-12-17).
 
 **Not covered:** magnetic fields from sources that cannot be run on the bench (the motor, eddy currents in a spinning airframe), the barometer, environmental qualification (vibration, shock, thermal cycling: MIL-STD-810H, RTCA DO-160G or ECSS-E-ST-10-03C type tests), and in-flight estimation by the MEKF.
 
@@ -343,6 +343,26 @@ to assess attitude accuracy and covariance consistency separately.
 
 ---
 
+### T12 GNSS velocity delay (receiver against IMU)
+
+- **Objective:** the effective delay of the MAX-M10S velocity relative to its fix timestamps. Navigation's optional GNSS velocity update (review item NAV-20, `MEKF.gnss_vel_enabled`) predicts the measured velocity back by `MEKF.gnss_vel_lag`. In the 2026-12-16 simulation study an unmodelled delay of a few hundredths of a second made the update worse than none. With the delay known to about 0.02 s, the update cut the coast vertical-speed error by a factor of 5–14. The update stays off until this test is done.
+- **Configuration:** the flight receiver, antenna, firmware and settings: navigation rate 10 Hz, the dynamic model chosen for flight (for example *airborne < 4 g*), and the same UBX messages (NAV-PVT velocity and `sAcc`). Log the IMU at its flight rate and the receiver on the same clock. Use the receiver's time pulse or a timestamp taken at message reception, and record which one; a constant transport delay is part of the measured delay only if the flight software timestamps the same way.
+- **Steps:** under open sky, on a vehicle that can hold long accelerations: a car, or a cart on a straight road.
+  1. 60 s static, for the accelerometer bias and the GNSS fix.
+  2. At least 20 runs of the cycle *accelerate hard for 3–6 s, cruise, brake hard for 3–6 s, stop*, with no gear changes during a push if possible.
+  3. Optionally, the same with turns, for the horizontal axes.
+  4. 60 s static at the end.
+
+  Keep the accelerations slow and sustained, like the rocket's coast. A lag's delay falls with frequency: a 0.1 s first-order lag shows 58 ms on a ramp and 44 ms on 1–1.5 Hz manoeuvres, so vibration-like excitation underestimates it.
+- **Reduction:** form the kinematic acceleration in the frame of the GNSS velocity.
+  - For a straight-line test, the calibrated along-track accelerometer axis.
+  - Otherwise, `C_nb·f + g` from an attitude solution, such as the post-flight Navigation replay.
+  - Run `gnssVelocityDelayEstimate(imuTime, acceleration, gnssTime, gnssVelocity)`. It compares each GNSS velocity change between fixes with the IMU integral over the same interval shifted by a trial delay, and fits a constant acceleration bias.
+  - It returns `Delay`, its `DelaySigma`, the residual RMS, and `EquivalentLagTau`: the first-order receiver lag of the Sensors model (`Sensor.GPS.VelocityOutput.LagTau`) with the same ramp delay. `AtRangeEdge` means the search range (default 0–0.3 s) must be widened.
+  - `checkGnssVelocityDelay` verifies the tool on synthetic logs.
+- **Checks:** `DelaySigma` ≤ 5 ms. Delays from separate sessions agree within 10 ms. The residual RMS of the velocity differences is consistent with the receiver's reported `sAcc` (about √2·sAcc).
+- **Use of the results:** set `MEKF.gnss_vel_lag` to `Delay` and `Sensor.GPS.VelocityOutput.LagTau` to `EquivalentLagTau`. Record the session in the review ledger under NAV-20, then run the Monte Carlo comparison with the update on before switching its default (decision 45).
+
 ## 8. Data reduction (MATLAB)
 
 ### 8.1 Tools: `runImuCalibration` and `runImuAllan`
@@ -603,6 +623,8 @@ Store the record and raw logs under version control or the team's archive, not o
 | I | Magnetometer (T10) through `runImuCalibration` and the log path. Adding the magnetometer to the simulated session leaves the accelerometer and gyro results bit-identical. The session's T10 recovers every injected term within 2.9σ (residual soft iron 0.07 %, rotation 0.03°, inclination 0.03°), and the saved `calMag` corrects 500 new orientations to 0.10°. All ten acceptance rows are present with no FAIL. The CSV read back gives the same result to 1e-11. A field magnitude is required (the tool stops without one), and `Mag.Enabled = false` skips T10. Raw LIS3MDL counts with a chip axis map and a reading on every 5th row are read to the LSB, both as empty cells and with their own time column, and calibrate within 1.8σ of the full-rate result. A separate T10 log (another heading and noise draw) recovers the hard iron within 1.6σ and the rotation to 0.10°. `NavCalibrationSource = 'file'` loads the saved magnetometer correction. |
 
 The simulator draws noise from MATLAB's generator, not the Simulink seeds: the data is statistically equivalent to the model's output, not bit-identical. Real logs remain the open item of VAL-01.
+
+`tests/unit/checkGnssVelocityDelay.m` verifies the T12 reduction (`gnssVelocityDelayEstimate`) on synthetic logs: a pure 80 ms delay with accelerometer bias and noise is recovered as 79.3 ± 1.1 ms; the Sensors receiver's 0.1 s first-order lag gives 57.9 ms against its 58.2 ms ramp value, with an equivalent lag of 0.0997 s. No delay, a delay outside the search range and a one-axis ground test are also covered (2026-12-17: 5 PASS).
 
 The figures of this procedure are generated by `tools/makeImuCalibrationFigures.m` from the same seeded simulations and tools (about 1.5 min). Rerun it after changing `sensorSettings.m` or the calibration tools, so the figures, captions and numbers stay consistent. Once real logs exist, replace Figures 1, 5 and 6 with the real T1 and T2 results.
 

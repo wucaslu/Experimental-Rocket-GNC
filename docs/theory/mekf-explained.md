@@ -410,8 +410,9 @@ standard-atmosphere model with the offset removed from the measurement.
 
 GNSS supplies a position fix in the local NED frame, about ten times per
 second. It is the only measurement of absolute position, and the only anchor
-that does not depend on the atmosphere or the magnetic field. The filter does
-not use GNSS velocity.
+that does not depend on the atmosphere or the magnetic field. The receiver also
+reports its Doppler velocity; the filter fuses it only when
+`MEKF.gnss_vel_enabled` is set (off by default, see *Velocity* below).
 
 **Latency.** A fix describes where the rocket was when the receiver sampled it,
 which is a short time before it arrives. The filter predicts the position *at
@@ -440,6 +441,26 @@ average, so the covariance does not collapse.
 
 **Fault protection.** If a fix's NIS exceeds the configured limit, the whole
 correction is rejected, which protects position and every state coupled to it.
+
+**Velocity (review item NAV-20, optional).** With `MEKF.gnss_vel_enabled`
+each fresh, valid fix also fuses the receiver velocity. The receiver reports
+the velocity a little late (its tracking loop and filter), so the filter
+treats it as the velocity at the acquisition time minus `MEKF.gnss_vel_lag`
+and predicts it back with its own acceleration, `ẑ = v − a·(τ + lag)`. The
+velocity update has its own gate. It shares the position update's per-epoch
+budget for accelerometer-bias and pressure-scale steps. Because a precise
+velocity ties consecutive fixes together, the slow GNSS error is then averaged
+over a longer time, and the correlated-error inflation uses
+`MEKF.gnss_vel_correlated_window` (20 s) instead of 3 s. The velocity update
+also leaves the position alone (`MEKF.gnss_vel_correct_position = 0`: its gain
+rows for position are zeroed, and the Joseph form keeps the covariance
+consistent). After the boost outage of the 4 g limit, the filter's
+position–velocity correlation would otherwise turn a precise velocity into an
+overconfident position. In simulation the
+update cut the coast vertical-speed error by a factor of 5–14. An unmodelled
+velocity delay of a few hundredths of a second, however, made it worse than no
+update. It therefore stays off until the receiver's delay is measured
+(procedure T12 in `docs/procedures/imu-calibration.md`).
 
 **What GNSS corrects.** Directly, the position. Through the covariance built up
 during prediction, also the velocity, the attitude tilt, and the pressure

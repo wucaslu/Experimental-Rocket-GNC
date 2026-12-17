@@ -5,8 +5,9 @@ function report = checkSensors(outputDirectory)
 % against sensorSettings.m: deterministic error law (with gyro g-sensitivity),
 % nonlinearity bound, saturation, quantization, IMU geometry, latency, error
 % profiles and scenarios, white/pink/Brown noise statistics, GNSS error
-% statistics, GNSS fault/latency flags, the GNSS dynamics limit and the
-% optional temperature-dependent errors (review item SEN-21).
+% statistics, GNSS fault/latency flags, the GNSS dynamics limit, the GNSS
+% Doppler velocity output (review item NAV-20) and the optional
+% temperature-dependent errors (review item SEN-21).
 % report = checkSensors(outputDirectory) also writes sensors-checks.json.
 %
 % The production model is loaded but never modified or saved; it is closed
@@ -453,6 +454,60 @@ o = runHarness(S0,G0,t,zeros(n,3),zeros(n,3),85000*ones(n,1),Gt,zeros(n,3),num2s
 nominalReason = round(o.y{6}(8,:));
 add('F14','Nominal scenario: dynamics bit never set at 5 g',nnz(bitand(nominalReason,4)>0),0, ...
     '== 0',~any(bitand(nominalReason,4)>0),'SensorScenario nominal');
+
+%% GNSS Doppler velocity output (NAV-20): 200 s at 500 m AGL
+% 0-100 s constant velocity [5 -3 20] m/s NEU, with an outage at 50-60 s;
+% 100-200 s the upward speed ramps at 2 m/s^2. fix_info(9:11) is the NED
+% velocity at the acquisition time, fix_info(12) the reported speed sigma
+% (-1 when the fix is invalid).
+T9 = 200; t = (0:0.02:T9).'; n = numel(t);
+vUpTruth = @(tt) 20 + 2*max(tt-100,0);
+Gt = repmat([0 0 LLA0(3)+500 5 -3 0],n,1); Gt(:,6) = vUpTruth(t);
+G = G0; G.OutageWindows = [50 60];
+o = runHarness(S0,G,t,zeros(n,3),zeros(n,3),85000*ones(n,1),Gt,zeros(n,3),num2str(T9), ...
+    gnssPositionInitialize(LLA0,G));
+info = o.y{6}; fresh = info(1,:)>0.5; epoch = info(3,:);
+truthNed = @(tt) [5*ones(1,numel(tt)); -3*ones(1,numel(tt)); -vUpTruth(tt)];
+steady = fresh & info(2,:)>0.5 & epoch>=2 & epoch<100;
+velocityError = info(9:11,steady) - truthNed(epoch(steady));
+velocitySigma = G0.VelocityOutput.Sigma;
+add('V1','Velocity error std per NED axis, constant velocity [m/s]', ...
+    std(velocityError,0,2).',velocitySigma.','rel 10%', ...
+    max(abs(std(velocityError,0,2)./velocitySigma-1))<0.10,'VelocityOutput.Sigma');
+add('V1','Velocity error mean per NED axis [m/s]',mean(velocityError,2).',[0 0 0], ...
+    '|mean| < 4 sigma/sqrt(N)',all(abs(mean(velocityError,2)) < ...
+    4*velocitySigma/sqrt(nnz(steady))),'zero mean, white');
+add('V2','Reported speed sigma on valid fixes [m/s]',max(abs(info(12,steady) - ...
+    G0.VelocityOutput.ReportedSigma)),0,'== 0',all(info(12,steady) == ...
+    G0.VelocityOutput.ReportedSigma),'VelocityOutput.ReportedSigma');
+outage = fresh & epoch>=50.05 & epoch<60;
+add('V2','Outage: reported speed sigma -1 and velocity zero',double(all(info(12,outage) == -1) && ...
+    all(info(9:11,outage) == 0,'all')),1,'== 1',any(outage) && all(info(12,outage) == -1) && ...
+    all(info(9:11,outage) == 0,'all'),'invalid fix');
+% V3: the velocity output has its own random stream: position is unchanged.
+Goff = G; Goff.VelocityOutput.Enabled = 0;
+oOff = runHarness(S0,Goff,t,zeros(n,3),zeros(n,3),85000*ones(n,1),Gt,zeros(n,3),num2str(T9), ...
+    gnssPositionInitialize(LLA0,Goff));
+add('V3','Velocity output off: largest change of the delivered position and fix_info(1:8)', ...
+    max([max(abs(oOff.y{5} - o.y{5}),[],'all') max(abs(oOff.y{6}(1:8,:) - info(1:8,:)),[],'all')]), ...
+    0,'== 0',isequal(oOff.y{5},o.y{5}) && isequal(oOff.y{6}(1:8,:),info(1:8,:)) && ...
+    all(oOff.y{6}(12,fresh) == -1),'rngVel stream');
+% V4: lag. Noise-free, LagTau 0 reproduces the truth; LagTau 0.1 s lags the
+% 2 m/s^2 ramp by Ts*(1-a)/a, a = 1-exp(-Ts/tau) (58 ms, 0.116 m/s).
+Gl = G0; Gl.VelocityOutput.Sigma = zeros(3,1);
+oExact = runHarness(S0,Gl,t,zeros(n,3),zeros(n,3),85000*ones(n,1),Gt,zeros(n,3),num2str(T9), ...
+    gnssPositionInitialize(LLA0,Gl));
+Gl.VelocityOutput.LagTau = 0.1;
+oLag = runHarness(S0,Gl,t,zeros(n,3),zeros(n,3),85000*ones(n,1),Gt,zeros(n,3),num2str(T9), ...
+    gnssPositionInitialize(LLA0,Gl));
+ramp = fresh & epoch>=150;
+exactError = max(abs(oExact.y{6}(9:11,ramp) - truthNed(epoch(ramp))),[],'all');
+alpha = 1 - exp(-G0.Ts/0.1); rampDelay = G0.Ts*(1-alpha)/alpha;
+lagError = mean(oLag.y{6}(11,ramp) + vUpTruth(epoch(ramp)));
+add('V4','No lag, no noise: largest velocity error on the ramp [m/s]',exactError,0,'< 1e-9', ...
+    exactError < 1e-9,'LagTau = 0');
+add('V4','LagTau 0.1 s on a 2 m/s^2 ramp: Down velocity error [m/s]',lagError,2*rampDelay, ...
+    'rel 1e-6',abs(lagError/(2*rampDelay)-1) < 1e-6,'first-order lag at the fix epochs');
 
 %% Sensor temperature (SEN-21): die-temperature law and error terms (3 x 8 s)
 % Off by default (T1); with Enabled = 0 every new term is exactly 0. On: dT(t) = offset +

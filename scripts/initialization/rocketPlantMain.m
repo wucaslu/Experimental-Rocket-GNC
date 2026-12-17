@@ -147,6 +147,10 @@ gnssPhi = exp(-GNSSConfig.Ts/GNSSConfig.Correlated.Tau);
 gnssFixes = max(1,round(MEKF.gnss_correlated_window/GNSSConfig.Ts));
 gnssLags = 1:gnssFixes-1;
 MEKF.gnss_correlated_inflation = 1 + 2*sum((1-gnssLags/gnssFixes).*gnssPhi.^gnssLags);
+% The same factor over the longer window used with the GNSS velocity update (NAV-20).
+gnssFixes = max(1,round(MEKF.gnss_vel_correlated_window/GNSSConfig.Ts));
+gnssLags = 1:gnssFixes-1;
+MEKF.gnss_vel_correlated_inflation = 1 + 2*sum((1-gnssLags/gnssFixes).*gnssPhi.^gnssLags);
 clear gnssCorrelatedVariance gnssPhi gnssFixes gnssLags
 % Onboard gravity uses the surveyed site latitude (review items NAV-14/23).
 MEKF.gravity_latitude_rad = LLA0(1);

@@ -10,8 +10,9 @@ function report = checkNavigationMonteCarlo(options)
 %      proposed criterion of review-issues.md section D, item 11). Values
 %      below 0.5 (pessimistic) are listed in an INFO row;
 %   L  launch detection: no run latches before liftoff;
-%   G  fault detection (review item NAV-24): no magnetometer, GNSS or
-%      barometer update is rejected by its gate in nominal flight;
+%   G  fault detection (review item NAV-24): no magnetometer, GNSS position,
+%      GNSS velocity (with GnssVelocity) or barometer update is rejected by
+%      its gate in nominal flight;
 %   P  flight phase (review item NAV-34): the logged phase of the Flight Phase
 %      block never decreases, BOOST never starts before liftoff, COAST starts
 %      before the true apogee and DESCENT after it (hard checks); the
@@ -37,6 +38,10 @@ function report = checkNavigationMonteCarlo(options)
 %                   'simulated' (onboard calibration of each run's sensors,
 %                   review item NAV-18; about 10 s more per run). Its
 %                   baselines are navigation-montecarlo-<profile>-<calibration>.json.
+%   GnssVelocity    false (default) or true: fly with the GNSS Doppler
+%                   velocity update on (MEKF.gnss_vel_enabled, review item
+%                   NAV-20, decision 45). Its baselines add the suffix
+%                   '-gnssvel', e.g. navigation-montecarlo-stressed-gnssvel.json.
 % Runtime: about 3 min for both profiles at 10 runs: about 3 s per run, plus
 % 30-80 s for the first run of a MATLAB session, which builds the model
 % (review item NAV-35; every chart parameter that changes between runs is
@@ -49,7 +54,7 @@ if nargin<1
     options = struct();
 end
 o = struct('Profiles',{{'stressed','calibrated'}},'Runs',10,'UpdateBaseline',false, ...
-    'OutputDirectory','','Verbose',true,'Calibration','none');
+    'OutputDirectory','','Verbose',true,'Calibration','none','GnssVelocity',false);
 names = fieldnames(options);
 for i = 1:numel(names)
     o.(names{i}) = options.(names{i});
@@ -80,6 +85,9 @@ for ip = 1:numel(o.Profiles)
     profile = char(o.Profiles{ip});
     tProfile = tic;
     nominal = buildNominal(navigationDirectory,profile,char(o.Calibration));
+    if o.GnssVelocity
+        nominal.MEKF.gnss_vel_enabled = true;   % review item NAV-20
+    end
     mc = rocketMonteCarloSettings();
     mc.NominalVariables = nominal;
     mc.RunSimulations = false;
@@ -92,6 +100,7 @@ for ip = 1:numel(o.Profiles)
         'Gnss',blockVariable(modelName,'GNC/Navigation/State Estimation/GNSS_Update_Log'), ...
         'Baro',blockVariable(modelName,'GNC/Navigation/State Estimation/Baro_Scale_Diagnostics'), ...
         'Mag',blockVariable(modelName,'GNC/Navigation/State Estimation/Mag_Update_Log'), ...
+        'Vel',blockVariable(modelName,'GNC/Navigation/State Estimation/GNSS_Vel_Log'), ...
         'State',blockVariable(modelName,'Enviroment/Rocket_dynamics/Log_rocket_state'), ...
         'Phase',blockVariable(modelName,'GNC/Flight Phase/Flight_phase_log'));
     workspaceInfo = whos(get_param(modelName,'ModelWorkspace'));
@@ -166,6 +175,9 @@ assert(report.Passed,'NavigationMonteCarlo:Failed','Navigation Monte Carlo check
             key = profile;
         else
             key = [profile '-' calibration];
+        end
+        if o.GnssVelocity
+            key = [key '-gnssvel'];
         end
         tag = sprintf('[%s, %d runs]',key,size(M,1));
         complete = all(isfinite(M(:,~[metricInfo.MayBeNaN])),2);
@@ -294,6 +306,7 @@ d = { ...
     'burnoutAttDeg',  'attitude error at burnout [deg]',       'accuracy'
     'padEndAttDeg',   'attitude error at ignition [deg]',      'accuracy'
     'gnssNis',        'GNSS NIS (accepted fixes, 3 dof)',      'diagnostic'
+    'gnssVelNis',     'GNSS velocity NIS (accepted fixes, 3 dof)', 'diagnostic'
     'baroNis',        'barometer NIS (slow noise: not a consistency test)', 'diagnostic'
     'latchMinusLift', 'launch latched after liftoff [s]',      'launch'
     'earlyLatch',     'launch latched before liftoff',         'launch'
@@ -304,9 +317,11 @@ d = { ...
     'phaseInvalid',   'logged phase decreases or leaves 0..3', 'phase'
     'magRejected',    'magnetometer updates rejected in flight', 'gate'
     'gnssRejected',   'GNSS fixes rejected in flight',         'gate'
+    'gnssVelRejected','GNSS velocity fixes rejected in flight', 'gate'
     'baroRejected',   'barometer updates rejected in flight',  'gate'};
 info = struct('Name',d(:,1),'Label',d(:,2),'Kind',d(:,3),'MayBeNaN',false);
 info(strcmp({info.Name},'latchMinusLift')).MayBeNaN = true;   % detection disabled
+info(strcmp({info.Name},'gnssVelNis')).MayBeNaN = true;       % velocity update off
 for name = {'boostMinusLift','coastMinusBurnout','coastMinusApogee','descentMinusApogee'}
     info(strcmp({info.Name},name{1})).MayBeNaN = true;           % phase not reached in the run
 end
@@ -368,6 +383,9 @@ v.phaseInvalid = double(any(phaseValue ~= round(phaseValue) | phaseValue < 0 | p
 ml = toMat(out.get(logNames.Mag));   % [NIS; accepted; field ratio], ratio 0 = no attempt
 v.magRejected = nnz(ml(3,:) > 0 & ml(2,:) < 0.5 & flight);
 v.gnssRejected = nnz(gl(1,:) > 0.5 & gl(2,:) < 0.5 & flight);
+vl = toMat(out.get(logNames.Vel));   % [attempted; accepted; NIS; residual] (NAV-20)
+v.gnssVelRejected = nnz(vl(1,:) > 0.5 & vl(2,:) < 0.5 & flight);
+v.gnssVelNis = mean(vl(3,vl(2,:) > 0.5 & flight));
 v.baroRejected = nnz(bl(7,:) < 0.5 & flight);
 m = cellfun(@(name) v.(name),{info.Name});
 end

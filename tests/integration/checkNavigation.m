@@ -16,6 +16,7 @@ function report = checkNavigation(outputDirectory)
 %   Q  thrust-scaled accelerometer process noise (NAV-22);
 %   Y  rate-scaled gyro process noise (NAV-07);
 %   W  correlated GNSS error inflation (NAV-12);
+%   V  GNSS Doppler velocity update and its velocity-mode inflation (NAV-20);
 %   F  fault detection: magnetometer and GNSS update gates (NAV-24);
 %   L  launch detection and coarse alignment (NAV-09);
 %   I  initialization (accelerometer-bias prior from the sensor profile);
@@ -129,6 +130,23 @@ if numel(magOut)==1
             strcmp(get_param(logBlock,'VariableName'),'mag_updates') && ...
             strcmp(get_param(dimensionBlock,'Dimensions'),'3');
         magLogInfo = sprintf('output %d -> %s -> %s',magOut.Port, ...
+            get_param(dimensionBlock,'Name'),get_param(logBlock(1),'Name'));
+    end
+end
+% GNSS velocity diagnostics (NAV-20): MEKF output gps_vel_diagnostic_out is
+% logged through a 4-element dimension block into the To Workspace gnss_vel_updates.
+velOut = mekfChart.find('-isa','Stateflow.Data','Scope','Output','Name','gps_vel_diagnostic_out');
+velLogOk = false; velLogInfo = 'gps_vel_diagnostic_out not found';
+if numel(velOut)==1
+    phM = get_param(mekfBlock,'PortHandles');
+    dimensionBlock = get_param(get_param(phM.Outport(velOut.Port),'Line'),'DstBlockHandle');
+    if isscalar(dimensionBlock)
+        phDim = get_param(dimensionBlock,'PortHandles');
+        logBlock = get_param(get_param(phDim.Outport(1),'Line'),'DstBlockHandle');
+        velLogOk = isscalar(logBlock) && strcmp(get_param(logBlock,'BlockType'),'ToWorkspace') && ...
+            strcmp(get_param(logBlock,'VariableName'),'gnss_vel_updates') && ...
+            strcmp(get_param(dimensionBlock,'Dimensions'),'4');
+        velLogInfo = sprintf('output %d -> %s -> %s',velOut.Port, ...
             get_param(dimensionBlock,'Name'),get_param(logBlock(1),'Name'));
     end
 end
@@ -363,6 +381,159 @@ add('W2','Option on: applied GNSS R per NED axis [m^2]',appliedR(:,1).',expected
     'rel 1e-6',max(abs(appliedR(:,1)./expectedR-1))<1e-6,'MEKF.gnss_correlated_enabled');
 add('W2','Option off: applied GNSS R = reported variance [m^2]',appliedR(:,2).', ...
     (reported.^2).','rel 1e-6',max(abs(appliedR(:,2)./reported.^2-1))<1e-6,'white GNSS');
+
+%% V. GNSS Doppler velocity update (NAV-20)
+% One MEKF step (dt = 1 microsecond, zero rate) with the group W settings
+% (no process noise, no barometer scale), GNSS valid and a 10 Hz fix carrying
+% the NED velocity [fixInfo(9:11)] and the reported speed sigma [fixInfo(12)].
+SV = SW; SV.gnss_correlated_enabled = false; SV.gnss_vel_enabled = true;
+SV.gnss_vel_correct_position = 1;   % V2-V8: the full gain; V10 the default
+% A non-finite position skips the position update, which isolates the
+% velocity update (V3-V5); GV has no latency term, for exact covariances.
+sigmaV = 0.1; noPosition = nan(3,1);
+GV = GNSSConfig; GV.Navigation.LatencyAccelerationSigma = 0;
+chi2Limit3 = 2*gammaincinv(0.999,1.5);   % chi-square, 3 dof, 99.9 %
+velocityArgs = @(S,fix,gnssPos,q,v,ba,P,acc,G) {1e-6,zeros(3,1),acc,85000,[1;0;0],LLA0(3), ...
+    gnssPos,fix,[1;0;0],q,v,zeros(3,1),zeros(3,1),ba,P,false,false,true,10,-1, ...
+    false,false,S,[0;0],G,[1;-1],zeros(4,1)};
+accPad = -quatToDcm(qTrue).'*gravityVector;
+g0V = mekfNormalGravity(SV.gravity_latitude_rad,LLA0(3));
+% V1: off is the model without velocity: same outputs as the 8-element fix.
+SVoff = SV; SVoff.gnss_vel_enabled = false;
+P = zeros(16); P(4:9,4:9) = 100*eye(6);
+fixVelocity = [1;1;0;0;1.3;1.3;2.6;0;5;-3;2;sigmaV];
+oOff = cell(1,14); oLegacy = cell(1,14);
+[oOff{:}] = mekfCall(fn.mekf,velocityArgs(SVoff,fixVelocity,zeros(3,1),qTrue,zeros(3,1),zeros(3,1),P,accPad,GNSSConfig));
+[oLegacy{:}] = mekfCall(fn.mekf,velocityArgs(SVoff,fixVelocity(1:8),zeros(3,1),qTrue,zeros(3,1),zeros(3,1),P,accPad,GNSSConfig));
+sameOff = isequal(oOff(1:13),oLegacy(1:13)) && isequal(oOff{14},zeros(4,1));
+add('V1','Option off: outputs equal to the position-only fix, velocity diagnostics zero', ...
+    double(sameOff),1,'== 1',sameOff,'MEKF.gnss_vel_enabled');
+% V2: applied R from the posterior variance of a 10 m/s isotropic prior with
+% the position fix at the prior mean (position residual zero).
+P = zeros(16); P(4:6,4:6) = 100*eye(3);
+[~,vV2,~,~,~,PV2,~,~,~,~,~,~,~,dV2] = mekfCall(fn.mekf, ...
+    velocityArgs(SV,fixVelocity,noPosition,qTrue,zeros(3,1),zeros(3,1),P,accPad,GNSSConfig));
+appliedRv = 1./(1./diag(PV2(4:6,4:6)) - 1/100);
+vPrior = (quatToDcm(qTrue)*accPad + [0;0;g0V])*1e-6;   % one 1 us propagation
+vExpected = (100*fixVelocity(9:11) + sigmaV^2*vPrior)/(100 + sigmaV^2);
+add('V2','Applied velocity R per axis [(m/s)^2] and posterior velocity error [m/s]', ...
+    [appliedRv.' norm(vV2 - vExpected)],[sigmaV^2*[1 1 1] 0],'rel 1e-6, 1e-9', ...
+    max(abs(appliedRv/sigmaV^2 - 1)) < 1e-6 && norm(vV2 - vExpected) < 1e-9 && ...
+    dV2(1) == 1 && dV2(2) == 1,'reported speed sigma');
+% V3: age and assumed lag. The vehicle decelerates at a (drag along the nose
+% plus gravity). A receiver velocity from age + lag before the current time
+% is v - a*(age + lag): the residual must vanish.
+SV3 = SV; SV3.gnss_vel_lag = 0.06; age = 0.02;
+accCoast = [0;0;-25];                        % body specific force [m/s^2]
+aNav = quatToDcm(qTrue)*accCoast + [0;0;g0V];
+vNow = [10;-5;-150];
+vPropagated = vNow + aNav*1e-6;
+fixLag = fixVelocity; fixLag(4) = age;
+fixLag(9:11) = vPropagated - aNav*(age + SV3.gnss_vel_lag);
+P = zeros(16); P(4:6,4:6) = 4*eye(3);
+[~,~,~,~,~,~,~,~,~,~,~,~,~,dV3] = mekfCall(fn.mekf, ...
+    velocityArgs(SV3,fixLag,noPosition,qTrue,vNow,zeros(3,1),P,accCoast,GNSSConfig));
+add('V3','Coast deceleration, age 0.02 s, lag 0.06 s: residual norm [m/s]',dV3(4),0,'< 1e-9', ...
+    dV3(4) < 1e-9 && dV3(2) == 1,'zhat = v - a*(age + gnss_vel_lag)');
+% V4: attitude Jacobian through the covariance. Attitude-only prior (10 deg),
+% age + lag = 0.5 s, |f| = 25 m/s^2: the posterior attitude covariance must be
+% (P^-1 + H'R^-1 H)^-1 with H = (age + lag) C_nb [f x].
+SV4 = SV; SV4.gnss_vel_lag = 0.48;
+fix4 = fixLag; fix4(9:11) = vPropagated - aNav*0.5;
+Pa = deg2rad(10)^2*eye(3);
+P = zeros(16); P(1:3,1:3) = Pa;
+[~,~,~,~,~,PV4] = mekfCall(fn.mekf,velocityArgs(SV4,fix4,noPosition,qTrue,vNow,zeros(3,1),P,accCoast,GV));
+H4 = 0.5*quatToDcm(qTrue)*skew3(accCoast);
+Rv4 = sigmaV^2;
+PaExpected = inv(inv(Pa) + H4.'*H4/Rv4);
+add('V4','Attitude posterior covariance vs (P^-1 + H''R^-1H)^-1 (rel, max entry)', ...
+    max(abs(PV4(1:3,1:3) - PaExpected),[],'all')/max(abs(PaExpected),[],'all'),0,'< 1e-4', ...
+    max(abs(PV4(1:3,1:3) - PaExpected),[],'all') < 1e-4*max(abs(PaExpected),[],'all'), ...
+    'H(:,1:3) = (age + lag) C_nb skew(f)');
+% V5: attitude sign. The estimate is rotated 2 deg about North; the measured
+% velocity is the truth's (true attitude). The update must reduce the error.
+SV5 = SV4; SV5.sigma_g = 0;
+qWrong = quatNormalize(quatMultiply(qTrue,deltaQuat(quatToDcm(qTrue).'*[deg2rad(2);0;0])));
+fix5 = fix4;   % generated with the true attitude
+P = zeros(16); P(1:3,1:3) = Pa;
+qV5 = mekfCall(fn.mekf,velocityArgs(SV5,fix5,noPosition,qWrong,vNow,zeros(3,1),P,accCoast,GV));
+errorBefore = rad2deg(norm(navRotation(qTrue,qWrong)));
+errorAfter = rad2deg(norm(navRotation(qTrue,qV5)));
+add('V5','Attitude 2 deg off, true velocity measured: attitude error before / after [deg]', ...
+    [errorBefore errorAfter],[2 NaN],'after < 0.5*before',errorAfter < 0.5*errorBefore, ...
+    'sign of H(:,1:3)');
+% V6: gate. A 5 m/s residual against sigma 0.1 m/s and a 0.1 m/s prior.
+P = zeros(16); P(4:6,4:6) = 0.01*eye(3);
+fix6 = fixVelocity; fix6(9:11) = vPrior + [5;0;0];
+[~,vV6,~,~,~,~,~,~,~,~,~,~,~,dV6] = mekfCall(fn.mekf, ...
+    velocityArgs(SV,fix6,noPosition,qTrue,zeros(3,1),zeros(3,1),P,accPad,GNSSConfig));
+add('V6',sprintf('5 m/s residual: NIS %.0f > %.2f rejected, velocity change [m/s]',dV6(3), ...
+    SV.gnss_vel_nis_limit),norm(vV6 - vPrior),0,'< 1e-9 and flag 0', ...
+    dV6(1) == 1 && dV6(2) == 0 && norm(vV6 - vPrior) < 1e-9,'MEKF.gnss_vel_nis_limit');
+% V7: one accelerometer-bias budget per epoch. In flight (no pad), with flight
+% bias learning on and both residuals pushing the bias, the total bias step
+% stays within acc_bias_max_rate*max(dt, 1/f).
+SV7 = SV; SV7.acc_bias_flight_enabled = true; SV7.acc_bias_nis_max = inf;
+P = zeros(16); P(4:9,4:9) = eye(6); P(13:15,13:15) = 1*eye(3);
+P(4:6,13:15) = 0.5*eye(3); P(13:15,4:6) = 0.5*eye(3);
+P(7:9,13:15) = 0.5*eye(3); P(13:15,7:9) = 0.5*eye(3);
+fix7 = fixVelocity; fix7(9:11) = vPrior + [1;1;1];
+budget = SV7.acc_bias_max_rate*max(1e-6,1/10);
+baStep = zeros(1,2);
+for j = 1:2
+    S7 = SV7; S7.gnss_vel_enabled = j == 2;
+    [~,~,~,~,ba7] = mekfCall(fn.mekf,velocityArgs(S7,fix7,[1;1;1],qTrue,zeros(3,1),zeros(3,1),P,accPad,GNSSConfig));
+    baStep(j) = norm(ba7);
+end
+add('V7','Bias step per epoch: position only / position + velocity, budget [m/s^2]', ...
+    [baStep budget],[budget budget budget],'<= budget (1e-12)', ...
+    all(baStep <= budget + 1e-12) && baStep(1) > 0.5*budget,'MEKF.acc_bias_max_rate');
+% V8: velocity-mode inflation of the correlated GNSS error (group W method).
+nFixV = max(1,round(MEKF.gnss_vel_correlated_window/GNSSConfig.Ts));
+correlationV = phi.^abs((1:nFixV)'-(1:nFixV));
+exactRatioV = sum(correlationV,'all')/nFixV;
+SV8 = SW; SV8.gnss_vel_enabled = true; SV8.gnss_correlated_enabled = true;
+P = zeros(16); P(7:9,7:9) = priorVariance*eye(3);
+fix8 = fixInfo; fix8(9:12) = [0;0;0;-1];   % position only in this packet
+a = {1e-6,zeros(3,1),accPad,85000,[1;0;0],LLA0(3),[1;1;1],fix8,[1;0;0],qTrue,zeros(3,1), ...
+    zeros(3,1),zeros(3,1),zeros(3,1),P,false,false,true,10,-1,false,false,SV8,[0;0], ...
+    GNSSConfig,[1;-1],zeros(4,1)};
+[~,~,~,~,~,Pw8] = feval(fn.mekf,a{:});
+appliedR8 = 1./(1./diag(Pw8(7:9,7:9))-1/priorVariance);
+expectedR8 = reported.^2.*(1+(MEKF.gnss_vel_correlated_inflation-1)*MEKF.gnss_correlated_fraction);
+add('V8',sprintf('Velocity on: %.0f s inflation factor vs brute force; applied position R (rel)', ...
+    MEKF.gnss_vel_correlated_window),[MEKF.gnss_vel_correlated_inflation ...
+    max(abs(appliedR8./expectedR8-1))],[exactRatioV 0],'rel 1e-12, 1e-6', ...
+    abs(MEKF.gnss_vel_correlated_inflation/exactRatioV-1) < 1e-12 && ...
+    max(abs(appliedR8./expectedR8-1)) < 1e-6,'MEKF.gnss_vel_correlated_window');
+% V10: with gnss_vel_correct_position = 0 the velocity update does not move
+% the position, even with a strong position-velocity correlation, and the
+% posterior covariance is the Joseph form of the restricted gain.
+SV10 = SV; P = zeros(16); P(4:9,4:9) = [eye(3) 0.9*eye(3); 0.9*eye(3) eye(3)];
+fix10 = fixVelocity; fix10(9:11) = vPrior + [0.5;-0.5;0.5];
+moved = zeros(1,2); P10 = cell(1,2);
+for j = 1:2
+    SV10.gnss_vel_correct_position = j == 1;
+    [~,~,p10,~,~,P10{j}] = mekfCall(fn.mekf, ...
+        velocityArgs(SV10,fix10,noPosition,qTrue,zeros(3,1),zeros(3,1),P,accPad,GNSSConfig));
+    moved(j) = norm(p10);
+end
+% H has no position columns, so with the position rows of K zeroed the
+% Joseph form leaves Ppp unchanged except for the 1 us propagation, 2*Ppv*dt = 1.8e-6.
+add('V10','Position change, full gain / position frozen [m]; frozen Ppp change (max)', ...
+    [moved max(abs(P10{2}(7:9,7:9) - P(7:9,7:9)),[],'all')],[NaN 0 1.8e-6],'> 0.1, < 1e-9, < 2e-6 (propagation)', ...
+    moved(1) > 0.1 && moved(2) < 1e-9 && max(abs(P10{2}(7:9,7:9) - P(7:9,7:9)),[],'all') < 2e-6, ...
+    'MEKF.gnss_vel_correct_position');
+% V9: defaults and model wiring.
+velocityDefaults = ~MEKF.gnss_vel_enabled && MEKF.gnss_vel_lag == 0 && ...
+    MEKF.gnss_vel_correlated_window == 20 && MEKF.gnss_vel_correct_position == 0 && ...
+    GNSSConfig.VelocityOutput.Enabled == 1 && ...
+    GNSSConfig.VelocityOutput.LagTau == 0 && abs(MEKF.gnss_vel_nis_limit - chi2Limit3) < 0.01;
+add('V9',['Defaults: velocity update off, assumed lag 0, 20 s window, no position correction, receiver velocity ' ...
+    'output on with no lag, gate chi-square 3 dof 99.9 %'],double(velocityDefaults),1,'== 1', ...
+    velocityDefaults,'mekfSettings, sensorSettings (decision 45)');
+add('V9','Velocity diagnostics logged (MEKF -> 4 -> gnss_vel_updates)',double(velLogOk),1, ...
+    '== 1',velLogOk,velLogInfo);
 
 %% F. Fault detection: magnetometer and GNSS update gates (NAV-24)
 % One MEKF step (dt = 1 microsecond, zero rate) with only the magnetometer, a
@@ -985,4 +1156,9 @@ added = setdiff(evalin('base','who'),restore.BaseBefore);
 if ~isempty(added)
     evalin('base',['clear ' strjoin(added(:).',' ')]);
 end
+end
+
+function varargout = mekfCall(mekfName,args)
+% Call the extracted MEKF with a cell array of its positional inputs.
+[varargout{1:nargout}] = feval(mekfName,args{:});
 end
